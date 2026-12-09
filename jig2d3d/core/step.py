@@ -20,6 +20,18 @@ def _fn(obj, name):
     return getattr(obj, name + "_s", None) or getattr(obj, name)
 
 
+def _split_full_arc(sg):
+    """Cung khép kín 360° (đầu = cuối) -> 2 nửa cung để OpenCascade dựng được."""
+    p0, pm, p1 = (np.array(x, float) for x in sg[1:])
+    if np.linalg.norm(p0 - p1) > 1e-7:
+        return [sg]
+    c = (p0 + pm) / 2
+    v = p0 - c
+    q = c + np.array([-v[1], v[0]])
+    q2 = c - np.array([-v[1], v[0]])
+    return [("A", tuple(p0), tuple(q), tuple(pm)), ("A", tuple(pm), tuple(q2), tuple(p0))]
+
+
 def _wire(o, segs, pts):
     gp, BB, GC = o["gp"], o["BRepBuilderAPI"], o["GC"]
     P = lambda q: gp.gp_Pnt(float(q[0]), float(q[1]), 0.0)  # noqa: E731
@@ -32,8 +44,9 @@ def _wire(o, segs, pts):
             elif sg[0] == "L":
                 mw.Add(BB.BRepBuilderAPI_MakeEdge(P(sg[1]), P(sg[2])).Edge())
             else:
-                arc = GC.GC_MakeArcOfCircle(P(sg[1]), P(sg[2]), P(sg[3])).Value()
-                mw.Add(BB.BRepBuilderAPI_MakeEdge(arc).Edge())
+                for a in _split_full_arc(sg):
+                    arc = GC.GC_MakeArcOfCircle(P(a[1]), P(a[2]), P(a[3])).Value()
+                    mw.Add(BB.BRepBuilderAPI_MakeEdge(arc).Edge())
     else:
         poly = BB.BRepBuilderAPI_MakePolygon()
         for q in pts[:-1] if np.allclose(pts[0], pts[-1]) else pts:
@@ -138,6 +151,8 @@ def build_step_shape(model: JigModel, log=None):
     for n in model.layers_of("THR"):
         tools += _layer_solids(o, model, n, -1, T + 1)
     # cắt lần lượt từng khối: chậm hơn nhưng chắc chắn đúng khi các khối chồng nhau
+    if model.layers_of("VTOOL"):
+        log("Dao vát V chưa có trong STEP chính xác (dùng kiểu 'đầy đủ vát V')")
     for i, t in enumerate(tools):
         shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [t])
     shape = _unify(shape)

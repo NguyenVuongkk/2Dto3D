@@ -123,3 +123,52 @@ def test_step_export(dxf, tmp_path):
     p = v[t]
     mesh_vol = np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6
     assert abs(shape_volume(sh) - mesh_vol) < 0.5
+
+
+def test_parse_vtool():
+    r = parse_layer("BOT V120 sau 3.0")
+    assert (r.kind, r.angle, r.depth, r.side) == ("VTOOL", 120.0, 3.0, "B")
+    r = parse_layer("BOT VAT90 sau 2.5")
+    assert (r.kind, r.angle, r.depth, r.side) == ("VTOOL", 90.0, 2.5, "B")
+    r = parse_layer("V90 sâu 1.0")
+    assert (r.kind, r.side) == ("VTOOL", "F")
+
+
+def _vol(v, t):
+    p = v[t]
+    return np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6
+
+
+def test_vtool_sweep_volume(tmp_path):
+    """Dao V90 mũi sâu 2 chạy thẳng 40 mm giữa phôi: thể tích lấy đi = lăng trụ + 1 nón."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 100, 80)
+    msp.add_line((30, 40), (70, 40), dxfattribs={"layer": "BOT V90 sau 2.0"})
+    p = tmp_path / "v.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    v, t, labels = build_solid(m)
+    d, k, L = 2.0, np.tan(np.radians(45)), 40.0
+    expect = d * d * k * L + np.pi / 3 * (d * k) ** 2 * d
+    removed = 100 * 80 * 6 - _vol(v, t)
+    assert abs(removed - expect) / expect < 0.01, (removed, expect)
+    assert "@CHAMFER" in labels
+
+
+def test_step_mesh_roundtrip(dxf, tmp_path):
+    pytest.importorskip("OCP")
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from jig2d3d.core.step import shape_volume
+    from jig2d3d.core.step_mesh import save_step_mesh
+    m = JigModel(dxf)
+    v, t, _ = build_solid(m, coarse=0.05)
+    out = tmp_path / "m.step"
+    save_step_mesh(str(out), v, t, "Thử nghiệm")
+    r = STEPControl_Reader()
+    r.ReadFile(str(out))
+    r.TransferRoots()
+    sh = r.OneShape()
+    assert BRepCheck_Analyzer(sh).IsValid()
+    assert abs(shape_volume(sh) - _vol(v, t)) < 0.1

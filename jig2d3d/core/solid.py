@@ -20,7 +20,12 @@ def _cross_section(geom) -> CrossSection:
     return CrossSection(contours) if contours else CrossSection()
 
 
+_SIMPLIFY = 0.0
+
+
 def _prism(geom, z0, z1) -> Manifold:
+    if _SIMPLIFY > 0:
+        geom = geom.simplify(_SIMPLIFY, preserve_topology=True)
     cs = _cross_section(geom)
     if cs.is_empty():
         return Manifold()
@@ -50,7 +55,47 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float)
     return out
 
 
-def build_solid(model: JigModel):
+def tool_cone_params(rule: LayerRule, T: float):
+    """(z mũi dao, hướng mở (+1 lên / -1 xuống), chiều cao nón, bán kính đáy nón)."""
+    d = rule.depth
+    ext = 1.0                                   # nón nhô ra ngoài mặt phôi 1 mm
+    h = d + ext
+    R = h * np.tan(np.radians(rule.angle / 2))
+    if rule.side == "B":
+        return d, -1.0, h, R
+    return T - d, 1.0, h, R
+
+
+def _tool_sweeps(model: JigModel, T: float, segs: int = 32, tol: float = 0.02):
+    """Khối vật liệu bị dao vát lấy đi: nón quét dọc đường tâm dao."""
+    from shapely.geometry import LineString
+    out = []
+    for n in model.layers_of("VTOOL"):
+        r = model.rule(n)
+        if not r.angle or not r.depth or not 10 <= r.angle < 180:
+            continue
+        zt, up, h, R = tool_cone_params(r, T)
+        cone = Manifold.cylinder(h, 0.0 if up > 0 else R, R if up > 0 else 0.0, segs)
+        z0 = zt if up > 0 else zt - h
+        for pts, _ in model.tool_paths.get(n, []):
+            q = np.array(LineString(pts).simplify(tol).coords)
+            cones = [cone.translate((float(x), float(y), z0)) for x, y in q]
+            hulls = [Manifold.batch_hull([a, b]) for a, b in zip(cones[:-1], cones[1:])] or cones
+            out.append(Manifold.batch_boolean(hulls, OpType.Add))
+    return out
+
+
+def build_solid(model: JigModel, coarse: float = 0.0):
+    """coarse > 0: làm thô cung tròn (mm) để giảm số mặt, dùng khi xuất STEP dạng lưới."""
+    global _SIMPLIFY
+    _SIMPLIFY = coarse
+    try:
+        return _build_solid(model, coarse)
+    finally:
+        _SIMPLIFY = 0.0
+
+
+def _build_solid(model: JigModel, coarse: float):
     """Trả về (verts (N,3), tris (M,3), nhãn mặt list[str]) đã dời gốc về góc phôi."""
     T = model.thickness
     plate = _prism(model.plate, 0, T)
@@ -81,6 +126,7 @@ def build_solid(model: JigModel):
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
             chams += _chamfer_solids(model, np.array(p.exterior.coords), rr, T)
+    chams += _tool_sweeps(model, T, 24 if coarse else 32, max(coarse, 0.02))
     if chams:
         plate = plate - Manifold.batch_boolean(chams, OpType.Add)
 
@@ -115,7 +161,7 @@ def _label_faces(model: JigModel, verts, tris):
                 labels.append("@BOTTOM")
                 continue
             lab = next((n for n, d in bdep.items() if abs(d - z) < 1e-3), "@STEP")
-        elif abs(abs(k) - 0.7071) < 0.05:
+        elif 0.05 < abs(k) < 0.99:
             lab = "@CHAMFER"
         else:
             lab = "@WALL"

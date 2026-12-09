@@ -88,11 +88,11 @@ def _entity_shapes(e, layer_override: str | None = None):
             closed = True
         if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
             pts = np.vstack([pts, pts[:1]])
-        segs = _native_segs(e) if closed and not p.has_sub_paths else None
+        segs = _native_segs(e, closed) if not p.has_sub_paths else None
         yield Shape(layer, pts, closed, t, e.dxf.get("handle", ""), segs)
 
 
-def _native_segs(e):
+def _native_segs(e, closed=True):
     """Đoạn thẳng / cung tròn gốc của nét kín: ('L', p0, p1), ('A', p0, pmid, p1), ('C', tâm, r)."""
     from ezdxf.math import bulge_to_arc
     t = e.dxftype()
@@ -103,6 +103,15 @@ def _native_segs(e):
         if t == "CIRCLE":
             c = e.dxf.center
             return [("C", (c.x, c.y), float(e.dxf.radius))]
+        if t == "LINE":
+            a, b = e.dxf.start, e.dxf.end
+            return [("L", (a.x, a.y), (b.x, b.y))]
+        if t == "ARC":
+            c, r = e.dxf.center, float(e.dxf.radius)
+            a0, a1 = np.radians(e.dxf.start_angle), np.radians(e.dxf.end_angle)
+            am = a0 + ((a1 - a0) % (2 * np.pi)) / 2
+            P = lambda a: (c.x + r * np.cos(a), c.y + r * np.sin(a))  # noqa: E731
+            return [("A", P(a0), P(am), P(a1))]
         if t == "LWPOLYLINE":
             pts = [(x, y, b) for x, y, b in e.get_points("xyb")]
         elif t == "POLYLINE" and e.is_2d_polyline:
@@ -113,8 +122,8 @@ def _native_segs(e):
         return None
     if len(pts) < 2:
         return None
-    if np.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 1e-9:
-        pts = pts + [(pts[0][0], pts[0][1], 0)]
+    if closed and np.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 1e-9:
+        pts = pts + [(pts[0][0], pts[0][1], pts[-1][2])]
     segs = []
     for (x0, y0, b), (x1, y1, _) in zip(pts[:-1], pts[1:]):
         if np.hypot(x1 - x0, y1 - y0) < 1e-9:
@@ -281,6 +290,16 @@ class JigModel:
                 self.regions[n] = reg
         for n in self.layers_of("VAT", "LASER"):
             self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
+        self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
+        for n in self.layers_of("VTOOL"):
+            self.tool_paths[n] = [(s.pts, s.segs) for s in self.shapes.get(n, []) if inside(s)]
+            r = self.rule(n)
+            if not r.angle or not r.depth:
+                add(Issue("error", f"Layer '{n}': thiếu góc dao hoặc độ sâu (vd 'BOT V120 sau 3.0').", n))
+            elif not 10 <= r.angle < 180:
+                add(Issue("error", f"Layer '{n}': góc dao {fmt(r.angle)}° không hợp lệ.", n))
+            elif r.depth >= T:
+                add(Issue("warning", f"Layer '{n}': mũi dao sâu {fmt(r.depth)} ≥ phôi {fmt(T)}.", n))
 
         # đảo: giữ lại vật liệu ở mặt tương ứng
         islands = {"F": [], "B": []}
@@ -370,27 +389,46 @@ class JigModel:
                 self.issues.append(Issue("warning", f"Layer '{n}': sâu {fmt(d)}, đáy còn {fmt(T - d)} mm "
                                                     f"< {fmt(self.min_wall)}.", n, (c.x, c.y), _outline(reg)))
 
+    def depth_bands(self, side):
+        """[(độ sâu, vùng)] theo độ sâu lớn nhất tại mỗi điểm (không chồng nhau)."""
+        by_d: dict[float, list] = {}
+        for n in self.layers_of(side):
+            if n in self.regions:
+                by_d.setdefault(self.rule(n).depth or 0, []).append(self.regions[n])
+        out, covered = [], None
+        for d in sorted(by_d, reverse=True):
+            g = unary_union(by_d[d]).intersection(self.plate)
+            if covered is not None:
+                g = g.difference(covered)
+            covered = g if covered is None else covered.union(g)
+            if not g.is_empty:
+                out.append((d, g))
+        return out
+
     def _check_walls(self, T):
         thr = unary_union([self.regions[n] for n in self.layers_of("THR") if n in self.regions] or [Polygon()])
-        for nf in self.layers_of("F"):
-            for nb in self.layers_of("B"):
-                if nf not in self.regions or nb not in self.regions:
+        fb, bb = self.depth_bands("F"), self.depth_bands("B")
+        for dF, gF in fb:
+            for dB, gB in bb:
+                wall = T - dF - dB
+                if wall >= self.min_wall - 1e-6:
                     continue
-                inter = self.regions[nf].intersection(self.regions[nb]).intersection(self.plate)
-                inter = inter.difference(thr)
-                for p in _polys(inter):
-                    if p.area < 1e-4:
-                        continue
-                    wall = T - (self.rule(nf).depth or 0) - (self.rule(nb).depth or 0)
-                    c = p.representative_point()
-                    if wall <= 1e-6:
-                        self.issues.append(Issue(
-                            "error", f"Thủng: '{nf}' + '{nb}' sâu {fmt(T - wall)} ≥ phôi {fmt(T)}.",
-                            nf, (c.x, c.y), _outline(p)))
-                    elif wall < self.min_wall - 1e-6:
-                        self.issues.append(Issue(
-                            "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: "
-                                       f"'{nf}' chồng '{nb}'.", nf, (c.x, c.y), _outline(p)))
+                inter = gF.intersection(gB).difference(thr)
+                ps = [p for p in _polys(inter) if p.area > 1e-3]
+                if not ps:
+                    continue
+                marks = [m for p in ps for m in _outline(p)]
+                c = ps[0].representative_point()
+                where = f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí"
+                if wall <= 1e-6:
+                    self.issues.append(Issue(
+                        "warning", f"Thủng xuyên do mặt trước sâu {fmt(dF)} + mặt sau sâu {fmt(dB)} "
+                                   f"≥ phôi {fmt(T)} ({where}). Kiểm tra có đúng ý không.",
+                        "", (c.x, c.y), marks))
+                else:
+                    self.issues.append(Issue(
+                        "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: mặt trước sâu {fmt(dF)} "
+                                   f"+ mặt sau sâu {fmt(dB)} ({where}).", "", (c.x, c.y), marks))
 
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
@@ -529,6 +567,62 @@ def nest_groups(polys: list[Polygon]):
         kids = [j for j in range(len(shells))
                 if level[j] == level[i] + 1 and grown[i].contains(shells[j])]
         out.append((i, kids))
+    return out
+
+
+def _rev_seg(sg):
+    if sg[0] == "L":
+        return ("L", sg[2], sg[1])
+    if sg[0] == "A":
+        return ("A", sg[3], sg[2], sg[1])
+    return sg
+
+
+def chain_segs(pieces, tol=JOIN_TOL):
+    """Nối các đoạn đường dao [(pts, segs)] thành chuỗi liên tục. Trả về [(segs, kín?)]."""
+    items = [list(sg) for _, sg in pieces if sg]
+    out = []
+    for sg in items:
+        if sg[0][0] == "C":
+            out.append((sg, True))
+    items = [sg for sg in items if sg[0][0] != "C"]
+    used = [False] * len(items)
+    S = lambda sg: np.array(sg[0][1])          # noqa: E731
+    E = lambda sg: np.array(sg[-1][-1])        # noqa: E731
+    for i in range(len(items)):
+        if used[i]:
+            continue
+        used[i] = True
+        ch = items[i]
+        grown = True
+        while grown and np.linalg.norm(S(ch) - E(ch)) > tol:
+            grown = False
+            for j in range(len(items)):
+                if used[j]:
+                    continue
+                q = items[j]
+                if np.linalg.norm(E(ch) - S(q)) <= tol:
+                    ch = ch + q
+                elif np.linalg.norm(E(ch) - E(q)) <= tol:
+                    ch = ch + [_rev_seg(x) for x in reversed(q)]
+                elif np.linalg.norm(S(ch) - E(q)) <= tol:
+                    ch = q + ch
+                elif np.linalg.norm(S(ch) - S(q)) <= tol:
+                    ch = [_rev_seg(x) for x in reversed(q)] + ch
+                else:
+                    continue
+                used[j] = True
+                grown = True
+                break
+        # khép các mối nối cho khít tuyệt đối
+        for k in range(1, len(ch)):
+            prev_end = ch[k - 1][-1]
+            ch[k] = (ch[k][0], prev_end) + tuple(ch[k][2:])
+        closed = np.linalg.norm(S(ch) - E(ch)) <= tol
+        if closed:
+            last = ch[-1]
+            ch[-1] = last[:-1] + (ch[0][1],)
+        out.append((ch, bool(closed)))
     return out
 
 

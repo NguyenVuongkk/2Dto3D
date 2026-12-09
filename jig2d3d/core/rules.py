@@ -9,6 +9,8 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   VAT C1            : vát C1 ở mặt trước, phía trong phần phay
   VAT 0.5+C1        : vát C1, mép vát thấp hơn mặt phôi 0.5
   VAT C1 BOT        : vát ở mặt sau
+  BOT V120 sau 3.0  : đường TÂM dao vát 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau
+  V90 sau 1.0       : như trên, dao 90°, mặt trước
   DAO VAT C0.2      : đảo/chốt giữ lại (đỉnh = mặt phôi), vát đỉnh C0.2
   LASER / 刻字       : khắc laser (chỉ hiển thị)
   Còn lại           : bỏ qua (khung, kích thước, ghi chú...)
@@ -25,6 +27,7 @@ KINDS = {
     "B": "Phay mặt sau",
     "THR": "Phay thủng",
     "VAT": "Vát cạnh",
+    "VTOOL": "Dao vát (đường dao)",
     "DAO": "Đảo / chốt",
     "LASER": "Khắc laser",
     "IGNORE": "Bỏ qua",
@@ -40,6 +43,7 @@ class LayerRule:
     start: float | None = None      # F1.47+... -> 1.47 (đã phay trước)
     chamfer: float | None = None    # VAT/DAO: cạnh vát C
     offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
+    angle: float | None = None      # VTOOL: góc dao (độ)
     side: str = "F"                 # VAT/DAO: mặt F hoặc B
     notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
 
@@ -57,6 +61,9 @@ class LayerRule:
             if self.offset:
                 s += f", thấp hơn mặt {fmt(self.offset)}"
             return s
+        if k == "VTOOL":
+            return (f"Dao vát {fmt(self.angle)}° mặt {'sau' if self.side == 'B' else 'trước'}, "
+                    f"mũi sâu {fmt(self.depth)}")
         if k == "DAO":
             return f"Đảo, vát đỉnh C{fmt(self.chamfer)}" if self.chamfer else "Đảo"
         return KINDS[k]
@@ -92,6 +99,11 @@ def parse_layer(name: str) -> LayerRule:
         return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
     if re.match(r"^(THR|THONG)\b", n):
         return LayerRule("THR")
+    mv = re.search(rf"\bV(?:AT)?\s*({_NUM})", n)
+    md = re.search(rf"\bSAU\s*({_NUM})", n)
+    if mv and md and not re.match(r"^[FB]\s*\d", n):
+        return LayerRule("VTOOL", depth=float(md.group(1)), angle=float(mv.group(1)),
+                         side="B" if re.search(r"\bBOT\b", n) else "F")
     if re.match(r"^DAO\b", n):
         c = _C.search(n)
         return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,

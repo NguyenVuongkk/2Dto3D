@@ -130,6 +130,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def closeEvent(self, ev):
         if self._step_job is not None:
             self._step_job[0].wait()
+        if getattr(self, "_solid_job", None) is not None:
+            self._solid_job[0].wait()
         try:
             self.view3d.plotter.close()
         except Exception:
@@ -190,7 +192,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._filling = True
         t = self.table
         t.setRowCount(0)
-        order = {k: i for i, k in enumerate(["PHOI", "THR", "F", "B", "DAO", "VAT", "LASER", "IGNORE"])}
+        order = {k: i for i, k in enumerate(["PHOI", "THR", "F", "B", "DAO", "VAT", "VTOOL", "LASER", "IGNORE"])}
+        order.update({k: len(order) for k in KIND_KEYS if k not in order})
         names = sorted(m.layers, key=lambda n: (order[m.rule(n).kind], m.rule(n).depth or 0, n))
         for n in names:
             info = m.layers[n]
@@ -239,13 +242,14 @@ class MainWindow(QtWidgets.QMainWindow):
         cb.setCurrentIndex(KIND_KEYS.index(rule.kind))
         cb.blockSignals(False)
         val = {"PHOI": rule.depth, "F": rule.depth, "B": rule.depth,
-               "VAT": rule.chamfer, "DAO": rule.chamfer}.get(rule.kind)
+               "VAT": rule.chamfer, "DAO": rule.chamfer, "VTOOL": rule.depth}.get(rule.kind)
         vi = self.table.item(r, COL_VAL)
         vi.setText(fmt(val) if val is not None else "")
-        editable = rule.kind in ("PHOI", "F", "B", "VAT", "DAO")
+        editable = rule.kind in ("PHOI", "F", "B", "VAT", "DAO", "VTOOL")
         vi.setFlags(QtCore.Qt.ItemIsEnabled | (QtCore.Qt.ItemIsEditable if editable else QtCore.Qt.NoItemFlags))
         vi.setToolTip({"PHOI": "Chiều dày phôi", "F": "Độ sâu", "B": "Độ sâu",
-                       "VAT": "Cạnh vát C", "DAO": "Vát đỉnh C"}.get(rule.kind, ""))
+                       "VAT": "Cạnh vát C", "DAO": "Vát đỉnh C",
+                       "VTOOL": "Độ sâu mũi dao"}.get(rule.kind, ""))
         desc = rule.describe() + ("   (đã sửa tay)" if n in m.overrides else "")
         self.table.item(r, COL_INFO).setText(desc)
         self.table.item(r, COL_N).setText(f"{info.count}")
@@ -378,21 +382,32 @@ class MainWindow(QtWidgets.QMainWindow):
                            "Vẫn dựng 3D? (các nét lỗi sẽ bị bỏ qua)")
             if r != QtWidgets.QMessageBox.Yes:
                 return
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-        try:
-            verts, tris, labels = build_solid(m)
-            laser = laser_lines(m)
-            colors = {n: aci_rgb(i.color) for n, i in m.layers.items()}
-            self.solid = (verts, tris)
-            self.tabs.setCurrentIndex(1)
-            self.view3d.set_solid(m, verts, tris, labels, laser, colors)
-            self.act_stl.setEnabled(True)
-            self.statusBar().showMessage(f"Đã dựng 3D: {len(tris)} tam giác. Click lên mô hình để xem độ sâu.")
-        except Exception as e:
-            traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, APP, f"Lỗi dựng 3D:\n{e}")
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
+        if getattr(self, "_solid_job", None) is not None:
+            return
+        dlg = QtWidgets.QProgressDialog("Đang dựng mô hình 3D...", None, 0, 0, self)
+        dlg.setWindowTitle(APP)
+        dlg.setWindowModality(QtCore.Qt.WindowModal)
+        dlg.setMinimumDuration(300)
+        job = _Job(lambda: (build_solid(m), laser_lines(m)))
+        self._solid_job = (job, dlg, m)
+        job.done.connect(self._solid_done)
+        job.start()
+
+    def _solid_done(self, ok, res):
+        job, dlg, m = self._solid_job
+        dlg.close()
+        job.wait()
+        self._solid_job = None
+        if not ok:
+            QtWidgets.QMessageBox.critical(self, APP, f"Lỗi dựng 3D:\n{res}")
+            return
+        (verts, tris, labels), laser = res
+        colors = {n: aci_rgb(i.color) for n, i in m.layers.items()}
+        self.solid = (verts, tris)
+        self.tabs.setCurrentIndex(1)
+        self.view3d.set_solid(m, verts, tris, labels, laser, colors)
+        self.act_stl.setEnabled(True)
+        self.statusBar().showMessage(f"Đã dựng 3D: {len(tris)} tam giác. Click lên mô hình để xem độ sâu.")
 
     def export_stl(self):
         if not self.solid:
@@ -412,6 +427,24 @@ class MainWindow(QtWidgets.QMainWindow):
                 self, APP, f"Bản vẽ còn {len(m.errors)} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)")
             if r != QtWidgets.QMessageBox.Yes:
                 return
+        mode = "exact"
+        if m.layers_of("VTOOL"):
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle(APP)
+            box.setIcon(QtWidgets.QMessageBox.Question)
+            box.setText("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:")
+            box.setInformativeText(
+                "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
+                "file lớn hơn.\n"
+                "• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V.")
+            b_full = box.addButton("Đầy đủ vát V", QtWidgets.QMessageBox.AcceptRole)
+            b_exact = box.addButton("Chính xác (không vát V)", QtWidgets.QMessageBox.AcceptRole)
+            box.addButton("Huỷ", QtWidgets.QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_full:
+                mode = "mesh"
+            elif box.clickedButton() is not b_exact:
+                return
         base = os.path.splitext(m.path)[0] + ".step"
         fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu STEP", base, "STEP (*.step *.stp)")
         if not fn:
@@ -421,7 +454,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg.setWindowModality(QtCore.Qt.WindowModal)
         dlg.setMinimumDuration(0)
         dlg.show()
-        job = _StepJob(m, fn)
+        job = _StepJob(m, fn, mode)
         self._step_job = (job, dlg)
         job.done.connect(self._step_done)
         job.start()
@@ -441,11 +474,26 @@ class MainWindow(QtWidgets.QMainWindow):
 class _StepJob(QtCore.QThread):
     done = QtCore.Signal(bool, str)
 
-    def __init__(self, model, path):
+    def __init__(self, model, path, mode="exact"):
         super().__init__()
-        self.model, self.path = model, path
+        self.model, self.path, self.mode = model, path, mode
 
     def run(self):
+        if self.mode == "mesh":
+            try:
+                from ..core.step_mesh import save_step_mesh
+                v, t, _ = build_solid(self.model, coarse=0.05)
+                name = os.path.splitext(os.path.basename(self.path))[0]
+                nf = save_step_mesh(self.path, v, t, name)
+                p = v[t]
+                vol = abs((p[:, 0] * __import__("numpy").cross(p[:, 1], p[:, 2])).sum()) / 6
+                mb = os.path.getsize(self.path) / 1e6
+                self.done.emit(True, f"Đã lưu STEP (đầy đủ vát V): {self.path}\n"
+                                     f"{nf} mặt, {mb:.1f} MB, thể tích {vol / 1000:.2f} cm³")
+            except Exception as e:
+                traceback.print_exc()
+                self.done.emit(False, str(e))
+            return
         try:
             from ..core.step import build_step_shape, save_step, shape_volume
             notes = []
@@ -455,6 +503,22 @@ class _StepJob(QtCore.QThread):
             vol = shape_volume(shape)
             extra = ("\n" + "\n".join(notes)) if notes else ""
             self.done.emit(True, f"Đã lưu STEP: {self.path}\nThể tích: {vol / 1000:.2f} cm³{extra}")
+        except Exception as e:
+            traceback.print_exc()
+            self.done.emit(False, str(e))
+
+
+class _Job(QtCore.QThread):
+    """Chạy 1 hàm nặng ở luồng nền."""
+    done = QtCore.Signal(bool, object)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def run(self):
+        try:
+            self.done.emit(True, self.fn())
         except Exception as e:
             traceback.print_exc()
             self.done.emit(False, str(e))
