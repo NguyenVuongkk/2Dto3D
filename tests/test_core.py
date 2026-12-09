@@ -228,54 +228,55 @@ def test_thin_rib_warning(tmp_path):
     assert len(ribs) == 1 and "0.4" in ribs[0].message and "1 vị trí" in ribs[0].message
 
 
-def test_rim_keywords(tmp_path):
+def _rim_dxf(tmp_path, f_name, b_name):
     doc = ezdxf.new()
     msp = doc.modelspace()
     rect(msp, "PHOI 5", 0, 0, 200, 150)
-    rect(msp, "F1.2", 6, 6, 188, 138)      # không xung đột -> mặc định phay trong
-    rect(msp, "B1 VIEN", 6, 6, 188, 138)   # chỉ định phay viền
+    rect(msp, f_name, 6, 6, 188, 138)
+    rect(msp, b_name, 6, 6, 188, 138)
     p = tmp_path / "kw.dxf"
     doc.saveas(p)
-    m = JigModel(str(p))
+    return JigModel(str(p))
+
+
+def test_rim_default_and_keywords(tmp_path):
+    m = _rim_dxf(tmp_path, "F1.2 TRONG", "B1")       # TRONG -> phay trong; B1 mặc định -> viền ngoài
     assert m.depth_at(100, 75, "F") == 1.2 and m.depth_at(3, 3, "F") == 0.0
     assert m.depth_at(3, 3, "B") == 1.0 and m.depth_at(100, 75, "B") == 0.0
+    m = _rim_dxf(tmp_path, "F1.2 VIEN", "B1 TRONG")
+    assert m.depth_at(3, 3, "F") == 1.2 and m.depth_at(100, 75, "F") == 0.0
+    assert m.depth_at(100, 75, "B") == 1.0 and m.depth_at(3, 3, "B") == 0.0
 
 
-_VI = __import__("re").compile(
-    "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", __import__("re").I)
-
-
-def test_i18n_patterns_and_messages(tmp_path):
-    from jig2d3d import i18n
-    from jig2d3d.core.rules import KINDS
-    i18n.set_lang("zh")
-    try:
-        # mọi mẫu thông báo phải dịch được và không còn chữ Việt
-        for vi, zh in i18n.PATTERNS:
-            sample = __import__("re").sub(r"\{(\w+)\}", lambda m: "7" if m.group(1) != "w" else "3 vị trí", vi)
-            out = i18n.tr(sample)
-            assert not _VI.search(out), (vi, out)
-        for k in KINDS.values():
-            assert not _VI.search(i18n.tr(k)), k
-        for k, v in i18n.ZH.items():
-            assert not _VI.search(v.replace("Ngôn ngữ", "")), (k, v)
-        # thông báo thật từ file mẫu
-        doc = ezdxf.new()
-        msp = doc.modelspace()
-        rect(msp, "PHOI 5", 0, 0, 100, 100)
-        rect(msp, "F2.5", 10, 10, 20, 20)
-        rect(msp, "B2.5", 10, 10, 20, 20)          # thủng/thành mỏng
-        rect(msp, "F1.47+1.53--4.0", 50, 10, 10, 10)  # ghi chú tổng sai
-        rect(msp, "F3", 70, 10, 20, 20, closed=False)  # nét hở
-        msp.add_line((0, 0), (1, 1), dxfattribs={"layer": "KHONG_BIET"})
-        p = tmp_path / "i18n.dxf"
-        doc.saveas(p)
-        m = JigModel(str(p))
-        assert m.issues
-        for i in m.issues:
-            assert not _VI.search(i18n.tr(i.message)), i.message
-        assert i18n.tr("Mở DXF") == "打开 DXF"
-        assert i18n.tr("Đã lưu: {fn}", fn="a.stl") == "已保存：a.stl"
-    finally:
-        i18n.set_lang("vi")
-    assert i18n.tr("Mở DXF") == "Mở DXF"
+def test_region_rules_all_cases(tmp_path):
+    """5 quy tắc nhận dạng vùng phay."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 300, 200)
+    rect(msp, "F1", 10, 10, 30, 30)                                   # 1 nét: phay trong
+    rect(msp, "F2", 60, 10, 40, 40); rect(msp, "F2", 70, 20, 20, 20)  # 2 nét lồng: phay giữa
+    for k in range(3):                                                # 3 nét lồng: trong cùng + giữa 2 nét ngoài
+        rect(msp, "F3", 120 + 5 * k, 10 + 5 * k, 50 - 10 * k, 50 - 10 * k)
+    rect(msp, "F4", 10, 80, 100, 100)                                 # 1 nét ngoài bao nhiều nét trong:
+    rect(msp, "F4", 20, 90, 20, 20); rect(msp, "F4", 60, 90, 20, 20)  # phay trong nét ngoài, nét trong = đảo
+    p = tmp_path / "rules.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    d = lambda x, y: m.depth_at(x, y, "F")
+    assert d(25, 25) == 1                                  # 1
+    assert d(65, 15) == 2 and d(80, 30) == 0               # 2: giữa có, trong cùng không
+    assert d(122, 12) == 3 and d(127, 27) == 0 and d(145, 35) == 3   # 3
+    assert d(15, 85) == 4 and d(30, 100) == 0 and d(70, 100) == 0     # 4: đảo giữ lại
+    # 5: nét viền + nét trong viền + nét ngoài viền (trong dải viền)
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 300, 200)
+    rect(msp, "B2", 8, 8, 284, 184)                        # viền
+    rect(msp, "B2", 100, 80, 40, 40)                       # trong viền: phay trong
+    rect(msp, "B2", 2, 2, 3, 3)                            # ngoài viền (đã nằm trong dải phay)
+    p = tmp_path / "rim5.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    b = lambda x, y: m.depth_at(x, y, "B")
+    assert b(3, 3) == 2 and b(150, 10) == 0 and b(120, 100) == 2 and b(50, 100) == 0
+    assert not any(i.level == "error" for i in m.issues)

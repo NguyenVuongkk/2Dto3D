@@ -335,35 +335,32 @@ class JigModel:
         self.issues.sort(key=lambda i: order[i.level])
 
     def _decide_rims(self, cands, T):
-        """Nét kín lớn sát mép phôi: phay bên trong (mặc định) hay phay viền ngoài?
+        """Layer F/B có nét viền (nét kín lớn bao gần hết phôi, sát mép phôi) -> mặc định phay VIỀN NGOÀI.
 
-        Ghi 'VIEN' / 'TRONG' trong tên layer để chỉ định. Không ghi: chọn cách hiểu ít xung đột
-        (thủng / thành mỏng) với mặt bên kia hơn; ngang nhau -> phay bên trong.
+        Vùng phay = phần giữa mép phôi và nét viền; các nét nằm trong viền xử lý theo cấp lồng nhau như
+        bình thường (1 nét -> phay trong, 2 nét lồng -> phay giữa, ...). Nét nằm ngoài viền (trong dải viền)
+        đã được phay sẵn nên không ảnh hưởng. Ghi 'TRONG' vào tên layer để phay bên trong nét viền.
         """
         for n in cands:
             r = self.rule(n)
             polys, segs = self.polys[n], self.segs[n]
+            rim = max(range(len(polys)), key=lambda k: polys[k].area)
+            shell = Polygon(polys[rim].exterior)
+            grown = shell.buffer(1e-6)
+            keep = [k for k in range(len(polys)) if k == rim or grown.contains(Polygon(polys[k].exterior))]
+            for k in range(len(polys)):
+                if k not in keep and Polygon(polys[k].exterior).intersection(shell).area > 1e-4:
+                    c = polys[k].representative_point()
+                    self.issues.append(Issue(
+                        "warning", f"Layer '{n}': nét cắt qua nét viền -> bỏ qua nét này.", n,
+                        (c.x, c.y), _outline(polys[k])))
+            keep.sort(key=lambda k: k != rim)
             big = self.plate.buffer(1.0, join_style=2)
-            r_polys = [big] + polys
-            reg_rim = nested_region(r_polys)
-            if r.rim is None:
-                other = "B" if r.kind == "F" else "F"
-                lim = T - self.min_wall - (r.depth or 0) + 1e-6
-                deep = [self.regions[m] for m in self.layers_of(other)
-                        if m in self.regions and (self.rule(m).depth or 0) > lim]
-                if not deep:
-                    continue
-                u = unary_union(deep)
-                c_in = self.regions[n].intersection(u).area if n in self.regions else 0.0
-                c_rim = reg_rim.intersection(self.plate).intersection(u).area
-                if not c_rim < c_in - 1e-3:
-                    continue
-                why = "phay bên trong sẽ thủng/thành mỏng với mặt bên kia"
-            else:
-                why = "tên layer có chữ VIEN"
-            self.polys[n], self.segs[n] = r_polys, [None] + list(segs)
-            self.regions[n] = reg_rim
+            r_polys = [big] + [polys[k] for k in keep]
+            self.polys[n], self.segs[n] = r_polys, [None] + [segs[k] for k in keep]
+            self.regions[n] = nested_region(r_polys)
             self._rim[n] = True
+            why = "tên layer có chữ VIEN" if r.rim else "quy tắc mặc định"
             self.issues.append(Issue(
                 "info", f"Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi "
                         f"và nét) vì {why}. Muốn phay bên trong thì thêm chữ TRONG vào tên layer.", n))
@@ -380,8 +377,12 @@ class JigModel:
             return False
         if shell.exterior.hausdorff_distance(self.plate.exterior) > lim:
             return False
+        # có nét trong chiếm >= 50% diện tích nét ngoài -> là cụm nét lồng nhau (quy tắc 2/3 nét), không phải viền
         grown = shell.buffer(1e-6)
-        return all(q is p or grown.contains(Polygon(q.exterior)) for q in polys)
+        for q in polys:
+            if q is not p and grown.contains(Polygon(q.exterior)) and Polygon(q.exterior).area >= 0.5 * shell.area:
+                return False
+        return True
 
     def _closed_polys(self, layer, filt=None, report=True):
         shapes = [s for s in self.shapes.get(layer, []) if filt is None or filt(s)]

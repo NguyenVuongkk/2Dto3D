@@ -158,6 +158,7 @@ PATTERNS = [
     ("Layer '{n}': tự nối {a} nét rời thành {b} đường kín.", "图层 '{n}'：已将 {a} 条分散线自动连接成 {b} 条封闭线。"),
     ("Layer '{n}': nét không kín, hở {g} mm.", "图层 '{n}'：线条未闭合，缺口 {g} mm。"),
     ("Layer '{n}': đường bao tự cắt nhau.", "图层 '{n}'：轮廓自相交。"),
+    ("Layer '{n}': nét cắt qua nét viền -> bỏ qua nét này.", "图层 '{n}'：有线条穿过边缘轮廓 -> 已忽略该线。"),
     ("Layer '{n}': có nét trùng/thừa.", "图层 '{n}'：有重复/多余的线。"),
     ("Layer '{n}': sâu {d} > phôi dày {t}. Nếu muốn thủng hãy dùng layer THR.",
      "图层 '{n}'：深度 {d} > 毛坯厚度 {t}。如需铣穿请使用 THR 图层。"),
@@ -178,7 +179,7 @@ PATTERNS = [
 ]
 
 _WHY = {
-    "phay bên trong sẽ thủng/thành mỏng với mặt bên kia": "铣内侧会与另一面造成穿透或过薄",
+    "quy tắc mặc định": "默认规则",
     "tên layer có chữ VIEN": "图层名含 VIEN",
 }
 

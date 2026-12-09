@@ -32,7 +32,8 @@ bảng layer, danh sách cảnh báo và hộp thoại; lựa chọn được nh
 | Layer khác | Bỏ qua (khung, kích thước, ghi chú, hình chiếu...) |
 
 - Hai đường kín lồng nhau trên cùng layer → phay phần ở giữa.
-- Một đường kín lớn chạy sát mép phôi (layer F/B): mặc định phay bên trong; nếu phay bên trong gây thủng/thành mỏng với mặt bên kia thì hiểu là **phay viền ngoài** (giữa mép phôi và nét). Ghi `VIEN` (vd `B2.5 VIEN`) hoặc `TRONG` vào tên layer để chỉ định.
+- 1 đường kín → phay bên trong. 2 lồng nhau → phay giữa. 3 lồng nhau → phay trong cùng và giữa 2 nét ngoài. 1 nét bao nhiều nét con → phay trong nét ngoài, các nét con là **đảo** giữ lại.
+- **Nét viền** (đường kín lớn sát mép phôi, layer F/B) → mặc định **phay viền ngoài** (dải giữa mép phôi và nét viền); nét trong viền vẫn theo các quy tắc trên, nét ngoài viền không ảnh hưởng. Nếu bên trong có nét chiếm ≥ 50% diện tích thì coi là cụm nét lồng nhau, không phải viền. Ghi `VIEN` / `TRONG` vào tên layer (vd `B2.5 TRONG`) để chỉ định.
 - Nét nông nằm gọn trong vùng phay sâu hơn cùng mặt (vd `B0.9` trong `B1.8`) → **bậc giữ lại** ở độ sâu nông.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
 - Không phân biệt chữ hoa/thường, có dấu hay không dấu.
