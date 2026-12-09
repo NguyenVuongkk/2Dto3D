@@ -1,0 +1,123 @@
+"""Quy tắc đọc tên layer -> ý nghĩa gia công.
+
+Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
+  PHOI 6            : biên dạng phôi, dày 6 mm
+  F1.2              : phay từ mặt trước sâu 1.2
+  F1.47+2.53--4.0   : đã phay 1.47, phay tiếp tới tổng sâu 4.0 (lấy số sau "--" hoặc "=")
+  B4.2              : phay từ mặt sau (BOT) sâu 4.2
+  THR               : phay thủng
+  VAT C1            : vát C1 ở mặt trước, phía trong phần phay
+  VAT 0.5+C1        : vát C1, mép vát thấp hơn mặt phôi 0.5
+  VAT C1 BOT        : vát ở mặt sau
+  DAO VAT C0.2      : đảo/chốt giữ lại (đỉnh = mặt phôi), vát đỉnh C0.2
+  LASER / 刻字       : khắc laser (chỉ hiển thị)
+  Còn lại           : bỏ qua (khung, kích thước, ghi chú...)
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+KINDS = {
+    "PHOI": "Phôi",
+    "F": "Phay mặt trước",
+    "B": "Phay mặt sau",
+    "THR": "Phay thủng",
+    "VAT": "Vát cạnh",
+    "DAO": "Đảo / chốt",
+    "LASER": "Khắc laser",
+    "IGNORE": "Bỏ qua",
+}
+CUT_KINDS = ("F", "B", "THR")
+CLOSED_KINDS = ("PHOI", "F", "B", "THR", "DAO")
+
+
+@dataclass
+class LayerRule:
+    kind: str = "IGNORE"
+    depth: float | None = None      # F/B: tổng độ sâu; PHOI: chiều dày
+    start: float | None = None      # F1.47+... -> 1.47 (đã phay trước)
+    chamfer: float | None = None    # VAT/DAO: cạnh vát C
+    offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
+    side: str = "F"                 # VAT/DAO: mặt F hoặc B
+    notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
+
+    def describe(self) -> str:
+        k = self.kind
+        if k == "PHOI":
+            return f"Phôi dày {fmt(self.depth)}" if self.depth else "Phôi (chưa có chiều dày)"
+        if k in ("F", "B"):
+            s = f"{'Mặt trước' if k == 'F' else 'Mặt sau'} sâu {fmt(self.depth)}"
+            if self.start:
+                s += f" (từ {fmt(self.start)})"
+            return s
+        if k == "VAT":
+            s = f"Vát C{fmt(self.chamfer)} mặt {'sau' if self.side == 'B' else 'trước'}"
+            if self.offset:
+                s += f", thấp hơn mặt {fmt(self.offset)}"
+            return s
+        if k == "DAO":
+            return f"Đảo, vát đỉnh C{fmt(self.chamfer)}" if self.chamfer else "Đảo"
+        return KINDS[k]
+
+
+def fmt(v: float | None) -> str:
+    if v is None:
+        return "?"
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def normalize(name: str) -> str:
+    s = name.replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.upper().strip()
+
+
+_NUM = r"\d+(?:\.\d+)?|\.\d+"
+_FB = re.compile(
+    rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(?:--|=|-)\s*({_NUM}))?"
+)
+_C = re.compile(rf"C\s*({_NUM})")
+_OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
+
+
+def parse_layer(name: str) -> LayerRule:
+    n = normalize(name)
+    if "刻字" in name or re.match(r"^(LASER|KHAC)", n):
+        return LayerRule("LASER")
+    m = re.match(rf"^PHOI\b\s*({_NUM})?", n)
+    if m:
+        return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
+    if re.match(r"^(THR|THONG)\b", n):
+        return LayerRule("THR")
+    if re.match(r"^DAO\b", n):
+        c = _C.search(n)
+        return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,
+                         side="B" if "BOT" in n else "F")
+    if re.match(r"^VAT\b", n):
+        side = "B" if "BOT" in n else "F"
+        m2 = _OFF_C.search(n)
+        if m2:
+            return LayerRule("VAT", chamfer=float(m2.group(2)), offset=float(m2.group(1)), side=side)
+        c = _C.search(n)
+        return LayerRule("VAT", chamfer=float(c.group(1)) if c else None, side=side)
+    m = _FB.match(n)
+    if m:
+        side, first, rest, total = m.groups()
+        terms = [float(first)] + [float(t) for t in re.findall(_NUM, rest or "")]
+        r = LayerRule(side)
+        s = sum(terms)
+        if total is not None:
+            r.depth = float(total)
+            if len(terms) > 1 and abs(s - r.depth) > 0.005:
+                r.notes.append(
+                    f"Layer '{name}': {' + '.join(fmt(t) for t in terms)} = {fmt(s)}, "
+                    f"nhưng ghi {fmt(r.depth)}")
+        else:
+            r.depth = s
+        if len(terms) > 1:
+            r.start = terms[0]
+        return r
+    return LayerRule("IGNORE")

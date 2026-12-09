@@ -1,0 +1,47 @@
+# Jig 2D → 3D
+
+Phần mềm Windows đọc bản vẽ jig SMT (DXF), tự nhận dạng độ sâu theo tên layer, kiểm tra lỗi bản vẽ và dựng mô hình 3D sau gia công.
+
+## Tải về (không cần cài Python)
+1. Vào tab **Actions** của repo → chọn lần chạy **Build Windows exe** mới nhất (dấu ✔ xanh).
+2. Kéo xuống mục **Artifacts** → tải **Jig2D3D-windows**.
+3. Giải nén → chạy `Jig2D3D.exe`.
+
+Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
+
+## Quy ước tên layer
+
+| Tên layer | Ý nghĩa |
+|---|---|
+| `PHOI 6` | Biên dạng phôi, dày 6 mm (bắt buộc) |
+| `F1.2` | Phay mặt trước sâu 1.2 |
+| `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu 4.0 (lấy số sau `--` hoặc `=`) |
+| `B4.2` | Phay mặt sau sâu 4.2 |
+| `THR` | Phay thủng |
+| `VAT C1` | Vát C1 mặt trước, phía trong phần phay thủng / hạ bậc |
+| `VAT 0.5+C1` | Vát C1, mép vát thấp hơn mặt phôi 0.5 |
+| `VAT C1 BOT` | Vát mặt sau |
+| `DAO VAT C0.2` | Đảo / chốt giữ lại, đỉnh vát C0.2 |
+| `LASER`, `刻字` | Khắc laser (chỉ hiển thị) |
+| Layer khác | Bỏ qua (khung, kích thước, ghi chú, hình chiếu...) |
+
+- Hai đường kín lồng nhau trên cùng layer → phay phần ở giữa.
+- Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
+- Không phân biệt chữ hoa/thường, có dấu hay không dấu.
+
+## Kiểm tra tự động
+- Nét không kín (tô đỏ, đánh dấu 2 đầu hở). Nét rời khít nhau được tự nối.
+- Nét trùng/thừa, đường bao tự cắt.
+- Thành còn lại giữa mặt trước và mặt sau < giá trị tối thiểu (mặc định 0.6 mm), hoặc bị thủng.
+- Độ sâu vượt chiều dày phôi.
+- Tên layer cộng sai (vd `F1.47+1.53=4.0`).
+- Chữ laser nằm trên vùng phay.
+- Nét vát không nằm trên mép phay nào.
+
+## Sử dụng
+1. **Mở DXF** (Ctrl+O hoặc kéo thả). Bảng layer bên trái hiện loại và độ sâu đã nhận dạng. Có thể đổi loại hoặc sửa giá trị trực tiếp.
+2. Xem danh sách lỗi; click vào một dòng để phóng tới vị trí lỗi trên bản vẽ.
+3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
+   - Click lên mô hình để xem độ sâu mặt trước, mặt sau và độ dày còn lại tại điểm đó.
+   - Có các nút góc nhìn, mặt cắt, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
+4. **Lưu STL** để gửi khách duyệt hoặc in 3D.

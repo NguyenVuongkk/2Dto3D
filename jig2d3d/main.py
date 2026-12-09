@@ -1,0 +1,66 @@
+"""Điểm khởi động phần mềm Jig 2D -> 3D."""
+import os
+import sys
+
+
+def dark_palette(app):
+    from PySide6 import QtGui
+    p = QtGui.QPalette()
+    c = QtGui.QColor
+    p.setColor(p.ColorRole.Window, c("#262c35"))
+    p.setColor(p.ColorRole.WindowText, c("#e6edf3"))
+    p.setColor(p.ColorRole.Base, c("#1d2229"))
+    p.setColor(p.ColorRole.AlternateBase, c("#262c35"))
+    p.setColor(p.ColorRole.Text, c("#e6edf3"))
+    p.setColor(p.ColorRole.Button, c("#313844"))
+    p.setColor(p.ColorRole.ButtonText, c("#e6edf3"))
+    p.setColor(p.ColorRole.Highlight, c("#2f81f7"))
+    p.setColor(p.ColorRole.HighlightedText, c("#ffffff"))
+    p.setColor(p.ColorRole.ToolTipBase, c("#313844"))
+    p.setColor(p.ColorRole.ToolTipText, c("#e6edf3"))
+    app.setPalette(p)
+
+
+def selftest() -> int:
+    """Kiểm tra nhanh (dùng khi build .exe): đọc DXF mẫu và dựng 3D, không mở cửa sổ."""
+    import tempfile
+    import ezdxf
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.core.solid import build_solid, laser_lines
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 80), (0, 80)], close=True, dxfattribs={"layer": "PHOI 6"})
+    msp.add_circle((30, 30), 10, dxfattribs={"layer": "F2"})
+    msp.add_text("TEST", height=5, dxfattribs={"layer": "LASER", "insert": (60, 60)})
+    fn = os.path.join(tempfile.mkdtemp(), "selftest.dxf")
+    doc.saveas(fn)
+    m = JigModel(fn)
+    v, t, _ = build_solid(m)
+    laser_lines(m)
+    import pyvista  # noqa: F401  (kiểm tra VTK đóng gói đủ)
+    import pyvistaqt  # noqa: F401
+    ok = len(t) > 0 and m.thickness == 6
+    print("SELFTEST", "OK" if ok else "FAIL", len(t))
+    return 0 if ok else 1
+
+
+def main():
+    os.environ.setdefault("QT_API", "pyside6")
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    from PySide6 import QtWidgets
+    from jig2d3d.ui.main_window import MainWindow
+    app = QtWidgets.QApplication(sys.argv)
+    app.setStyle("Fusion")
+    dark_palette(app)
+    w = MainWindow()
+    w.show()
+    for a in sys.argv[1:]:
+        if a.lower().endswith(".dxf") and os.path.exists(a):
+            w.open_file(a)
+            break
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

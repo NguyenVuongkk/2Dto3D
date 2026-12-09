@@ -1,0 +1,8 @@
+ezdxf==1.4.5
+shapely==2.2.0
+manifold3d==4.0.0
+numpy>=1.26
+PySide6==6.12.1
+pyvista==0.49.3
+pyvistaqt==0.14.1
+qtpy>=2.4

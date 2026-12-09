@@ -1,0 +1,460 @@
+"""Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import ezdxf
+import numpy as np
+from ezdxf import path as ezpath
+from shapely import make_valid
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.ops import unary_union
+
+from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
+
+FLATTEN = 0.01      # sai số chia cung tròn (mm)
+JOIN_TOL = 0.02     # khe hở được tự nối (mm)
+CURVE_TYPES = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
+
+
+@dataclass
+class Shape:
+    layer: str
+    pts: np.ndarray          # (N, 2)
+    closed: bool
+    etype: str
+    handle: str = ""
+
+    @property
+    def start(self):
+        return self.pts[0]
+
+    @property
+    def end(self):
+        return self.pts[-1]
+
+
+@dataclass
+class Issue:
+    level: str               # "error" | "warning" | "info"
+    message: str
+    layer: str = ""
+    where: tuple[float, float] | None = None
+    marks: list = field(default_factory=list)  # list[np.ndarray (N,2)] để tô đỏ
+
+    @property
+    def icon(self):
+        return {"error": "❌", "warning": "⚠", "info": "ℹ"}[self.level]
+
+
+@dataclass
+class LayerInfo:
+    name: str
+    color: int
+    rule: LayerRule
+    count: int = 0           # số nét trong phạm vi phôi
+    total: int = 0           # tổng số đối tượng trên layer
+
+
+def _to_xy(vs) -> np.ndarray:
+    return np.array([(v.x, v.y) for v in vs], dtype=float)
+
+
+def _entity_shapes(e, layer_override: str | None = None):
+    t = e.dxftype()
+    if t == "INSERT":
+        for ve in e.virtual_entities():
+            lay = ve.dxf.layer
+            yield from _entity_shapes(ve, e.dxf.layer if lay == "0" else lay)
+        return
+    if t not in CURVE_TYPES:
+        return
+    try:
+        p = ezpath.make_path(e)
+    except Exception:
+        return
+    layer = layer_override or e.dxf.layer
+    subs = list(p.sub_paths()) if p.has_sub_paths else [p]
+    for sp in subs:
+        pts = _to_xy(sp.flattening(distance=FLATTEN))
+        if len(pts) < 2:
+            continue
+        closed = bool(np.linalg.norm(pts[0] - pts[-1]) < 1e-6)
+        if t == "CIRCLE" or (t in ("LWPOLYLINE", "POLYLINE")
+                             and (getattr(e, "closed", False) or getattr(e, "is_closed", False))):
+            closed = True
+        if t == "ELLIPSE" and e.dxf.start_param == 0 and abs(e.dxf.end_param - 2 * np.pi) < 1e-9:
+            closed = True
+        if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
+            pts = np.vstack([pts, pts[:1]])
+        yield Shape(layer, pts, closed, t, e.dxf.get("handle", ""))
+
+
+def _chain(shapes: list[Shape], tol: float):
+    """Nối các nét hở thành chuỗi. Trả về (chuỗi_kín, chuỗi_hở)."""
+    pool = [s.pts for s in shapes]
+    used = [False] * len(pool)
+    closed, opened = [], []
+    for i in range(len(pool)):
+        if used[i]:
+            continue
+        used[i] = True
+        chain = pool[i].copy()
+        grown = True
+        while grown and np.linalg.norm(chain[0] - chain[-1]) > tol:
+            grown = False
+            for j in range(len(pool)):
+                if used[j]:
+                    continue
+                q = pool[j]
+                if np.linalg.norm(chain[-1] - q[0]) <= tol:
+                    chain = np.vstack([chain, q[1:]])
+                elif np.linalg.norm(chain[-1] - q[-1]) <= tol:
+                    chain = np.vstack([chain, q[::-1][1:]])
+                elif np.linalg.norm(chain[0] - q[-1]) <= tol:
+                    chain = np.vstack([q[:-1], chain])
+                elif np.linalg.norm(chain[0] - q[0]) <= tol:
+                    chain = np.vstack([q[::-1][:-1], chain])
+                else:
+                    continue
+                used[j] = True
+                grown = True
+                break
+        if len(chain) > 2 and np.linalg.norm(chain[0] - chain[-1]) <= tol:
+            chain[-1] = chain[0]
+            closed.append(chain)
+        else:
+            opened.append(chain)
+    return closed, opened
+
+
+def _polys(geom):
+    if geom is None or geom.is_empty:
+        return []
+    if isinstance(geom, Polygon):
+        return [geom]
+    return [g for g in getattr(geom, "geoms", []) if isinstance(g, Polygon) and not g.is_empty]
+
+
+class JigModel:
+    def __init__(self, path: str):
+        self.path = path
+        self.doc = ezdxf.readfile(path)
+        self.min_wall = 0.6
+        self.overrides: dict[str, LayerRule] = {}
+        self.layers: dict[str, LayerInfo] = {}
+        self.shapes: dict[str, list[Shape]] = {}
+        self._read()
+        self.analyze()
+
+    # ------------------------------------------------------------------ đọc
+    def _read(self):
+        doc = self.doc
+        totals: dict[str, int] = {}
+        for e in doc.modelspace():
+            totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
+            for s in _entity_shapes(e):
+                self.shapes.setdefault(s.layer, []).append(s)
+        for lay in doc.layers:
+            name = lay.dxf.name
+            self.layers[name] = LayerInfo(name, abs(lay.color), parse_layer(name),
+                                          total=totals.get(name, 0))
+        for name in set(totals) | set(self.shapes):
+            if name not in self.layers:
+                self.layers[name] = LayerInfo(name, 7, parse_layer(name), total=totals.get(name, 0))
+        units = doc.header.get("$INSUNITS", 0)
+        self.units_ok = units in (0, 4)
+        self.units = units
+
+    def rule(self, layer: str) -> LayerRule:
+        return self.overrides.get(layer) or self.layers[layer].rule
+
+    def set_rule(self, layer: str, rule: LayerRule):
+        self.overrides[layer] = rule
+
+    def layers_of(self, *kinds):
+        return [n for n in self.layers if self.rule(n).kind in kinds]
+
+    # ------------------------------------------------------------ phân tích
+    def analyze(self):
+        self.issues: list[Issue] = []
+        self.plate: Polygon | None = None
+        self.thickness: float | None = None
+        self.regions: dict[str, object] = {}     # layer -> vùng (shapely) đã chẵn-lẻ
+        self.polys: dict[str, list[Polygon]] = {}
+        self.open_paths: dict[str, list[np.ndarray]] = {}   # VAT, LASER
+        add = self.issues.append
+
+        if not self.units_ok:
+            add(Issue("warning", f"Đơn vị bản vẽ không phải mm ($INSUNITS={self.units}). "
+                                 "Phần mềm vẫn hiểu là mm."))
+        for n, info in self.layers.items():
+            for note in self.rule(n).notes:
+                add(Issue("warning", note, n))
+
+        # --- phôi
+        plate_layers = self.layers_of("PHOI")
+        cands = []
+        for n in plate_layers:
+            closed, _ = self._closed_polys(n, report=False)
+            cands += [(p, n) for p in closed]
+        if not cands:
+            add(Issue("error", "Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6')."))
+            return
+        cands.sort(key=lambda c: -c[0].area)
+        self.plate, plate_layer = cands[0]
+        self.thickness = self.rule(plate_layer).depth
+        if len(cands) > 1:
+            add(Issue("info", f"Có {len(cands)} biên dạng phôi, lấy biên lớn nhất.", plate_layer))
+        if not self.thickness:
+            add(Issue("error", f"Layer '{plate_layer}' chưa ghi chiều dày (vd 'PHOI 6'). "
+                               "Tạm lấy 6 mm, sửa ở bảng layer.", plate_layer))
+            self.thickness = 6.0
+        T = self.thickness
+        zone = self.plate.buffer(0.01)
+
+        def inside(s: Shape):
+            g = LineString(s.pts) if len(s.pts) > 1 else Point(s.pts[0])
+            return g.intersects(zone)
+
+        for n, info in self.layers.items():
+            info.count = sum(1 for s in self.shapes.get(n, []) if inside(s))
+
+        # --- vùng gia công
+        for n in self.layers_of(*CLOSED_KINDS):
+            r = self.rule(n)
+            if r.kind == "PHOI":
+                continue
+            polys, _ = self._closed_polys(n, filt=inside)
+            self.polys[n] = polys
+            reg = None
+            for p in polys:       # chẵn - lẻ: 2 đường lồng nhau -> phay phần giữa
+                reg = p if reg is None else reg.symmetric_difference(p)
+            if reg is not None and not reg.is_empty:
+                self.regions[n] = reg
+        for n in self.layers_of("VAT", "LASER"):
+            self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
+
+        # đảo: giữ lại vật liệu ở mặt tương ứng
+        islands = {"F": [], "B": []}
+        for n in self.layers_of("DAO"):
+            islands[self.rule(n).side] += self.polys.get(n, [])
+        for side in ("F", "B"):
+            if islands[side]:
+                isl = unary_union(islands[side])
+                for n in self.layers_of(side):
+                    if n in self.regions:
+                        self.regions[n] = self.regions[n].difference(isl)
+
+        self._check_depths(T)
+        self._check_walls(T)
+        self._check_chamfers()
+        self._check_laser()
+        for n, info in self.layers.items():
+            if self.rule(n).kind == "IGNORE" and info.count and n not in ("0", "Defpoints"):
+                add(Issue("info", f"Layer '{n}' có {info.count} nét trong phôi nhưng không nhận dạng "
+                                  "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
+        order = {"error": 0, "warning": 1, "info": 2}
+        self.issues.sort(key=lambda i: order[i.level])
+
+    def _closed_polys(self, layer, filt=None, report=True):
+        shapes = [s for s in self.shapes.get(layer, []) if filt is None or filt(s)]
+        closed = [s.pts for s in shapes if s.closed]
+        loose = [s for s in shapes if not s.closed]
+        if loose:
+            joined, opened = _chain(loose, JOIN_TOL)
+            if report and joined:
+                self.issues.append(Issue("info", f"Layer '{layer}': tự nối {len(loose) - len(opened)} nét rời "
+                                                 f"thành {len(joined)} đường kín.", layer,
+                                         tuple(joined[0][0]), joined))
+            closed += joined
+            if report:
+                for o in opened:
+                    gap = float(np.linalg.norm(o[0] - o[-1]))
+                    self.issues.append(Issue(
+                        "error", f"Layer '{layer}': nét không kín, hở {gap:.3f} mm.",
+                        layer, tuple(o[0]), [o, _cross(o[0]), _cross(o[-1])]))
+        polys = []
+        for pts in closed:
+            if len(pts) < 4:
+                continue
+            p = Polygon(pts)
+            if not p.is_valid:
+                if report:
+                    self.issues.append(Issue("warning", f"Layer '{layer}': đường bao tự cắt nhau.",
+                                             layer, tuple(pts[0]), [pts]))
+                p = unary_union(_polys(make_valid(p)))
+            for q in _polys(p):
+                if q.area > 1e-6:
+                    polys.append(q)
+        # nét trùng
+        if report:
+            seen = []
+            for p in polys:
+                key = (round(p.area, 3), tuple(round(v, 2) for v in p.bounds))
+                for k2, q in seen:
+                    if k2 == key and p.symmetric_difference(q).area < 1e-3:
+                        self.issues.append(Issue("warning", f"Layer '{layer}': có nét trùng/thừa.",
+                                                 layer, tuple(p.exterior.coords[0]),
+                                                 [np.array(p.exterior.coords)]))
+                        break
+                else:
+                    seen.append((key, p))
+            polys = [q for _, q in seen]
+        return polys, []
+
+    def _check_depths(self, T):
+        for n in self.layers_of("F", "B"):
+            if n not in self.regions:
+                continue
+            d = self.rule(n).depth or 0
+            reg = self.regions[n].intersection(self.plate)
+            if reg.is_empty:
+                continue
+            c = reg.representative_point()
+            if d > T + 1e-6:
+                self.issues.append(Issue("error", f"Layer '{n}': sâu {fmt(d)} > phôi dày {fmt(T)}. "
+                                                  "Nếu muốn thủng hãy dùng layer THR.", n, (c.x, c.y),
+                                         _outline(reg)))
+            elif d > T - self.min_wall + 1e-6:
+                self.issues.append(Issue("warning", f"Layer '{n}': sâu {fmt(d)}, đáy còn {fmt(T - d)} mm "
+                                                    f"< {fmt(self.min_wall)}.", n, (c.x, c.y), _outline(reg)))
+
+    def _check_walls(self, T):
+        thr = unary_union([self.regions[n] for n in self.layers_of("THR") if n in self.regions] or [Polygon()])
+        for nf in self.layers_of("F"):
+            for nb in self.layers_of("B"):
+                if nf not in self.regions or nb not in self.regions:
+                    continue
+                inter = self.regions[nf].intersection(self.regions[nb]).intersection(self.plate)
+                inter = inter.difference(thr)
+                for p in _polys(inter):
+                    if p.area < 1e-4:
+                        continue
+                    wall = T - (self.rule(nf).depth or 0) - (self.rule(nb).depth or 0)
+                    c = p.representative_point()
+                    if wall <= 1e-6:
+                        self.issues.append(Issue(
+                            "error", f"Thủng: '{nf}' + '{nb}' sâu {fmt(T - wall)} ≥ phôi {fmt(T)}.",
+                            nf, (c.x, c.y), _outline(p)))
+                    elif wall < self.min_wall - 1e-6:
+                        self.issues.append(Issue(
+                            "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: "
+                                       f"'{nf}' chồng '{nb}'.", nf, (c.x, c.y), _outline(p)))
+
+    def depth_at(self, x, y, side="F"):
+        """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
+        pt = Point(x, y)
+        if not self.plate.covers(pt):
+            return float("inf")
+        for n in self.layers_of("THR"):
+            if n in self.regions and self.regions[n].covers(pt):
+                return float("inf")
+        d = 0.0
+        for n in self.layers_of(side):
+            if n in self.regions and self.regions[n].covers(pt):
+                d = max(d, self.rule(n).depth or 0)
+        return d
+
+    def _check_chamfers(self):
+        for n in self.layers_of("VAT"):
+            r = self.rule(n)
+            if not r.chamfer:
+                self.issues.append(Issue("error", f"Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", n))
+                continue
+            for pts in self.open_paths.get(n, []):
+                if chamfer_sides(self, pts, r) is None:
+                    self.issues.append(Issue("warning", f"Layer '{n}': nét vát không nằm trên mép phay nào "
+                                                        "-> bỏ qua khi dựng 3D.", n, tuple(pts[0]), [pts]))
+
+    def laser_paths(self, layer: str) -> list[np.ndarray]:
+        """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""
+        if not hasattr(self, "_laser_cache"):
+            self._laser_cache = {}
+        if layer in self._laser_cache:
+            return self._laser_cache[layer]
+        out = [s.pts for s in self.shapes.get(layer, [])]
+        try:
+            from ezdxf.addons import text2path
+            texts = []
+            for e in self.doc.modelspace().query(f'TEXT MTEXT[layer=="{layer}"]'):
+                if e.dxftype() == "MTEXT":
+                    from ezdxf.addons import MTextExplode
+                    blk = self.doc.blocks.new(name=f"JIG_TMP_{e.dxf.handle}") \
+                        if f"JIG_TMP_{e.dxf.handle}" not in self.doc.blocks else None
+                    if blk is not None:
+                        with MTextExplode(blk) as xpl:
+                            xpl.explode(e, destroy=False)
+                        texts += [v for v in blk if v.dxftype() == "TEXT"]
+                else:
+                    texts.append(e)
+            for e in texts:
+                for p in text2path.make_paths_from_entity(e):
+                    v = _to_xy(p.flattening(distance=0.02))
+                    if len(v) > 1:
+                        out.append(v)
+        except Exception:
+            pass
+        self._laser_cache[layer] = out
+        return out
+
+    def _check_laser(self):
+        cut = [self.regions[n] for n in self.layers_of("F", "THR") if n in self.regions]
+        if not cut:
+            return
+        cut = unary_union(cut)
+        for n in self.layers_of("LASER"):
+            bad = []
+            for pts in self.laser_paths(n):
+                g = LineString(pts)
+                if g.intersects(self.plate) and g.intersects(cut) and g.intersection(cut).length > 0.3 * g.length:
+                    bad.append(pts)
+            if bad:
+                c = bad[0][0]
+                self.issues.append(Issue("warning", f"Nét/chữ laser nằm trên vùng phay ({n}): {len(bad)} nét.",
+                                         n, (c[0], c[1]), bad))
+
+    @property
+    def errors(self):
+        return [i for i in self.issues if i.level == "error"]
+
+
+def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
+    """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None)."""
+    side = rule.side
+    eps = 0.05
+    normals = []
+    ok = 0
+    for a, b in zip(pts[:-1], pts[1:]):
+        d = b - a
+        L = np.linalg.norm(d)
+        if L < 1e-9:
+            normals.append(None)
+            continue
+        nrm = np.array([-d[1], d[0]]) / L
+        m = (a + b) / 2
+        dl = model.depth_at(*(m + nrm * eps), side)
+        dr = model.depth_at(*(m - nrm * eps), side)
+        lim = rule.offset + 1e-6
+        if dl <= lim < dr:
+            normals.append(nrm)
+            ok += 1
+        elif dr <= lim < dl:
+            normals.append(-nrm)
+            ok += 1
+        else:
+            normals.append(None)
+    return normals if ok else None
+
+
+def _cross(p, s=1.0):
+    x, y = p
+    return np.array([[x - s, y - s], [x + s, y + s], [x, y], [x - s, y + s], [x + s, y - s]])
+
+
+def _outline(geom):
+    out = []
+    for p in _polys(geom):
+        out.append(np.array(p.exterior.coords))
+        out += [np.array(i.coords) for i in p.interiors]
+    return out

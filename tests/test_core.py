@@ -1,0 +1,90 @@
+import ezdxf
+import numpy as np
+import pytest
+
+from jig2d3d.core.model import JigModel
+from jig2d3d.core.rules import parse_layer
+from jig2d3d.core.solid import build_solid
+
+
+@pytest.mark.parametrize("name,kind,depth,start", [
+    ("F1.2", "F", 1.2, None),
+    ("F1.47+2.53--4.0", "F", 4.0, 1.47),
+    ("F1.47+2.53=4.0", "F", 4.0, 1.47),
+    ("B4.2", "B", 4.2, None),
+    ("PHOI 6", "PHOI", 6.0, None),
+    ("THR", "THR", None, None),
+    ("刻字", "LASER", None, None),
+    ("khung bv", "IGNORE", None, None),
+])
+def test_parse(name, kind, depth, start):
+    r = parse_layer(name)
+    assert r.kind == kind and r.depth == depth and r.start == start
+
+
+def test_parse_vat_dao():
+    r = parse_layer("vat 0.5+C1")
+    assert (r.kind, r.chamfer, r.offset, r.side) == ("VAT", 1.0, 0.5, "F")
+    assert parse_layer("VAT C1 BOT").side == "B"
+    r = parse_layer("DAO VAT C0.2")
+    assert (r.kind, r.chamfer) == ("DAO", 0.2)
+    assert parse_layer("Đảo C0.2").kind == "DAO"
+
+
+def test_sum_mismatch_note():
+    assert parse_layer("F1.47+1.53--4.0").notes
+
+
+def rect(msp, layer, x, y, w, h, closed=True):
+    msp.add_lwpolyline([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], close=closed,
+                       dxfattribs={"layer": layer})
+
+
+@pytest.fixture
+def dxf(tmp_path):
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 100, 80)
+    rect(msp, "F2.0", 10, 10, 40, 30)               # hốc sâu 2
+    msp.add_circle((30, 25), 3, dxfattribs={"layer": "F2.0"})   # đảo (lồng nhau)
+    msp.add_circle((30, 25), 3, dxfattribs={"layer": "DAO VAT C0.2"})
+    msp.add_circle((20, 20), 2, dxfattribs={"layer": "B3.5"})   # 6-2-3.5 = 0.5 < 0.6
+    rect(msp, "THR", 60, 10, 20, 20)
+    msp.add_lwpolyline([(60, 30), (60, 10)], dxfattribs={"layer": "vat C1"})
+    rect(msp, "F1.0", 60, 50, 20, 20, closed=False)  # hở
+    msp.add_line((-50, 0), (-40, 0), dxfattribs={"layer": "F2.0"})  # nét chú thích ngoài phôi
+    p = tmp_path / "t.dxf"
+    doc.saveas(p)
+    return str(p)
+
+
+def test_model_checks(dxf):
+    m = JigModel(dxf)
+    assert m.thickness == 6.0
+    msgs = " | ".join(i.message for i in m.issues)
+    assert any(i.level == "error" and "F1.0" in i.message and "không kín" in i.message for i in m.issues), msgs
+    assert any(i.level == "warning" and "Thành mỏng 0.5" in i.message for i in m.issues), msgs
+    # đảo được giữ lại
+    assert m.depth_at(30, 25) == 0
+    assert m.depth_at(15, 15) == 2.0
+    assert m.depth_at(70, 20) == float("inf")
+
+
+def test_wall_ok_when_06(dxf, tmp_path):
+    doc = ezdxf.readfile(dxf)
+    for e in doc.modelspace().query('*[layer=="B3.5"]'):
+        e.dxf.layer = "B3.4"
+    p = tmp_path / "t2.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert not any("Thành mỏng" in i.message for i in m.issues)
+
+
+def test_solid(dxf):
+    m = JigModel(dxf)
+    v, t, labels = build_solid(m)
+    assert len(t) > 100
+    assert "F2.0" in labels and "B3.5" in labels and "@CHAMFER" in labels
+    assert np.isclose(v[:, 2].max(), 6.0) and np.isclose(v[:, 2].min(), 0.0)
+    assert np.isclose(v[:, 0].max(), 100.0)
