@@ -89,10 +89,19 @@ def _bool(o, cls, args, tools):
     return op.Shape()
 
 
-def _layer_solids(o, model: JigModel, layer, z0, z1):
+def _layer_solids(o, model: JigModel, layer, z0, z1, steps=None):
     polys = model.polys.get(layer, [])
     segs = model.segs.get(layer, [None] * len(polys))
     out = []
+    if steps:   # [(z0, z1, layer, j)]: bậc nông giữ lại trong vùng sâu
+        hold = []
+        for a, b, m, j in steps:
+            sg = model.segs.get(m, [None] * len(model.polys[m]))[j]
+            w = _wire(o, sg, np.array(model.polys[m][j].exterior.coords))
+            if w is not None:
+                hold.append(_prism(o, w, a, b))
+        sol = _layer_solids(o, model, layer, z0, z1)
+        return [_bool(o, "BRepAlgoAPI_Cut", [x], hold) for x in sol] if hold else sol
     for i, kids in nest_groups(polys):
         w = _wire(o, segs[i], np.array(polys[i].exterior.coords))
         if w is None:
@@ -129,7 +138,8 @@ def build_step_shape(model: JigModel, log=None):
     f_cuts, tools = [], []
     for n in model.layers_of("F"):
         d = model.rule(n).depth or 0
-        f_cuts += _layer_solids(o, model, n, T - d, T + 1)
+        st = [(T - d - 1, T - dm, m, j) for dm, m, j in model.steps.get(n, [])]
+        f_cuts += _layer_solids(o, model, n, T - d, T + 1, st)
     islands = []
     for n in model.layers_of("DAO"):
         if model.rule(n).side == "F":
@@ -140,7 +150,8 @@ def build_step_shape(model: JigModel, log=None):
     b_cuts = []
     for n in model.layers_of("B"):
         d = model.rule(n).depth or 0
-        b_cuts += _layer_solids(o, model, n, -1, d)
+        st = [(dm, d + 1, m, j) for dm, m, j in model.steps.get(n, [])]
+        b_cuts += _layer_solids(o, model, n, -1, d, st)
     b_isl = []
     for n in model.layers_of("DAO"):
         if model.rule(n).side == "B":

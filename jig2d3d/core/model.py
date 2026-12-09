@@ -233,6 +233,10 @@ class JigModel:
         self.segs: dict[str, list] = {}           # đoạn gốc tương ứng từng polygon (hoặc None)
         self.plate_segs = None
         self.open_paths: dict[str, list[np.ndarray]] = {}   # VAT, LASER
+        self._rim: dict[str, bool] = {}
+        self._bands: dict[str, list] = {}
+        self.open_lines: list = []   # [(layer, LineString)] nét hở
+        self.steps: dict[str, list] = {}
         add = self.issues.append
 
         if not self.units_ok:
@@ -271,17 +275,14 @@ class JigModel:
             info.count = sum(1 for s in self.shapes.get(n, []) if inside(s))
 
         # --- vùng gia công
+        rim_cands = []
         for n in self.layers_of(*CLOSED_KINDS):
             r = self.rule(n)
             if r.kind == "PHOI":
                 continue
             polys, segs = self._closed_polys(n, filt=inside)
-            if r.kind in ("F", "B") and self._is_rim(polys):
-                # nét viền chạy sát mép phôi -> phay phần giữa mép phôi và nét (lấy phôi làm nét ngoài)
-                big = self.plate.buffer(1.0, join_style=2)
-                polys, segs = [big] + polys, [None] + list(segs)
-                add(Issue("info", f"Layer '{n}': nét kín chạy sát mép phôi -> hiểu là phay viền ngoài "
-                                  "(giữa mép phôi và nét).", n))
+            if r.kind in ("F", "B") and (r.rim or (r.rim is None and self._is_rim(polys))):
+                rim_cands.append(n)
             self.polys[n] = polys
             self.segs[n] = segs
             for i, a in enumerate(polys):
@@ -294,6 +295,7 @@ class JigModel:
             reg = nested_region(polys)
             if reg is not None and not reg.is_empty:
                 self.regions[n] = reg
+        self._decide_rims(rim_cands, T)
         for n in self.layers_of("VAT", "LASER"):
             self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
         self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
@@ -317,9 +319,11 @@ class JigModel:
                 for n in self.layers_of(side):
                     if n in self.regions:
                         self.regions[n] = self.regions[n].difference(isl)
+        self._find_steps()
 
         self._check_depths(T)
         self._check_walls(T)
+        self._check_ribs(T)
         self._check_chamfers()
         self._check_laser()
         for n, info in self.layers.items():
@@ -328,6 +332,40 @@ class JigModel:
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
+
+    def _decide_rims(self, cands, T):
+        """Nét kín lớn sát mép phôi: phay bên trong (mặc định) hay phay viền ngoài?
+
+        Ghi 'VIEN' / 'TRONG' trong tên layer để chỉ định. Không ghi: chọn cách hiểu ít xung đột
+        (thủng / thành mỏng) với mặt bên kia hơn; ngang nhau -> phay bên trong.
+        """
+        for n in cands:
+            r = self.rule(n)
+            polys, segs = self.polys[n], self.segs[n]
+            big = self.plate.buffer(1.0, join_style=2)
+            r_polys = [big] + polys
+            reg_rim = nested_region(r_polys)
+            if r.rim is None:
+                other = "B" if r.kind == "F" else "F"
+                lim = T - self.min_wall - (r.depth or 0) + 1e-6
+                deep = [self.regions[m] for m in self.layers_of(other)
+                        if m in self.regions and (self.rule(m).depth or 0) > lim]
+                if not deep:
+                    continue
+                u = unary_union(deep)
+                c_in = self.regions[n].intersection(u).area if n in self.regions else 0.0
+                c_rim = reg_rim.intersection(self.plate).intersection(u).area
+                if not c_rim < c_in - 1e-3:
+                    continue
+                why = "phay bên trong sẽ thủng/thành mỏng với mặt bên kia"
+            else:
+                why = "tên layer có chữ VIEN"
+            self.polys[n], self.segs[n] = r_polys, [None] + list(segs)
+            self.regions[n] = reg_rim
+            self._rim[n] = True
+            self.issues.append(Issue(
+                "info", f"Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi "
+                        f"và nét) vì {why}. Muốn phay bên trong thì thêm chữ TRONG vào tên layer.", n))
 
     def _is_rim(self, polys) -> bool:
         """Biên dạng ngoài cùng của layer chạy song song, sát mép phôi (phay viền)."""
@@ -358,6 +396,7 @@ class JigModel:
             if report:
                 for o in opened:
                     gap = float(np.linalg.norm(o[0] - o[-1]))
+                    self.open_lines.append((layer, LineString(o) if len(o) > 1 else Point(o[0])))
                     self.issues.append(Issue(
                         "error", f"Layer '{layer}': nét không kín, hở {gap:.3f} mm.",
                         layer, tuple(o[0]), [o, _cross(o[0]), _cross(o[-1])]))
@@ -410,12 +449,52 @@ class JigModel:
                 self.issues.append(Issue("warning", f"Layer '{n}': sâu {fmt(d)}, đáy còn {fmt(T - d)} mm "
                                                     f"< {fmt(self.min_wall)}.", n, (c.x, c.y), _outline(reg)))
 
+    def _find_steps(self):
+        """Nét nông hơn nằm gọn trong vùng phay sâu hơn (cùng mặt) -> bậc giữ lại ở độ sâu nét nông.
+
+        self.steps[layer sâu] = [(độ sâu nông, layer nông, chỉ số polygon), ...]
+        """
+        self.steps: dict[str, list] = {}
+        for side in ("F", "B"):
+            lays = [n for n in self.layers_of(side) if n in self.regions]
+            for n in lays:
+                dn = self.rule(n).depth or 0
+                zone = self.regions[n].buffer(0.01)
+                for m in lays:
+                    dm = self.rule(m).depth or 0
+                    if m == n or dm >= dn:
+                        continue
+                    for j, q in enumerate(self.polys.get(m, [])):
+                        if j == 0 and getattr(self, "_rim", {}).get(m):
+                            continue
+                        if Polygon(q.exterior).within(zone):
+                            self.steps.setdefault(n, []).append((dm, m, j))
+
+    def step_shell(self, m, j) -> Polygon:
+        return Polygon(self.polys[m][j].exterior)
+
+    def cut_region(self, n):
+        """Vùng phay hết độ sâu của layer n (đã trừ các bậc nông nằm bên trong)."""
+        reg = self.regions[n]
+        st = self.steps.get(n)
+        if st:
+            reg = reg.difference(unary_union([self.step_shell(m, j) for _, m, j in st]))
+        return reg
+
     def depth_bands(self, side):
-        """[(độ sâu, vùng)] theo độ sâu lớn nhất tại mỗi điểm (không chồng nhau)."""
+        """[(độ sâu, vùng)] không chồng nhau; bậc nông nằm trong hốc sâu được tính theo độ sâu nông."""
+        cache = self.__dict__.setdefault("_bands", {})
+        if side not in cache:
+            cache[side] = self._depth_bands(side)
+        return cache[side]
+
+    def _depth_bands(self, side):
         by_d: dict[float, list] = {}
         for n in self.layers_of(side):
             if n in self.regions:
-                by_d.setdefault(self.rule(n).depth or 0, []).append(self.regions[n])
+                by_d.setdefault(self.rule(n).depth or 0, []).append(self.cut_region(n))
+                for dm, m, j in self.steps.get(n, []):
+                    by_d.setdefault(dm, []).append(self.step_shell(m, j).intersection(self.regions[n]))
         out, covered = [], None
         for d in sorted(by_d, reverse=True):
             g = unary_union(by_d[d]).intersection(self.plate)
@@ -441,6 +520,7 @@ class JigModel:
                 marks = [m for p in ps for m in _outline(p)]
                 c = ps[0].representative_point()
                 where = f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí"
+                where += self._open_hint(inter)
                 if wall <= 1e-6:
                     self.issues.append(Issue(
                         "warning", f"Thủng xuyên do mặt trước sâu {fmt(dF)} + mặt sau sâu {fmt(dB)} "
@@ -451,6 +531,72 @@ class JigModel:
                         "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: mặt trước sâu {fmt(dF)} "
                                    f"+ mặt sau sâu {fmt(dB)} ({where}).", "", (c.x, c.y), marks))
 
+    def _open_hint(self, geom) -> str:
+        """Gợi ý khi vùng bị báo nằm cạnh nét hở (nét hở không được tính là biên dạng)."""
+        near = sorted({n for n, ln in self.open_lines if ln.distance(geom) < 1.0})
+        return f"; gần nét hở ở layer {', '.join(near)} - có thể do nét hở" if near else ""
+
+    def _check_ribs(self, T):
+        """Cạnh mỏng: thành đứng (bề ngang) giữa các hốc / hốc với mép phôi < thành tối thiểu."""
+        w = self.min_wall
+        fb, bb = self.depth_bands("F"), self.depth_bands("B")
+        thr = [self.regions[n] for n in self.layers_of("THR") if n in self.regions]
+        hs = sorted({0.0, T} | {T - d for d, _ in fb} | {d for d, _ in bb})
+        hs = [h for h in hs if 0 <= h <= T]
+        # vùng cắt cộng dồn: mặt trước theo độ sâu giảm dần, mặt sau theo độ sâu giảm dần
+        fcum, acc = [], None
+        for d, g in fb:                      # depth_bands đã sắp sâu -> nông
+            acc = g if acc is None else acc.union(g)
+            fcum.append((d, acc))
+        bcum, acc = [], None
+        for d, g in bb:
+            acc = g if acc is None else acc.union(g)
+            bcum.append((d, acc))
+        thr_u = unary_union(thr) if thr else None
+        found = []   # [(bề rộng, polygon)]
+        for h0, h1 in zip(hs, hs[1:]):
+            if h1 - h0 < 1e-3:
+                continue
+            h = (h0 + h1) / 2   # độ cao tính từ mặt sau
+            cut = [c for c in (next((u for d, u in reversed(fcum) if T - d < h), None),
+                               next((u for d, u in reversed(bcum) if d > h), None), thr_u) if c is not None]
+            if not cut:
+                continue
+            mat = self.plate.difference(unary_union(cut))
+            if mat.is_empty:
+                continue
+            opened = mat.buffer(-w / 2, join_style=2).buffer(w / 2, join_style=2)
+            for p in _polys(mat.difference(opened.buffer(1e-4))):
+                if p.area < 0.5 * w * w:
+                    continue
+                try:
+                    from shapely import maximum_inscribed_circle
+                    width = 2 * maximum_inscribed_circle(p, 0.02).length
+                except Exception:
+                    width = 2 * p.area / max(p.length, 1e-9)
+                if width < 0.05 or width >= w - 1e-3:
+                    continue
+                for k, (w0, q) in enumerate(found):
+                    if q.intersects(p):
+                        found[k] = (min(w0, width), q.union(p))
+                        break
+                else:
+                    found.append((width, p))
+        groups: dict[int, list] = {}         # gộp theo khoảng 0.1 mm
+        for width, p in found:
+            groups.setdefault(int(width * 10 + 1e-6), []).append((width, p))
+        for k in sorted(groups):
+            items = sorted(groups[k], key=lambda t: t[0])
+            ps = [p for _, p in items]
+            lo, hi = items[0][0], items[-1][0]
+            rng = fmt(round(lo, 2)) if hi - lo < 0.01 else f"{fmt(round(lo, 2))}-{fmt(round(hi, 2))}"
+            c = ps[0].representative_point()
+            where = f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí"
+            where += self._open_hint(unary_union(ps))
+            self.issues.append(Issue(
+                "warning", f"Cạnh mỏng {rng} mm < {fmt(w)}: thành đứng giữa 2 hốc hoặc hốc với mép phôi "
+                           f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)]))
+
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
         pt = Point(x, y)
@@ -459,11 +605,10 @@ class JigModel:
         for n in self.layers_of("THR"):
             if n in self.regions and self.regions[n].covers(pt):
                 return float("inf")
-        d = 0.0
-        for n in self.layers_of(side):
-            if n in self.regions and self.regions[n].covers(pt):
-                d = max(d, self.rule(n).depth or 0)
-        return d
+        for d, g in self.depth_bands(side):
+            if g.covers(pt):
+                return d
+        return 0.0
 
     def _check_chamfers(self):
         for n in self.layers_of("VAT"):

@@ -27,7 +27,8 @@ Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 | Layer khác | Bỏ qua (khung, kích thước, ghi chú, hình chiếu...) |
 
 - Hai đường kín lồng nhau trên cùng layer → phay phần ở giữa.
-- Một đường kín chạy song song, sát mép phôi (layer F/B) → hiểu là **phay viền ngoài**: phay phần giữa mép phôi và nét.
+- Một đường kín lớn chạy sát mép phôi (layer F/B): mặc định phay bên trong; nếu phay bên trong gây thủng/thành mỏng với mặt bên kia thì hiểu là **phay viền ngoài** (giữa mép phôi và nét). Ghi `VIEN` (vd `B2.5 VIEN`) hoặc `TRONG` vào tên layer để chỉ định.
+- Nét nông nằm gọn trong vùng phay sâu hơn cùng mặt (vd `B0.9` trong `B1.8`) → **bậc giữ lại** ở độ sâu nông.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
 - Không phân biệt chữ hoa/thường, có dấu hay không dấu.
 
@@ -35,6 +36,8 @@ Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 - Nét không kín (tô đỏ, đánh dấu 2 đầu hở). Nét rời khít nhau được tự nối.
 - Nét trùng/thừa, đường bao tự cắt.
 - Thành còn lại giữa mặt trước và mặt sau < giá trị tối thiểu (mặc định 0.6 mm), hoặc bị thủng.
+- **Cạnh mỏng**: thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi, < giá trị tối thiểu (xét ở mọi độ sâu, cả mặt trước lẫn mặt sau).
+- Cảnh báo nằm cạnh nét hở sẽ ghi thêm "có thể do nét hở".
 - Độ sâu vượt chiều dày phôi.
 - Tên layer cộng sai (vd `F1.47+1.53=4.0`).
 - Chữ laser nằm trên vùng phay.

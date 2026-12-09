@@ -189,3 +189,53 @@ def test_rim_contour_mills_outside(tmp_path):
     v, t, _ = build_solid(m)
     expect = 200 * 150 * 5 - (200 * 150 - 188 * 138) * 2.5 - 40 * 40 * 2.3
     assert abs(_vol(v, t) - expect) / expect < 1e-3
+
+
+def test_shallow_step_inside_deep_pocket(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 100)
+    rect(msp, "B1.8", 10, 10, 60, 60)
+    rect(msp, "B0.9", 20, 20, 20, 20)     # bậc nông nằm trong hốc sâu -> giữ lại ở 0.9
+    rect(msp, "F4", 22, 22, 10, 10)
+    p = tmp_path / "step.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert m.depth_at(15, 15, "B") == 1.8
+    assert m.depth_at(25, 25, "B") == 0.9
+    assert not any("Thủng" in i.message for i in m.issues)
+    assert any("Thành mỏng 0.1" in i.message for i in m.issues)
+    v, t, _ = build_solid(m)
+    expect = 100 * 100 * 5 - (60 * 60 - 20 * 20) * 1.8 - 20 * 20 * 0.9 - 10 * 10 * 4
+    assert abs(_vol(v, t) - expect) / expect < 1e-3
+    pytest.importorskip("OCP")
+    from jig2d3d.core.step import build_step_shape, shape_volume
+    assert abs(shape_volume(build_step_shape(m)) - expect) < 0.5
+
+
+def test_thin_rib_warning(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 100)
+    rect(msp, "F2", 10, 10, 20, 20)
+    rect(msp, "F2", 30.4, 10, 20, 20)     # thành 0.4 giữa 2 hốc
+    rect(msp, "F3", 60, 10, 20, 20)
+    rect(msp, "F3", 81, 10, 10, 20)       # thành 1.0: không báo
+    p = tmp_path / "rib.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    ribs = [i for i in m.issues if "Cạnh mỏng" in i.message]
+    assert len(ribs) == 1 and "0.4" in ribs[0].message and "1 vị trí" in ribs[0].message
+
+
+def test_rim_keywords(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 200, 150)
+    rect(msp, "F1.2", 6, 6, 188, 138)      # không xung đột -> mặc định phay trong
+    rect(msp, "B1 VIEN", 6, 6, 188, 138)   # chỉ định phay viền
+    p = tmp_path / "kw.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert m.depth_at(100, 75, "F") == 1.2 and m.depth_at(3, 3, "F") == 0.0
+    assert m.depth_at(3, 3, "B") == 1.0 and m.depth_at(100, 75, "B") == 0.0

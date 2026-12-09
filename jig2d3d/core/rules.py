@@ -45,6 +45,7 @@ class LayerRule:
     offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
     angle: float | None = None      # VTOOL: góc dao (độ)
     side: str = "F"                 # VAT/DAO: mặt F hoặc B
+    rim: bool | None = None         # F/B: True = phay viền ngoài (ghi VIEN), False = phay trong (ghi TRONG)
     notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
 
     def describe(self) -> str:
@@ -55,6 +56,8 @@ class LayerRule:
             s = f"{'Mặt trước' if k == 'F' else 'Mặt sau'} sâu {fmt(self.depth)}"
             if self.start:
                 s += f" (từ {fmt(self.start)})"
+            if self.rim:
+                s += ", phay viền ngoài"
             return s
         if k == "VAT":
             s = f"Vát C{fmt(self.chamfer)} mặt {'sau' if self.side == 'B' else 'trước'}"
@@ -131,5 +134,9 @@ def parse_layer(name: str) -> LayerRule:
             r.depth = s
         if len(terms) > 1:
             r.start = terms[0]
+        if re.search(r"\bVIEN\b", n):
+            r.rim = True
+        elif re.search(r"\bTRONG\b", n):
+            r.rim = False
         return r
     return LayerRule("IGNORE")

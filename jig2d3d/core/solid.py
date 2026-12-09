@@ -100,14 +100,16 @@ def _build_solid(model: JigModel, coarse: float):
     T = model.thickness
     plate = _prism(model.plate, 0, T)
     cuts = []
-    for n in model.layers_of("F"):
-        if n in model.regions:
+    for side in ("F", "B"):
+        for n in model.layers_of(side):
+            if n not in model.regions:
+                continue
             d = model.rule(n).depth or 0
-            cuts.append(_prism(model.regions[n], T - d, T + 1))
-    for n in model.layers_of("B"):
-        if n in model.regions:
-            d = model.rule(n).depth or 0
-            cuts.append(_prism(model.regions[n], -1, d))
+            c = _prism(model.regions[n], T - d, T + 1) if side == "F" else _prism(model.regions[n], -1, d)
+            for dm, m, j in model.steps.get(n, []):   # bậc nông nằm trong: giữ lại phần dưới độ sâu nông
+                sh = model.step_shell(m, j)
+                c = c - (_prism(sh, T - d - 1, T - dm) if side == "F" else _prism(sh, dm, d + 1))
+            cuts.append(c)
     for n in model.layers_of("THR"):
         if n in model.regions:
             cuts.append(_prism(model.regions[n], -1, T + 1))
