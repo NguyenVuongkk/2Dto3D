@@ -276,6 +276,12 @@ class JigModel:
             if r.kind == "PHOI":
                 continue
             polys, segs = self._closed_polys(n, filt=inside)
+            if r.kind in ("F", "B") and self._is_rim(polys):
+                # nét viền chạy sát mép phôi -> phay phần giữa mép phôi và nét (lấy phôi làm nét ngoài)
+                big = self.plate.buffer(1.0, join_style=2)
+                polys, segs = [big] + polys, [None] + list(segs)
+                add(Issue("info", f"Layer '{n}': nét kín chạy sát mép phôi -> hiểu là phay viền ngoài "
+                                  "(giữa mép phôi và nét).", n))
             self.polys[n] = polys
             self.segs[n] = segs
             for i, a in enumerate(polys):
@@ -322,6 +328,21 @@ class JigModel:
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
+
+    def _is_rim(self, polys) -> bool:
+        """Biên dạng ngoài cùng của layer chạy song song, sát mép phôi (phay viền)."""
+        if not polys:
+            return False
+        p = max(polys, key=lambda q: q.area)
+        shell = Polygon(p.exterior)
+        x0, y0, x1, y1 = self.plate.bounds
+        lim = 0.1 * min(x1 - x0, y1 - y0)
+        if shell.area < 0.5 * self.plate.area or not self.plate.buffer(0.01).contains(shell):
+            return False
+        if shell.exterior.hausdorff_distance(self.plate.exterior) > lim:
+            return False
+        grown = shell.buffer(1e-6)
+        return all(q is p or grown.contains(Polygon(q.exterior)) for q in polys)
 
     def _closed_polys(self, layer, filt=None, report=True):
         shapes = [s for s in self.shapes.get(layer, []) if filt is None or filt(s)]

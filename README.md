@@ -27,6 +27,7 @@ Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 | Layer khác | Bỏ qua (khung, kích thước, ghi chú, hình chiếu...) |
 
 - Hai đường kín lồng nhau trên cùng layer → phay phần ở giữa.
+- Một đường kín chạy song song, sát mép phôi (layer F/B) → hiểu là **phay viền ngoài**: phay phần giữa mép phôi và nét.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
 - Không phân biệt chữ hoa/thường, có dấu hay không dấu.
 

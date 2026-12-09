@@ -172,3 +172,20 @@ def test_step_mesh_roundtrip(dxf, tmp_path):
     sh = r.OneShape()
     assert BRepCheck_Analyzer(sh).IsValid()
     assert abs(shape_volume(sh) - _vol(v, t)) < 0.1
+
+
+def test_rim_contour_mills_outside(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 200, 150)
+    rect(msp, "B2.5", 6, 6, 188, 138)     # nét viền sát mép phôi -> phay viền ngoài
+    rect(msp, "F2.3", 50, 50, 40, 40)
+    p = tmp_path / "rim.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert m.depth_at(3, 3, "B") == 2.5
+    assert m.depth_at(100, 75, "B") == 0.0
+    assert not any("Thành mỏng" in i.message for i in m.issues)
+    v, t, _ = build_solid(m)
+    expect = 200 * 150 * 5 - (200 * 150 - 188 * 138) * 2.5 - 40 * 40 * 2.3
+    assert abs(_vol(v, t) - expect) / expect < 1e-3
