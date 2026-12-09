@@ -42,6 +42,7 @@ class Issue:
     layer: str = ""
     where: tuple[float, float] | None = None
     marks: list = field(default_factory=list)  # list[np.ndarray (N,2)] để tô đỏ
+    spots: list = field(default_factory=list)  # [(x, y, bán kính)] từng vị trí -> mũi tên chỉ vào
 
     @property
     def icon(self):
@@ -521,15 +522,16 @@ class JigModel:
                 c = ps[0].representative_point()
                 where = f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí"
                 where += self._open_hint(inter)
+                spots = _spots(ps)
                 if wall <= 1e-6:
                     self.issues.append(Issue(
                         "warning", f"Thủng xuyên do mặt trước sâu {fmt(dF)} + mặt sau sâu {fmt(dB)} "
                                    f"≥ phôi {fmt(T)} ({where}). Kiểm tra có đúng ý không.",
-                        "", (c.x, c.y), marks))
+                        "", (c.x, c.y), marks, spots))
                 else:
                     self.issues.append(Issue(
                         "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: mặt trước sâu {fmt(dF)} "
-                                   f"+ mặt sau sâu {fmt(dB)} ({where}).", "", (c.x, c.y), marks))
+                                   f"+ mặt sau sâu {fmt(dB)} ({where}).", "", (c.x, c.y), marks, spots))
 
     def _open_hint(self, geom) -> str:
         """Gợi ý khi vùng bị báo nằm cạnh nét hở (nét hở không được tính là biên dạng)."""
@@ -595,7 +597,7 @@ class JigModel:
             where += self._open_hint(unary_union(ps))
             self.issues.append(Issue(
                 "warning", f"Cạnh mỏng {rng} mm < {fmt(w)}: thành đứng giữa 2 hốc hoặc hốc với mép phôi "
-                           f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)]))
+                           f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)], _spots(ps)))
 
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
@@ -789,6 +791,17 @@ def chain_segs(pieces, tol=JOIN_TOL):
             last = ch[-1]
             ch[-1] = last[:-1] + (ch[0][1],)
         out.append((ch, bool(closed)))
+    return out
+
+
+def _spots(ps):
+    """Điểm chỉ mũi tên cho từng vùng: điểm nằm trong vùng, bán kính theo kích thước vùng."""
+    out = []
+    for p in ps:
+        c = p.representative_point()
+        x0, y0, x1, y1 = p.bounds
+        out.append((c.x, c.y, max(x1 - x0, y1 - y0) / 2))
+    out.sort(key=lambda t: (-round(t[1], 0), t[0]))   # trên xuống, trái sang
     return out
 
 

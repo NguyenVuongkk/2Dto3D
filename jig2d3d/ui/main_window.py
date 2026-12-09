@@ -100,7 +100,10 @@ class MainWindow(QtWidgets.QMainWindow):
         lv.addWidget(self.lbl_issues)
         self.issues = QtWidgets.QListWidget()
         self.issues.setWordWrap(True)
+        self.issues.itemClicked.connect(lambda it: self._issue_clicked(self.issues.row(it), True))
         self.issues.currentRowChanged.connect(self._issue_clicked)
+        self._spot = (-1, 0)     # (dòng cảnh báo, vị trí đang xem)
+        self._spot_skip = False  # click đầu tiên vào dòng mới: chỉ chọn, chưa sang vị trí kế
         lv.addWidget(self.issues, 2)
 
         # ---------------- bên phải
@@ -318,6 +321,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # ============================================================== lỗi
     def _refresh(self):
         m = self.model
+        self._spot = (-1, 0)
         if m.plate is not None:
             x0, y0, x1, y1 = m.plate.bounds
             size = f"Phôi {x1 - x0:g} × {y1 - y0:g} × {fmt(m.thickness)} mm"
@@ -341,12 +345,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_issues.setText(f"Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo")
         self.view2d.add_marks(m.issues)
 
-    def _issue_clicked(self, row):
+    def _issue_clicked(self, row, click=False):
         if not self.model or row < 0 or row >= len(self.model.issues):
             return
+        if click and self._spot[0] != row:
+            return          # lần click đầu đã được currentRowChanged xử lý
+        idx = self._spot[1] + 1 if (click and self._spot[0] == row) else 0
+        if click and self._spot[0] == row and self._spot_skip:
+            idx, self._spot_skip = self._spot[1], False
+        else:
+            self._spot_skip = not click
         iss = self.model.issues[row]
         self.tabs.setCurrentIndex(0)
-        self.view2d.focus_issue(iss)
+        n = self.view2d.focus_issue(iss, idx)
+        self._spot = (row, idx % n if n else 0)
+        if n > 1:
+            self.statusBar().showMessage(f"Vị trí {self._spot[1] + 1}/{n} (mũi tên đỏ đậm). "
+                                         "Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.")
         if iss.layer:
             r = self._row_of(iss.layer)
             if r >= 0:
