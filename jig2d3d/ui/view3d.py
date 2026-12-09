@@ -6,8 +6,10 @@ import pyvista as pv
 from ezdxf.colors import aci2rgb
 from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
 from ..i18n import Bind, tr
+from .nav3d import SWNavigator
 
 MATERIALS = {
     "Nhôm": "#c3c8cf",
@@ -19,6 +21,21 @@ MATERIALS = {
     "Bakelite": "#b5652b",
     "Thép": "#8f969e",
 }
+
+
+def _setting(key, default):
+    try:
+        v = QtCore.QSettings("jig2d3d", "jig2d3d").value(key, default)
+        return v if isinstance(v, bool) else str(v).lower() == "true"
+    except Exception:
+        return default
+
+
+def _set_setting(key, value):
+    try:
+        QtCore.QSettings("jig2d3d", "jig2d3d").setValue(key, bool(value))
+    except Exception:
+        pass
 
 
 def aci_rgb(aci: int):
@@ -90,6 +107,21 @@ class View3D(QtWidgets.QWidget):
         bar.addSeparator()
         self.act_shot = bar.addAction("Chụp ảnh", self.screenshot)
         self.tx.add(self.act_shot.setText, "Chụp ảnh")
+        bar.addSeparator()
+        self.act_wheel = bar.addAction("Đảo chiều lăn")
+        self.tx.add(self.act_wheel.setText, "Đảo chiều lăn")
+        self.tx.add(self.act_wheel.setToolTip, "Mặc định như SolidWorks: lăn ra trước = thu nhỏ, lăn về sau = phóng to. "
+                                                "Bấm để đảo lại.")
+        self.act_wheel.setCheckable(True)
+        self.act_wheel.setChecked(_setting("wheel_reverse", False))
+        self.act_wheel.toggled.connect(lambda on: _set_setting("wheel_reverse", on))
+        self.act_help = bar.addAction("Chuột 3D", self.show_help)
+        self.tx.add(self.act_help.setText, "Chuột 3D")
+
+        # điều khiển kiểu SolidWorks: bỏ kiểu mặc định (chuột trái xoay) của VTK
+        self.plotter.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
+        self.nav = SWNavigator(self.plotter, self.plotter.interactor, self._pivot,
+                               lambda: self.act_wheel.isChecked())
 
         self.model = None
         self.mesh: pv.PolyData | None = None
@@ -101,6 +133,21 @@ class View3D(QtWidgets.QWidget):
 
     def retranslate(self):
         self.tx.apply()
+
+    def _pivot(self):
+        """Tâm xoay = tâm mô hình."""
+        return None if self.mesh is None else self.mesh.center
+
+    def show_help(self):
+        QtWidgets.QMessageBox.information(self, tr("Chuột 3D"), tr(
+            "Điều khiển giống SolidWorks:\n"
+            "• Chuột giữa (kéo): xoay mô hình\n"
+            "• Ctrl + chuột giữa (kéo): dịch\n"
+            "• Shift + chuột giữa (kéo): phóng to / thu nhỏ\n"
+            "• Con lăn: phóng / thu tại vị trí con trỏ\n"
+            "• Nhấp đúp chuột giữa hoặc phím F: vừa khít\n"
+            "• Phím mũi tên: xoay 15° (Shift: 90°); Ctrl + mũi tên: dịch\n"
+            "• Chuột trái: chọn điểm xem độ sâu / đo"))
 
     # ------------------------------------------------------------------ dữ liệu
     def set_solid(self, model, verts, tris, labels, laser, layer_colors):

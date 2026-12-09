@@ -124,6 +124,17 @@ ZH = {
     "Nhôm": "铝", "Nhôm anode cafe": "铝（阳极咖啡色）", "Nhôm anode đen": "铝（阳极黑色）",
     "Durostone (xanh)": "合成石（蓝）", "Durostone (đen)": "合成石（黑）",
     "FR4": "FR4", "Bakelite": "电木", "Thép": "钢",
+    "Đảo chiều lăn": "反转滚轮方向",
+    "Mặc định như SolidWorks: lăn ra trước = thu nhỏ, lăn về sau = phóng to. Bấm để đảo lại.":
+        "默认与 SolidWorks 相同：向前滚动 = 缩小，向后滚动 = 放大。点击可反转。",
+    "Chuột 3D": "3D 鼠标操作",
+    "Điều khiển giống SolidWorks:\n• Chuột giữa (kéo): xoay mô hình\n• Ctrl + chuột giữa (kéo): dịch\n"
+    "• Shift + chuột giữa (kéo): phóng to / thu nhỏ\n• Con lăn: phóng / thu tại vị trí con trỏ\n"
+    "• Nhấp đúp chuột giữa hoặc phím F: vừa khít\n• Phím mũi tên: xoay 15° (Shift: 90°); Ctrl + mũi tên: dịch\n"
+    "• Chuột trái: chọn điểm xem độ sâu / đo":
+        "操作方式与 SolidWorks 相同：\n• 鼠标中键拖动：旋转模型\n• Ctrl + 中键拖动：平移\n"
+        "• Shift + 中键拖动：放大 / 缩小\n• 滚轮：以光标位置为中心缩放\n• 双击中键或按 F：适应窗口\n"
+        "• 方向键：旋转 15°（Shift：90°）；Ctrl + 方向键：平移\n• 鼠标左键：点选查看深度 / 测量",
     "Khoảng cách: {d} mm": "距离：{d} mm",
     "Đo: click 2 điểm trên mô hình": "测量：在模型上点击两个点",
     "Đã lưu ảnh: {fn}": "已保存图片：{fn}",

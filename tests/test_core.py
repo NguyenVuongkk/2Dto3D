@@ -280,3 +280,53 @@ def test_region_rules_all_cases(tmp_path):
     b = lambda x, y: m.depth_at(x, y, "B")
     assert b(3, 3) == 2 and b(150, 10) == 0 and b(120, 100) == 2 and b(50, 100) == 0
     assert not any(i.level == "error" for i in m.issues)
+
+
+def _project(p, pos, fp, up, ang=30.0):
+    """Chiếu pinhole: trả (x phải, y lên, độ sâu)."""
+    p, pos, fp, up = (np.asarray(v, float) for v in (p, pos, fp, up))
+    d = fp - pos; d /= np.linalg.norm(d)
+    r = np.cross(d, up); r /= np.linalg.norm(r)
+    u = np.cross(r, d)
+    v = p - pos
+    z = v @ d
+    t = np.tan(np.radians(ang) / 2)
+    return (v @ r) / (z * t), (v @ u) / (z * t), z
+
+
+def test_nav3d_solidworks_like():
+    from jig2d3d.ui import nav3d
+    pos, fp, up = (0, 0, 10), (0, 0, 0), (0, 1, 0)
+    piv = (0, 0, 0)
+    near, top = (0, 0, 1), (0, 1, 0)
+    # kéo chuột sang phải: mặt gần người xem chạy sang phải
+    p2, f2, u2 = nav3d.rotate(pos, fp, up, piv, 50, 0)
+    assert _project(near, p2, f2, u2)[0] > 0.01
+    # kéo chuột xuống: mặt trên xoay về phía người xem (lại gần camera)
+    p3, f3, u3 = nav3d.rotate(pos, fp, up, piv, 0, 50)
+    assert _project(top, p3, f3, u3)[2] < _project(top, pos, fp, up)[2] - 0.01
+    # xoay không làm đổi khoảng cách tới tâm, view-up vuông góc hướng nhìn
+    assert abs(np.linalg.norm(np.array(p2) - piv) - 10) < 1e-9
+    assert abs(np.dot(u2, np.array(f2) - np.array(p2))) < 1e-9
+    # xoay 360° (900 px * 0.4) trở về chỗ cũ
+    p, f, u = pos, fp, up
+    for _ in range(9):
+        p, f, u = nav3d.rotate(p, f, u, piv, 100, 0)
+    assert np.allclose(p, pos, atol=1e-6)
+    # dịch: điểm bám theo con trỏ (đúng bằng số px kéo)
+    q = (1.0, 0.5, 0.0)
+    x0, y0, _ = _project(q, pos, fp, up)
+    np_, nf_ = nav3d.pan(pos, fp, up, 40, 20, 10, 30.0, 800)
+    x1, y1, _ = _project(q, np_, nf_, up)
+    ppx = 2 / (2 * np.tan(np.radians(15)) * 10) * 400 / 400   # px trên mỗi đơn vị chuẩn hoá
+    assert (x1 - x0) * 400 == pytest.approx(40, rel=1e-6) and (y1 - y0) * 400 == pytest.approx(-20, rel=1e-6)
+    # phóng tại con trỏ: điểm dưới con trỏ đứng yên trên màn hình, khoảng cách giảm
+    P = (2.0, 1.0, 0.0)
+    a = _project(P, pos, fp, up)
+    pz, fz = nav3d.zoom_about(pos, fp, P, 2.0)
+    b = _project(P, pz, fz, up)
+    assert (a[0], a[1]) == pytest.approx((b[0], b[1]))
+    assert b[2] == pytest.approx(a[2] / 2)
+    # con lăn: mặc định ra trước = thu nhỏ (như SolidWorks), có đảo chiều
+    assert nav3d.wheel_factor(120) < 1 < nav3d.wheel_factor(-120)
+    assert nav3d.wheel_factor(120, reverse=True) > 1

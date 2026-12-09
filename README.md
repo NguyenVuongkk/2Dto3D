@@ -14,6 +14,11 @@ Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 Trên thanh công cụ có ô **Ngôn ngữ / 语言**: Tiếng Việt hoặc 中文 (简体). Đổi là áp dụng ngay cho toàn bộ giao diện,
 bảng layer, danh sách cảnh báo và hộp thoại; lựa chọn được nhớ cho lần mở sau. Tên layer trong bản vẽ giữ nguyên.
 
+## Điều khiển 3D (giống SolidWorks)
+Chuột giữa kéo = xoay quanh tâm mô hình · Ctrl + chuột giữa = dịch · Shift + chuột giữa = phóng/thu ·
+con lăn = phóng/thu tại vị trí con trỏ (lăn ra trước = thu nhỏ; nút "Đảo chiều lăn" để đổi) ·
+nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xoay 15° (Shift 90°) · chuột trái = chọn điểm/đo.
+
 ## Quy ước tên layer
 
 | Tên layer | Ý nghĩa |
