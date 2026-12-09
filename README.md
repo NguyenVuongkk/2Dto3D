@@ -3,9 +3,10 @@
 Phần mềm Windows đọc bản vẽ jig SMT (DXF), tự nhận dạng độ sâu theo tên layer, kiểm tra lỗi bản vẽ và dựng mô hình 3D sau gia công.
 
 ## Tải về (không cần cài Python)
-1. Vào tab **Actions** của repo → chọn lần chạy **Build Windows exe** mới nhất (dấu ✔ xanh).
-2. Kéo xuống mục **Artifacts** → tải **Jig2D3D-windows**.
-3. Giải nén → chạy `Jig2D3D.exe`.
+Bản mới nhất (link cố định, không cần đăng nhập):
+https://github.com/NguyenVuongkk/2Dto3D/releases/latest/download/Jig2D3D-windows.zip
+
+Giải nén → chạy `Jig2D3D.exe`. Các bản cũ (giữ 5 bản gần nhất) ở mục **Releases**.
 
 Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 
