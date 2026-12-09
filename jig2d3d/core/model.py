@@ -227,9 +227,14 @@ class JigModel:
                 continue
             polys, _ = self._closed_polys(n, filt=inside)
             self.polys[n] = polys
-            reg = None
-            for p in polys:       # chẵn - lẻ: 2 đường lồng nhau -> phay phần giữa
-                reg = p if reg is None else reg.symmetric_difference(p)
+            for i, a in enumerate(polys):
+                for b in polys[i + 1:]:
+                    if a.overlaps(b) and a.intersection(b).area > 1e-4:
+                        c = a.intersection(b).representative_point()
+                        self.issues.append(Issue("info", f"Layer '{n}': 2 biên dạng cắt chéo nhau -> đã gộp "
+                                                         "thành 1 vùng phay.", n, (c.x, c.y),
+                                                 _outline(a.intersection(b))))
+            reg = nested_region(polys)
             if reg is not None and not reg.is_empty:
                 self.regions[n] = reg
         for n in self.layers_of("VAT", "LASER"):
@@ -445,6 +450,31 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
         else:
             normals.append(None)
     return normals if ok else None
+
+
+def nested_region(polys: list[Polygon]):
+    """Vùng phay theo cấp lồng nhau trên cùng 1 layer.
+
+    Cấp 0 (ngoài cùng) phay, cấp 1 giữ lại, cấp 2 phay, ... :
+      1 biên dạng      -> phay bên trong
+      2 lồng nhau      -> phay phần giữa 2 nét
+      3 lồng nhau      -> phay giữa 2 nét ngoài + bên trong vòng trong cùng
+    Các biên dạng cắt chéo nhau (không chứa nhau) cùng cấp -> gộp lại.
+    """
+    if not polys:
+        return None
+    shells = [Polygon(p.exterior) for p in polys]
+    grown = [s.buffer(1e-6) for s in shells]
+    level = [sum(1 for j in range(len(shells)) if j != i and grown[j].contains(shells[i])
+                 and shells[j].area > shells[i].area) for i in range(len(shells))]
+    pieces = []
+    for i, s in enumerate(shells):
+        if level[i] % 2:
+            continue
+        kids = [shells[j] for j in range(len(shells))
+                if level[j] == level[i] + 1 and grown[i].contains(shells[j])]
+        pieces.append(s.difference(unary_union(kids)) if kids else s)
+    return unary_union(pieces)
 
 
 def _cross(p, s=1.0):

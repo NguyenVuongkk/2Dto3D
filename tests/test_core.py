@@ -88,3 +88,24 @@ def test_solid(dxf):
     assert "F2.0" in labels and "B3.5" in labels and "@CHAMFER" in labels
     assert np.isclose(v[:, 2].max(), 6.0) and np.isclose(v[:, 2].min(), 0.0)
     assert np.isclose(v[:, 0].max(), 100.0)
+
+
+def test_nesting_levels(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 200, 100)
+    rect(msp, "F2", 10, 10, 80, 80)       # 3 vòng lồng nhau
+    rect(msp, "F2", 20, 20, 60, 60)
+    rect(msp, "F2", 30, 30, 40, 40)
+    rect(msp, "F3", 110, 10, 30, 30)      # 2 vòng cắt chéo nhau -> gộp
+    rect(msp, "F3", 125, 25, 30, 30)
+    rect(msp, "F1", 160, 60, 30, 30)      # 1 vòng -> phay trong
+    p = tmp_path / "nest.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert m.depth_at(15, 15) == 2.0      # giữa vòng 1 và 2
+    assert m.depth_at(25, 25) == 0.0      # giữa vòng 2 và 3: giữ lại
+    assert m.depth_at(50, 50) == 2.0      # trong vòng trong cùng
+    assert m.depth_at(130, 30) == 3.0     # phần chồng của 2 vòng cắt nhau
+    assert m.depth_at(150, 50) == 3.0
+    assert m.depth_at(175, 75) == 1.0
