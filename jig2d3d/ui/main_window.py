@@ -44,6 +44,8 @@ class MainWindow(QtWidgets.QMainWindow):
         f = self.act_3d.font()
         f.setBold(True)
         self.act_3d.setFont(f)
+        self.act_step = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "Lưu STEP", self.export_step)
+        self.act_step.setToolTip("Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
         self.act_stl = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "Lưu STL", self.export_stl)
         tb.addSeparator()
         tb.addWidget(QtWidgets.QLabel(" Thành tối thiểu: "))
@@ -55,8 +57,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_wall.setValue(float(self.settings.value("min_wall", 0.6)))
         self.sp_wall.valueChanged.connect(self._wall_changed)
         tb.addWidget(self.sp_wall)
-        for a in (self.act_reload, self.act_3d, self.act_stl):
+        for a in (self.act_reload, self.act_3d, self.act_stl, self.act_step):
             a.setEnabled(False)
+        self._step_job = None
 
         # ---------------- bên trái
         left = QtWidgets.QWidget()
@@ -124,6 +127,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_xy)
         self.statusBar().showMessage("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả).")
 
+    def closeEvent(self, ev):
+        if self._step_job is not None:
+            self._step_job[0].wait()
+        try:
+            self.view3d.plotter.close()
+        except Exception:
+            pass
+        super().closeEvent(ev)
+
     # =============================================================== file
     def dragEnterEvent(self, ev):
         if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
@@ -162,7 +174,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tabs.setCurrentIndex(0)
             self._fill_table()
             self._refresh()
-            for a in (self.act_reload, self.act_3d):
+            for a in (self.act_reload, self.act_3d, self.act_step):
                 a.setEnabled(True)
             self.act_stl.setEnabled(False)
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
@@ -390,3 +402,59 @@ class MainWindow(QtWidgets.QMainWindow):
         if fn:
             save_stl(fn, *self.solid)
             self.statusBar().showMessage(f"Đã lưu: {fn}")
+
+    def export_step(self):
+        m = self.model
+        if not m or m.plate is None or self._step_job is not None:
+            return
+        if m.errors:
+            r = QtWidgets.QMessageBox.question(
+                self, APP, f"Bản vẽ còn {len(m.errors)} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)")
+            if r != QtWidgets.QMessageBox.Yes:
+                return
+        base = os.path.splitext(m.path)[0] + ".step"
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu STEP", base, "STEP (*.step *.stp)")
+        if not fn:
+            return
+        dlg = QtWidgets.QProgressDialog("Đang dựng khối STEP (vài giây đến vài chục giây)...", None, 0, 0, self)
+        dlg.setWindowTitle(APP)
+        dlg.setWindowModality(QtCore.Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.show()
+        job = _StepJob(m, fn)
+        self._step_job = (job, dlg)
+        job.done.connect(self._step_done)
+        job.start()
+
+    def _step_done(self, ok, msg):
+        job, dlg = self._step_job
+        dlg.close()
+        job.wait()
+        self._step_job = None
+        if ok:
+            self.statusBar().showMessage(msg)
+            QtWidgets.QMessageBox.information(self, APP, msg)
+        else:
+            QtWidgets.QMessageBox.critical(self, APP, f"Lỗi xuất STEP:\n{msg}")
+
+
+class _StepJob(QtCore.QThread):
+    done = QtCore.Signal(bool, str)
+
+    def __init__(self, model, path):
+        super().__init__()
+        self.model, self.path = model, path
+
+    def run(self):
+        try:
+            from ..core.step import build_step_shape, save_step, shape_volume
+            notes = []
+            shape = build_step_shape(self.model, notes.append)
+            name = os.path.splitext(os.path.basename(self.path))[0]
+            save_step(self.path, shape, name)
+            vol = shape_volume(shape)
+            extra = ("\n" + "\n".join(notes)) if notes else ""
+            self.done.emit(True, f"Đã lưu STEP: {self.path}\nThể tích: {vol / 1000:.2f} cm³{extra}")
+        except Exception as e:
+            traceback.print_exc()
+            self.done.emit(False, str(e))

@@ -37,6 +37,10 @@ def selftest() -> int:
     m = JigModel(fn)
     v, t, _ = build_solid(m)
     laser_lines(m)
+    from jig2d3d.core.step import build_step_shape, save_step, shape_volume
+    sh = build_step_shape(m)
+    save_step(os.path.join(os.path.dirname(fn), "selftest.step"), sh)
+    print("STEP volume", round(shape_volume(sh), 1))
     import pyvista  # noqa: F401  (kiểm tra VTK đóng gói đủ)
     import pyvistaqt  # noqa: F401
     ok = len(t) > 0 and m.thickness == 6

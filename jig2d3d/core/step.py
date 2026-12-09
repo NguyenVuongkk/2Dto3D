@@ -1,0 +1,251 @@
+"""Xuất STEP: dựng khối B-rep bằng OpenCascade (OCP), giữ cung tròn thật từ DXF."""
+from __future__ import annotations
+
+import numpy as np
+
+from .model import JigModel, nest_groups
+
+TOL_EDGE = 0.02
+
+
+def _occ():
+    # import muộn: OCP nặng, chỉ nạp khi xuất STEP
+    from OCP import (BRepAlgoAPI, BRepBuilderAPI, BRepFilletAPI, BRepPrimAPI, GC, gp,
+                     IFSelect, Interface, STEPControl, TopAbs, TopExp, TopoDS, TopTools)
+    return locals()
+
+
+def _fn(obj, name):
+    """OCP < 8 dùng hậu tố _s cho hàm tĩnh, OCP 8 thì không."""
+    return getattr(obj, name + "_s", None) or getattr(obj, name)
+
+
+def _wire(o, segs, pts):
+    gp, BB, GC = o["gp"], o["BRepBuilderAPI"], o["GC"]
+    P = lambda q: gp.gp_Pnt(float(q[0]), float(q[1]), 0.0)  # noqa: E731
+    mw = BB.BRepBuilderAPI_MakeWire()
+    if segs:
+        for sg in segs:
+            if sg[0] == "C":
+                ax = gp.gp_Ax2(P(sg[1]), gp.gp_Dir(0, 0, 1))
+                mw.Add(BB.BRepBuilderAPI_MakeEdge(gp.gp_Circ(ax, float(sg[2]))).Edge())
+            elif sg[0] == "L":
+                mw.Add(BB.BRepBuilderAPI_MakeEdge(P(sg[1]), P(sg[2])).Edge())
+            else:
+                arc = GC.GC_MakeArcOfCircle(P(sg[1]), P(sg[2]), P(sg[3])).Value()
+                mw.Add(BB.BRepBuilderAPI_MakeEdge(arc).Edge())
+    else:
+        poly = BB.BRepBuilderAPI_MakePolygon()
+        for q in pts[:-1] if np.allclose(pts[0], pts[-1]) else pts:
+            poly.Add(P(q))
+        poly.Close()
+        return poly.Wire()
+    if not mw.IsDone():
+        return None
+    return mw.Wire()
+
+
+def _prism(o, wire, z0, z1):
+    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+    face = BB.BRepBuilderAPI_MakeFace(wire, True).Face()
+    tr = gp.gp_Trsf()
+    tr.SetTranslation(gp.gp_Vec(0, 0, z0))
+    face = BB.BRepBuilderAPI_Transform(face, tr, True).Shape()
+    return BP.BRepPrimAPI_MakePrism(face, gp.gp_Vec(0, 0, z1 - z0)).Shape()
+
+
+def _list(o, shapes):
+    try:
+        from OCP.TopTools import TopTools_ListOfShape as L
+    except ImportError:
+        from OCP.collections import List_TopoDS_Shape as L
+    lst = L()
+    for s in shapes:
+        lst.Append(s)
+    return lst
+
+
+def _bool(o, cls, args, tools):
+    op = getattr(o["BRepAlgoAPI"], cls)()
+    op.SetArguments(_list(o, args))
+    op.SetTools(_list(o, tools))
+    op.SetRunParallel(True)
+    op.Build()
+    if not op.IsDone():
+        raise RuntimeError(f"Lỗi phép {cls}")
+    return op.Shape()
+
+
+def _layer_solids(o, model: JigModel, layer, z0, z1):
+    polys = model.polys.get(layer, [])
+    segs = model.segs.get(layer, [None] * len(polys))
+    out = []
+    for i, kids in nest_groups(polys):
+        w = _wire(o, segs[i], np.array(polys[i].exterior.coords))
+        if w is None:
+            continue
+        s = _prism(o, w, z0, z1)
+        ks = []
+        for j in kids:
+            wk = _wire(o, segs[j], np.array(polys[j].exterior.coords))
+            if wk is not None:
+                ks.append(_prism(o, wk, z0 - 0.1, z1 + 0.1))
+        out.append(_bool(o, "BRepAlgoAPI_Cut", [s], ks) if ks else s)
+    return out
+
+
+def _seg_dist(p, pts):
+    a, b = pts[:-1], pts[1:]
+    ab = b - a
+    L2 = (ab ** 2).sum(1)
+    L2[L2 == 0] = 1
+    t = np.clip(((p - a) * ab).sum(1) / L2, 0, 1)
+    d = a + ab * t[:, None] - p
+    return float(np.sqrt((d ** 2).sum(1)).min())
+
+
+def build_step_shape(model: JigModel, log=None):
+    """Khối B-rep (TopoDS_Shape) của jig, gốc toạ độ tại góc phôi."""
+    o = _occ()
+    gp, BB = o["gp"], o["BRepBuilderAPI"]
+    log = log or (lambda s: None)
+    T = model.thickness
+    pw = _wire(o, model.plate_segs, np.array(model.plate.exterior.coords))
+    shape = _prism(o, pw, 0, T)
+
+    f_cuts, tools = [], []
+    for n in model.layers_of("F"):
+        d = model.rule(n).depth or 0
+        f_cuts += _layer_solids(o, model, n, T - d, T + 1)
+    islands = []
+    for n in model.layers_of("DAO"):
+        if model.rule(n).side == "F":
+            islands += _layer_solids(o, model, n, -1, T + 2)
+    if islands:
+        f_cuts = [_bool(o, "BRepAlgoAPI_Cut", [c], islands) for c in f_cuts]
+    tools += f_cuts
+    b_cuts = []
+    for n in model.layers_of("B"):
+        d = model.rule(n).depth or 0
+        b_cuts += _layer_solids(o, model, n, -1, d)
+    b_isl = []
+    for n in model.layers_of("DAO"):
+        if model.rule(n).side == "B":
+            b_isl += _layer_solids(o, model, n, -2, T + 1)
+    if b_isl:
+        b_cuts = [_bool(o, "BRepAlgoAPI_Cut", [c], b_isl) for c in b_cuts]
+    tools += b_cuts
+    for n in model.layers_of("THR"):
+        tools += _layer_solids(o, model, n, -1, T + 1)
+    # cắt lần lượt từng khối: chậm hơn nhưng chắc chắn đúng khi các khối chồng nhau
+    for i, t in enumerate(tools):
+        shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [t])
+    shape = _unify(shape)
+    shape, nch, nfail = _chamfers(o, model, shape)
+    if nch:
+        log(f"Vát {nch} cạnh")
+    if nfail:
+        log(f"Không vát được {nfail} nhóm cạnh")
+
+    x0, y0, _, _ = model.plate.bounds
+    tr = gp.gp_Trsf()
+    tr.SetTranslation(gp.gp_Vec(-x0, -y0, 0))
+    return BB.BRepBuilderAPI_Transform(shape, tr, True).Shape()
+
+
+def _unify(shape):
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    u = ShapeUpgrade_UnifySameDomain(shape, True, True, True)
+    u.Build()
+    return u.Shape()
+
+
+def _chamfers(o, model: JigModel, shape):
+    """Vát cạnh theo layer VAT và đỉnh đảo DAO."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    T = model.thickness
+    specs = []   # (đường 2D, z mép, C)
+    for n in model.layers_of("VAT"):
+        r = model.rule(n)
+        if not r.chamfer:
+            continue
+        z0 = T - r.offset if r.side == "F" else r.offset
+        for pts in model.open_paths.get(n, []):
+            specs.append((pts, z0, r.chamfer))
+    for n in model.layers_of("DAO"):
+        r = model.rule(n)
+        if not r.chamfer:
+            continue
+        z0 = T if r.side == "F" else 0.0
+        for p in model.polys.get(n, []):
+            specs.append((np.array(p.exterior.coords), z0, r.chamfer))
+    if not specs:
+        return shape, 0, 0
+
+    from OCP.TopExp import TopExp_Explorer
+    exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
+    groups: dict[float, list] = {}
+    while exp.More():
+        e = _fn(o["TopoDS"].TopoDS, "Edge")(exp.Current())
+        exp.Next()
+        c = BRepAdaptor_Curve(e)
+        ps = [c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * t) for t in (0, .5, 1)]
+        for pts, z0, ch in specs:
+            if all(abs(p.Z() - z0) < 1e-3 and _seg_dist(np.array([p.X(), p.Y()]), pts) < TOL_EDGE for p in ps):
+                g = groups.setdefault(ch, [])
+                if not any(e.IsSame(x) for x in g):
+                    g.append(e)
+                break
+    n_ok = n_fail = 0
+    for ch, es in groups.items():
+        mk = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
+        good = []
+        for e in es:
+            try:
+                mk.Add(float(ch), e)
+                good.append(e)
+            except Exception:
+                n_fail += 1
+        es = good
+        try:
+            mk.Build()
+            if mk.IsDone():
+                shape = mk.Shape()
+                n_ok += len(es)
+                continue
+        except Exception:
+            pass
+        # thử từng cạnh nếu vát cả nhóm thất bại
+        for e in es:
+            try:
+                m1 = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)  # noqa
+                m1.Add(float(ch), e)
+                m1.Build()
+                if m1.IsDone():
+                    shape = m1.Shape()
+                    n_ok += 1
+                else:
+                    n_fail += 1
+            except Exception:
+                n_fail += 1
+    return shape, n_ok, n_fail
+
+
+def save_step(path: str, shape, name: str = "JIG"):
+    o = _occ()
+    Interface = o["Interface"]
+    _fn(Interface.Interface_Static, "SetCVal")("write.step.unit", "MM")
+    _fn(Interface.Interface_Static, "SetCVal")("write.step.product.name", name)
+    w = o["STEPControl"].STEPControl_Writer()
+    w.Transfer(shape, o["STEPControl"].STEPControl_AsIs)
+    st = w.Write(path)
+    if st != o["IFSelect"].IFSelect_RetDone:
+        raise RuntimeError("Ghi file STEP thất bại")
+
+
+def shape_volume(shape) -> float:
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    g = GProp_GProps()
+    _fn(BRepGProp, "VolumeProperties")(shape, g)
+    return g.Mass()

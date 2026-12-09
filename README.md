@@ -44,4 +44,5 @@ Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau và độ dày còn lại tại điểm đó.
    - Có các nút góc nhìn, mặt cắt, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
-4. **Lưu STL** để gửi khách duyệt hoặc in 3D.
+4. **Lưu STEP**: khối đặc giữ cung tròn thật, mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... (có vát cạnh và đảo; chữ laser không đưa vào STEP).
+5. **Lưu STL**: để gửi khách duyệt hoặc in 3D.

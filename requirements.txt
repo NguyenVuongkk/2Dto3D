@@ -3,6 +3,7 @@ shapely==2.2.0
 manifold3d==4.0.0
 numpy>=1.26
 PySide6==6.12.1
+cadquery-ocp==8.0.1.1.0
 pyvista==0.49.3
 pyvistaqt==0.14.1
 qtpy>=2.4

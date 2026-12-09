@@ -24,6 +24,7 @@ class Shape:
     closed: bool
     etype: str
     handle: str = ""
+    segs: list | None = None   # đoạn gốc (thẳng/cung thật) để xuất STEP
 
     @property
     def start(self):
@@ -87,7 +88,45 @@ def _entity_shapes(e, layer_override: str | None = None):
             closed = True
         if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
             pts = np.vstack([pts, pts[:1]])
-        yield Shape(layer, pts, closed, t, e.dxf.get("handle", ""))
+        segs = _native_segs(e) if closed and not p.has_sub_paths else None
+        yield Shape(layer, pts, closed, t, e.dxf.get("handle", ""), segs)
+
+
+def _native_segs(e):
+    """Đoạn thẳng / cung tròn gốc của nét kín: ('L', p0, p1), ('A', p0, pmid, p1), ('C', tâm, r)."""
+    from ezdxf.math import bulge_to_arc
+    t = e.dxftype()
+    try:
+        ext = e.dxf.get("extrusion", (0, 0, 1))
+        if abs(ext[2] - 1) > 1e-9:
+            return None
+        if t == "CIRCLE":
+            c = e.dxf.center
+            return [("C", (c.x, c.y), float(e.dxf.radius))]
+        if t == "LWPOLYLINE":
+            pts = [(x, y, b) for x, y, b in e.get_points("xyb")]
+        elif t == "POLYLINE" and e.is_2d_polyline:
+            pts = [(v.dxf.location.x, v.dxf.location.y, v.dxf.get("bulge", 0)) for v in e.vertices]
+        else:
+            return None
+    except Exception:
+        return None
+    if len(pts) < 2:
+        return None
+    if np.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 1e-9:
+        pts = pts + [(pts[0][0], pts[0][1], 0)]
+    segs = []
+    for (x0, y0, b), (x1, y1, _) in zip(pts[:-1], pts[1:]):
+        if np.hypot(x1 - x0, y1 - y0) < 1e-9:
+            continue
+        if abs(b) < 1e-9:
+            segs.append(("L", (x0, y0), (x1, y1)))
+        else:
+            c, a0, a1, r = bulge_to_arc((x0, y0), (x1, y1), b)
+            sweep = (a1 - a0) % (2 * np.pi)
+            am = a0 + sweep / 2
+            segs.append(("A", (x0, y0), (c.x + r * np.cos(am), c.y + r * np.sin(am)), (x1, y1)))
+    return segs or None
 
 
 def _chain(shapes: list[Shape], tol: float):
@@ -182,6 +221,8 @@ class JigModel:
         self.thickness: float | None = None
         self.regions: dict[str, object] = {}     # layer -> vùng (shapely) đã chẵn-lẻ
         self.polys: dict[str, list[Polygon]] = {}
+        self.segs: dict[str, list] = {}           # đoạn gốc tương ứng từng polygon (hoặc None)
+        self.plate_segs = None
         self.open_paths: dict[str, list[np.ndarray]] = {}   # VAT, LASER
         add = self.issues.append
 
@@ -196,13 +237,13 @@ class JigModel:
         plate_layers = self.layers_of("PHOI")
         cands = []
         for n in plate_layers:
-            closed, _ = self._closed_polys(n, report=False)
-            cands += [(p, n) for p in closed]
+            closed, segs = self._closed_polys(n, report=False)
+            cands += [(p, n, sg) for p, sg in zip(closed, segs)]
         if not cands:
             add(Issue("error", "Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6')."))
             return
         cands.sort(key=lambda c: -c[0].area)
-        self.plate, plate_layer = cands[0]
+        self.plate, plate_layer, self.plate_segs = cands[0]
         self.thickness = self.rule(plate_layer).depth
         if len(cands) > 1:
             add(Issue("info", f"Có {len(cands)} biên dạng phôi, lấy biên lớn nhất.", plate_layer))
@@ -225,8 +266,9 @@ class JigModel:
             r = self.rule(n)
             if r.kind == "PHOI":
                 continue
-            polys, _ = self._closed_polys(n, filt=inside)
+            polys, segs = self._closed_polys(n, filt=inside)
             self.polys[n] = polys
+            self.segs[n] = segs
             for i, a in enumerate(polys):
                 for b in polys[i + 1:]:
                     if a.overlaps(b) and a.intersection(b).area > 1e-4:
@@ -264,7 +306,7 @@ class JigModel:
 
     def _closed_polys(self, layer, filt=None, report=True):
         shapes = [s for s in self.shapes.get(layer, []) if filt is None or filt(s)]
-        closed = [s.pts for s in shapes if s.closed]
+        closed = [(s.pts, s.segs) for s in shapes if s.closed]
         loose = [s for s in shapes if not s.closed]
         if loose:
             joined, opened = _chain(loose, JOIN_TOL)
@@ -272,19 +314,20 @@ class JigModel:
                 self.issues.append(Issue("info", f"Layer '{layer}': tự nối {len(loose) - len(opened)} nét rời "
                                                  f"thành {len(joined)} đường kín.", layer,
                                          tuple(joined[0][0]), joined))
-            closed += joined
+            closed += [(j, None) for j in joined]
             if report:
                 for o in opened:
                     gap = float(np.linalg.norm(o[0] - o[-1]))
                     self.issues.append(Issue(
                         "error", f"Layer '{layer}': nét không kín, hở {gap:.3f} mm.",
                         layer, tuple(o[0]), [o, _cross(o[0]), _cross(o[-1])]))
-        polys = []
-        for pts in closed:
+        polys, segs = [], []
+        for pts, sg in closed:
             if len(pts) < 4:
                 continue
             p = Polygon(pts)
             if not p.is_valid:
+                sg = None
                 if report:
                     self.issues.append(Issue("warning", f"Layer '{layer}': đường bao tự cắt nhau.",
                                              layer, tuple(pts[0]), [pts]))
@@ -292,21 +335,23 @@ class JigModel:
             for q in _polys(p):
                 if q.area > 1e-6:
                     polys.append(q)
+                    segs.append(sg if len(_polys(p)) == 1 else None)
         # nét trùng
         if report:
             seen = []
-            for p in polys:
+            for p, sg in zip(polys, segs):
                 key = (round(p.area, 3), tuple(round(v, 2) for v in p.bounds))
-                for k2, q in seen:
+                for k2, q, _ in seen:
                     if k2 == key and p.symmetric_difference(q).area < 1e-3:
                         self.issues.append(Issue("warning", f"Layer '{layer}': có nét trùng/thừa.",
                                                  layer, tuple(p.exterior.coords[0]),
                                                  [np.array(p.exterior.coords)]))
                         break
                 else:
-                    seen.append((key, p))
-            polys = [q for _, q in seen]
-        return polys, []
+                    seen.append((key, p, sg))
+            polys = [q for _, q, _ in seen]
+            segs = [g for _, _, g in seen]
+        return polys, segs
 
     def _check_depths(self, T):
         for n in self.layers_of("F", "B"):
@@ -464,17 +509,27 @@ def nested_region(polys: list[Polygon]):
     if not polys:
         return None
     shells = [Polygon(p.exterior) for p in polys]
+    pieces = []
+    for i, kids in nest_groups(polys):
+        k = [shells[j] for j in kids]
+        pieces.append(shells[i].difference(unary_union(k)) if k else shells[i])
+    return unary_union(pieces)
+
+
+def nest_groups(polys: list[Polygon]):
+    """[(chỉ số biên phay, [chỉ số biên con giữ lại]), ...] theo cấp lồng nhau."""
+    shells = [Polygon(p.exterior) for p in polys]
     grown = [s.buffer(1e-6) for s in shells]
     level = [sum(1 for j in range(len(shells)) if j != i and grown[j].contains(shells[i])
                  and shells[j].area > shells[i].area) for i in range(len(shells))]
-    pieces = []
-    for i, s in enumerate(shells):
+    out = []
+    for i in range(len(shells)):
         if level[i] % 2:
             continue
-        kids = [shells[j] for j in range(len(shells))
+        kids = [j for j in range(len(shells))
                 if level[j] == level[i] + 1 and grown[i].contains(shells[j])]
-        pieces.append(s.difference(unary_union(kids)) if kids else s)
-    return unary_union(pieces)
+        out.append((i, kids))
+    return out
 
 
 def _cross(p, s=1.0):

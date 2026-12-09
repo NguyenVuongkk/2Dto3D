@@ -109,3 +109,17 @@ def test_nesting_levels(tmp_path):
     assert m.depth_at(130, 30) == 3.0     # phần chồng của 2 vòng cắt nhau
     assert m.depth_at(150, 50) == 3.0
     assert m.depth_at(175, 75) == 1.0
+
+
+def test_step_export(dxf, tmp_path):
+    pytest.importorskip("OCP")
+    from jig2d3d.core.step import build_step_shape, save_step, shape_volume
+    m = JigModel(dxf)
+    sh = build_step_shape(m)
+    out = tmp_path / "t.step"
+    save_step(str(out), sh)
+    assert out.stat().st_size > 1000
+    v, t, _ = build_solid(m)
+    p = v[t]
+    mesh_vol = np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6
+    assert abs(shape_volume(sh) - mesh_vol) < 0.5
