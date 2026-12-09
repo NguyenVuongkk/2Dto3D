@@ -7,7 +7,7 @@ import ezdxf
 import numpy as np
 from ezdxf import path as ezpath
 from shapely import make_valid
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
@@ -189,7 +189,9 @@ class JigModel:
     def __init__(self, path: str):
         self.path = path
         self.doc = ezdxf.readfile(path)
-        self.min_wall = 0.6
+        self.min_wall = 0.6     # thành ngang tối thiểu (thành đứng giữa 2 hốc / hốc với mép phôi)
+        self.min_floor = 0.6    # đế tối thiểu (phần còn lại theo chiều dày)
+        self.min_step_chamfer = 0.6   # chỗ mỏng nhất giữa hạ bậc 1 mặt và mặt vát ở mặt kia
         self.overrides: dict[str, LayerRule] = {}
         self.layers: dict[str, LayerInfo] = {}
         self.shapes: dict[str, list[Shape]] = {}
@@ -325,6 +327,7 @@ class JigModel:
         self._check_depths(T)
         self._check_walls(T)
         self._check_ribs(T)
+        self._check_step_chamfer(T)
         self._check_chamfers()
         self._check_laser()
         for n, info in self.layers.items():
@@ -447,9 +450,9 @@ class JigModel:
                 self.issues.append(Issue("error", f"Layer '{n}': sâu {fmt(d)} > phôi dày {fmt(T)}. "
                                                   "Nếu muốn thủng hãy dùng layer THR.", n, (c.x, c.y),
                                          _outline(reg)))
-            elif d > T - self.min_wall + 1e-6:
+            elif d > T - self.min_floor + 1e-6:
                 self.issues.append(Issue("warning", f"Layer '{n}': sâu {fmt(d)}, đáy còn {fmt(T - d)} mm "
-                                                    f"< {fmt(self.min_wall)}.", n, (c.x, c.y), _outline(reg)))
+                                                    f"< {fmt(self.min_floor)}.", n, (c.x, c.y), _outline(reg)))
 
     def _find_steps(self):
         """Nét nông hơn nằm gọn trong vùng phay sâu hơn (cùng mặt) -> bậc giữ lại ở độ sâu nét nông.
@@ -513,7 +516,7 @@ class JigModel:
         for dF, gF in fb:
             for dB, gB in bb:
                 wall = T - dF - dB
-                if wall >= self.min_wall - 1e-6:
+                if wall >= self.min_floor - 1e-6:
                     continue
                 inter = gF.intersection(gB).difference(thr)
                 ps = [p for p in _polys(inter) if p.area > 1e-3]
@@ -531,7 +534,7 @@ class JigModel:
                         "", (c.x, c.y), marks, spots))
                 else:
                     self.issues.append(Issue(
-                        "warning", f"Thành mỏng {fmt(wall)} mm < {fmt(self.min_wall)}: mặt trước sâu {fmt(dF)} "
+                        "warning", f"Đế mỏng {fmt(wall)} mm < {fmt(self.min_floor)}: mặt trước sâu {fmt(dF)} "
                                    f"+ mặt sau sâu {fmt(dB)} ({where}).", "", (c.x, c.y), marks, spots))
 
     def _open_hint(self, geom) -> str:
@@ -540,7 +543,7 @@ class JigModel:
         return f"; gần nét hở ở layer {', '.join(near)} - có thể do nét hở" if near else ""
 
     def _check_ribs(self, T):
-        """Cạnh mỏng: thành đứng (bề ngang) giữa các hốc / hốc với mép phôi < thành tối thiểu."""
+        """Thành ngang mỏng: thành đứng giữa các hốc / hốc với mép phôi < thành ngang tối thiểu."""
         w = self.min_wall
         fb, bb = self.depth_bands("F"), self.depth_bands("B")
         thr = [self.regions[n] for n in self.layers_of("THR") if n in self.regions]
@@ -592,13 +595,71 @@ class JigModel:
             items = sorted(groups[k], key=lambda t: t[0])
             ps = [p for _, p in items]
             lo, hi = items[0][0], items[-1][0]
-            rng = fmt(round(lo, 2)) if hi - lo < 0.01 else f"{fmt(round(lo, 2))}-{fmt(round(hi, 2))}"
+            lo, hi = _floor2(lo), _floor2(hi)          # làm tròn xuống: không bao giờ hiện '0.5 < 0.5'
+            rng = fmt(lo) if hi - lo < 0.005 else f"{fmt(lo)}-{fmt(hi)}"
             c = ps[0].representative_point()
             where = f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí"
             where += self._open_hint(unary_union(ps))
             self.issues.append(Issue(
-                "warning", f"Cạnh mỏng {rng} mm < {fmt(w)}: thành đứng giữa 2 hốc hoặc hốc với mép phôi "
+                "warning", f"Thành ngang mỏng {rng} mm < {fmt(w)}: thành đứng giữa 2 hốc hoặc hốc với mép phôi "
                            f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)], _spots(ps)))
+
+    def _chamfer_tools(self):
+        """Các mặt vát: [(layer, mặt, nửa góc rad, độ sâu mũi tính từ mặt đó, MultiLineString)].
+
+        VTOOL: dao V thật. VAT Cc (+offset): coi như dao V90 mũi sâu offset + c chạy dọc nét vát.
+        """
+        out = []
+        for n in self.layers_of("VTOOL"):
+            r = self.rule(n)
+            ls = [pts for pts, _ in self.tool_paths.get(n, []) if len(pts) > 1]
+            if r.angle and r.depth and 10 <= r.angle < 180 and ls:
+                out.append((n, r.side, np.radians(r.angle / 2), r.depth, MultiLineString(ls)))
+        for n in self.layers_of("VAT"):
+            r = self.rule(n)
+            ls = [pts for pts in self.open_paths.get(n, []) if len(pts) > 1]
+            if r.chamfer and ls:
+                out.append((n, r.side, np.pi / 4, r.offset + r.chamfer, MultiLineString(ls)))
+        return out
+
+    def _check_step_chamfer(self, T):
+        """Hạ bậc mặt này - mặt vát (dao V / VAT) mặt kia: chỗ mỏng nhất < giới hạn -> cảnh báo."""
+        lim = self.min_step_chamfer
+        name = {"F": "mặt trước", "B": "mặt sau"}
+        for n, side, a, zt, lines in self._chamfer_tools():
+            opp = "B" if side == "F" else "F"
+            for d, g in self.depth_bands(opp):
+                g = g.intersection(self.plate)
+                if g.is_empty or d <= 0:
+                    continue
+                zf = T - d                          # đáy hốc mặt kia, tính từ mặt có vát
+                f = lambda rho: v_gap(rho, zf, zt, a)
+                rho0 = lines.distance(g)
+                t0 = f(rho0)
+                if t0 >= lim - 1e-6:
+                    continue
+                lo, hi = rho0, rho0 + lim + zt + T  # f tăng theo rho -> tìm rho* để f = lim
+                for _ in range(40):
+                    mid = (lo + hi) / 2
+                    lo, hi = (mid, hi) if f(mid) < lim else (lo, mid)
+                r = max(hi, rho0 + 0.02)
+                near = [l for l in lines.geoms if l.distance(g) < r]     # chỉ buffer đoạn dao gần hốc
+                bad = unary_union([g.intersection(l.buffer(r, quad_segs=3)) for l in near])
+                ps = [p for p in _polys(bad) if p.area > 1e-6] 
+                if not ps:
+                    continue
+                c = ps[0].representative_point()
+                where = (f"{len(ps)} vị trí" if len(ps) > 1 else "1 vị trí") + self._open_hint(unary_union(ps))
+                marks = [m for p in ps for m in _outline(p)] + [np.array(l.coords) for l in lines.geoms]
+                if t0 <= 1e-6:
+                    msg = (f"Thủng xuyên: hạ bậc {name[opp]} sâu {fmt(d)} chạm mặt vát {name[side]} "
+                           f"({n}) ({where}).")
+                    lvl = "error"
+                else:
+                    msg = (f"Hạ bậc–vát mỏng {fmt(_floor2(t0))} mm < {fmt(lim)}: hạ bậc {name[opp]} sâu {fmt(d)} "
+                           f"– vát {name[side]} ({n}) ({where}).")
+                    lvl = "warning"
+                self.issues.append(Issue(lvl, msg, n, (c.x, c.y), marks, _spots(ps)))
 
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
@@ -793,6 +854,27 @@ def chain_segs(pieces, tol=JOIN_TOL):
             ch[-1] = last[:-1] + (ch[0][1],)
         out.append((ch, bool(closed)))
     return out
+
+
+def _floor2(x):
+    return np.floor(x * 100 + 1e-6) / 100
+
+
+def v_gap(rho, zf, zt, a):
+    """Bề dày nhỏ nhất giữa mặt nón dao V và góc hốc mặt đối diện (mặt cắt vuông góc đường dao).
+
+    Toạ độ (r, z): r = khoảng cách ngang tới đường tâm dao, z = độ sâu tính từ mặt có vát.
+    Mặt nón: tia từ mũi (0, zt) đi lên theo nửa góc a, tới mặt phôi z = 0.
+    Góc hốc: (rho, zf), hốc chiếm z >= zf, r >= rho. Âm = dao ăn vào hốc (thủng).
+    """
+    if zf < zt and rho < (zt - zf) * np.tan(a):   # góc hốc nằm trong vùng dao cắt
+        return -1.0
+    tx, tz = zt * np.tan(a), 0.0                # đầu trên của mặt nón
+    vx, vz = tx, tz - zt                        # vector mũi -> đầu trên
+    px, pz = rho, zf - zt
+    L2 = vx * vx + vz * vz
+    t = max(0.0, min(1.0, (px * vx + pz * vz) / L2)) if L2 > 0 else 0.0
+    return float(np.hypot(px - t * vx, pz - t * vz))
 
 
 def _spots(ps):

@@ -32,7 +32,13 @@ ZH = {
     "Lưu STL": "保存 STL",
     "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...":
         "导出 STEP 实体（保留真圆弧），可用 SolidWorks、Inventor、NX、Creo 等软件打开",
-    " Thành tối thiểu: ": " 最小壁厚： ",
+    " Thành ngang tối thiểu: ": " 最小侧壁厚： ",
+    " Đế tối thiểu: ": " 最小底厚： ",
+    " Hạ bậc–vát tối thiểu: ": " 最小台阶-倒角厚： ",
+    "Chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát (dao V / VAT) mặt sau":
+        "正面下沉台阶与背面倒角面（V 刀 / VAT）之间的最薄处",
+    "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi": "两个凹槽之间、或凹槽与毛坯边缘之间的竖壁",
+    "Phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau)": "厚度方向剩余部分（槽底、正背面重叠处）",
     " Ngôn ngữ / 语言: ": " Ngôn ngữ / 语言： ",
     # --- bảng layer
     "Chưa mở file": "尚未打开文件",
@@ -176,10 +182,14 @@ PATTERNS = [
     ("Layer '{n}': sâu {d}, đáy còn {r} mm < {m}.", "图层 '{n}'：深度 {d}，底部仅剩 {r} mm < {m}。"),
     ("Thủng xuyên do mặt trước sâu {a} + mặt sau sâu {b} ≥ phôi {t} ({w}). Kiểm tra có đúng ý không.",
      "正面深 {a} + 背面深 {b} ≥ 毛坯厚 {t}，导致穿透（{w}）。请确认是否为设计意图。"),
-    ("Thành mỏng {x} mm < {m}: mặt trước sâu {a} + mặt sau sâu {b} ({w}).",
+    ("Đế mỏng {x} mm < {m}: mặt trước sâu {a} + mặt sau sâu {b} ({w}).",
      "底部过薄 {x} mm < {m}：正面深 {a} + 背面深 {b}（{w}）。"),
-    ("Cạnh mỏng {x} mm < {m}: thành đứng giữa 2 hốc hoặc hốc với mép phôi ({w}).",
-     "薄边 {x} mm < {m}：两个凹槽之间或凹槽与毛坯边缘之间的竖壁（{w}）。"),
+    ("Thành ngang mỏng {x} mm < {m}: thành đứng giữa 2 hốc hoặc hốc với mép phôi ({w}).",
+     "侧壁过薄 {x} mm < {m}：两个凹槽之间或凹槽与毛坯边缘之间的竖壁（{w}）。"),
+    ("Hạ bậc–vát mỏng {x} mm < {m}: hạ bậc {s} sâu {d} – vát {o} ({n}) ({w}).",
+     "台阶-倒角过薄 {x} mm < {m}：{s}下沉台阶深 {d} – {o}倒角（{n}）（{w}）。"),
+    ("Thủng xuyên: hạ bậc {s} sâu {d} chạm mặt vát {o} ({n}) ({w}).",
+     "穿透：{s}下沉台阶深 {d} 碰到{o}倒角面（{n}）（{w}）。"),
     ("Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", "图层 '{n}'：无法识别倒角尺寸（如 'VAT C1'）。"),
     ("Layer '{n}': nét vát không nằm trên mép phay nào -> bỏ qua khi dựng 3D.",
      "图层 '{n}'：倒角线不在任何铣削边缘上 -> 生成 3D 时忽略。"),
@@ -188,6 +198,8 @@ PATTERNS = [
     ("Lỗi phép {c}", "布尔运算 {c} 出错"),
     ("Nét/chữ laser nằm trên vùng phay ({n}): {c} nét.", "激光线条/文字位于铣削区域上（{n}）：{c} 条。"),
 ]
+
+_SIDE = {"mặt trước": "正面", "mặt sau": "背面"}
 
 _WHY = {
     "quy tắc mặc định": "默认规则",
@@ -223,6 +235,9 @@ def _by_pattern(s: str) -> str | None:
             d = m.groupdict()
             if "w" in d:
                 d["w"] = _where(d["w"])
+            for k in ("s", "o"):
+                if k in d:
+                    d[k] = _SIDE.get(d[k], d[k])
             if "why" in d:
                 d["why"] = _WHY.get(d["why"], d["why"])
             return z.format(**d)

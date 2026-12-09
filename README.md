@@ -46,8 +46,9 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 ## Kiểm tra tự động
 - Nét không kín (tô đỏ, đánh dấu 2 đầu hở). Nét rời khít nhau được tự nối.
 - Nét trùng/thừa, đường bao tự cắt.
-- Thành còn lại giữa mặt trước và mặt sau < giá trị tối thiểu (mặc định 0.6 mm), hoặc bị thủng.
-- **Cạnh mỏng**: thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi, < giá trị tối thiểu (xét ở mọi độ sâu, cả mặt trước lẫn mặt sau).
+- **Đế mỏng**: phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau) < **Đế tối thiểu** (mặc định 0.6 mm), hoặc bị thủng.
+- **Thành ngang mỏng**: thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi, < **Thành ngang tối thiểu** (xét ở mọi độ sâu, cả mặt trước lẫn mặt sau).
+- **Hạ bậc–vát mỏng**: chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát mặt sau (dao V `BOT V90/V120 sau …`, `VAT BOT C…` coi như dao V90), và ngược lại, < **Hạ bậc–vát tối thiểu**. Tính theo mặt nón dao; dao ăn vào hốc -> báo thủng.
 - Cảnh báo nằm cạnh nét hở sẽ ghi thêm "có thể do nét hở".
 - Độ sâu vượt chiều dày phôi.
 - Tên layer cộng sai (vd `F1.47+1.53=4.0`).

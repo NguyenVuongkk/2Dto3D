@@ -59,17 +59,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_stl = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "", self.export_stl)
         self.tx.add(self.act_stl.setText, "Lưu STL")
         tb.addSeparator()
-        lb = QtWidgets.QLabel()
-        self.tx.add(lb.setText, " Thành tối thiểu: ")
-        tb.addWidget(lb)
-        self.sp_wall = QtWidgets.QDoubleSpinBox()
-        self.sp_wall.setDecimals(2)
-        self.sp_wall.setSingleStep(0.05)
-        self.sp_wall.setRange(0.0, 5.0)
-        self.sp_wall.setSuffix(" mm")
-        self.sp_wall.setValue(float(self.settings.value("min_wall", 0.6)))
-        self.sp_wall.valueChanged.connect(self._wall_changed)
-        tb.addWidget(self.sp_wall)
+        old = float(self.settings.value("min_wall", 0.6))     # bản cũ dùng 1 giá trị chung
+        self.sp_wall = self._spin(tb, " Thành ngang tối thiểu: ", "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi",
+                                  float(self.settings.value("min_side", old)))
+        self.sp_floor = self._spin(tb, " Đế tối thiểu: ",
+                                   "Phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau)",
+                                   float(self.settings.value("min_floor", old)))
+        self.sp_vat = self._spin(tb, " Hạ bậc–vát tối thiểu: ",
+                                 "Chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát (dao V / VAT) mặt sau",
+                                 float(self.settings.value("min_step_chamfer", old)))
+        for sp in (self.sp_wall, self.sp_floor, self.sp_vat):
+            sp.valueChanged.connect(self._wall_changed)
         tb.addSeparator()
         lb = QtWidgets.QLabel()
         self.tx.add(lb.setText, " Ngôn ngữ / 语言: ")
@@ -230,6 +230,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             m = JigModel(fn)
             m.min_wall = self.sp_wall.value()
+            m.min_floor = self.sp_floor.value()
+            m.min_step_chamfer = self.sp_vat.value()
             if overrides:
                 m.overrides = {k: v for k, v in overrides.items() if k in m.layers}
             m.analyze()
@@ -372,10 +374,29 @@ class MainWindow(QtWidgets.QMainWindow):
             self.table.item(r, COL_ON).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
         self.view2d.fit()
 
-    def _wall_changed(self, v):
-        self.settings.setValue("min_wall", v)
+    def _spin(self, tb, label, tip, value):
+        lb = QtWidgets.QLabel()
+        self.tx.add(lb.setText, label)
+        self.tx.add(lb.setToolTip, tip)
+        tb.addWidget(lb)
+        sp = QtWidgets.QDoubleSpinBox()
+        sp.setDecimals(2)
+        sp.setSingleStep(0.05)
+        sp.setRange(0.0, 5.0)
+        sp.setSuffix(" mm")
+        sp.setValue(value)
+        self.tx.add(sp.setToolTip, tip)
+        tb.addWidget(sp)
+        return sp
+
+    def _wall_changed(self, _=None):
+        self.settings.setValue("min_side", self.sp_wall.value())
+        self.settings.setValue("min_floor", self.sp_floor.value())
+        self.settings.setValue("min_step_chamfer", self.sp_vat.value())
         if self.model:
-            self.model.min_wall = v
+            self.model.min_wall = self.sp_wall.value()
+            self.model.min_floor = self.sp_floor.value()
+            self.model.min_step_chamfer = self.sp_vat.value()
             self.model.analyze()
             self._refresh()
 

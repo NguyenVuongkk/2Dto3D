@@ -1,3 +1,4 @@
+import re
 import ezdxf
 import numpy as np
 import pytest
@@ -64,7 +65,7 @@ def test_model_checks(dxf):
     assert m.thickness == 6.0
     msgs = " | ".join(i.message for i in m.issues)
     assert any(i.level == "error" and "F1.0" in i.message and "không kín" in i.message for i in m.issues), msgs
-    assert any(i.level == "warning" and "Thành mỏng 0.5" in i.message for i in m.issues), msgs
+    assert any(i.level == "warning" and "Đế mỏng 0.5" in i.message for i in m.issues), msgs
     # đảo được giữ lại
     assert m.depth_at(30, 25) == 0
     assert m.depth_at(15, 15) == 2.0
@@ -78,7 +79,7 @@ def test_wall_ok_when_06(dxf, tmp_path):
     p = tmp_path / "t2.dxf"
     doc.saveas(p)
     m = JigModel(str(p))
-    assert not any("Thành mỏng" in i.message for i in m.issues)
+    assert not any("Đế mỏng" in i.message for i in m.issues)
 
 
 def test_solid(dxf):
@@ -185,7 +186,7 @@ def test_rim_contour_mills_outside(tmp_path):
     m = JigModel(str(p))
     assert m.depth_at(3, 3, "B") == 2.5
     assert m.depth_at(100, 75, "B") == 0.0
-    assert not any("Thành mỏng" in i.message for i in m.issues)
+    assert not any("Đế mỏng" in i.message for i in m.issues)
     v, t, _ = build_solid(m)
     expect = 200 * 150 * 5 - (200 * 150 - 188 * 138) * 2.5 - 40 * 40 * 2.3
     assert abs(_vol(v, t) - expect) / expect < 1e-3
@@ -204,7 +205,7 @@ def test_shallow_step_inside_deep_pocket(tmp_path):
     assert m.depth_at(15, 15, "B") == 1.8
     assert m.depth_at(25, 25, "B") == 0.9
     assert not any("Thủng" in i.message for i in m.issues)
-    assert any("Thành mỏng 0.1" in i.message for i in m.issues)
+    assert any("Đế mỏng 0.1" in i.message for i in m.issues)
     v, t, _ = build_solid(m)
     expect = 100 * 100 * 5 - (60 * 60 - 20 * 20) * 1.8 - 20 * 20 * 0.9 - 10 * 10 * 4
     assert abs(_vol(v, t) - expect) / expect < 1e-3
@@ -224,7 +225,7 @@ def test_thin_rib_warning(tmp_path):
     p = tmp_path / "rib.dxf"
     doc.saveas(p)
     m = JigModel(str(p))
-    ribs = [i for i in m.issues if "Cạnh mỏng" in i.message]
+    ribs = [i for i in m.issues if "Thành ngang mỏng" in i.message]
     assert len(ribs) == 1 and "0.4" in ribs[0].message and "1 vị trí" in ribs[0].message
 
 
@@ -330,3 +331,60 @@ def test_nav3d_solidworks_like():
     # con lăn: mặc định ra trước = thu nhỏ (như SolidWorks), có đảo chiều
     assert nav3d.wheel_factor(120) < 1 < nav3d.wheel_factor(-120)
     assert nav3d.wheel_factor(120, reverse=True) > 1
+
+
+def test_side_and_floor_limits_are_separate(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 100)
+    rect(msp, "F2", 10, 10, 20, 20)
+    rect(msp, "F2", 30.4, 10, 20, 20)     # thành ngang 0.4
+    rect(msp, "F4.5", 60, 60, 10, 10)     # đế 0.5
+    p = tmp_path / "lim.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    def kinds():
+        m.analyze()
+        return (any("Thành ngang mỏng" in i.message for i in m.issues),
+                any("đáy còn" in i.message for i in m.issues))
+    assert kinds() == (True, True)
+    m.min_wall, m.min_floor = 0.3, 0.6
+    assert kinds() == (False, True)
+    m.min_wall, m.min_floor = 0.6, 0.4
+    assert kinds() == (True, False)
+
+
+def test_step_to_back_chamfer_thickness(tmp_path):
+    """Hạ bậc mặt trước F3 cạnh đường dao V90 mặt sau: bề dày nhỏ nhất theo hình học mặt nón."""
+    import numpy as np
+    from jig2d3d.core.model import v_gap
+
+    def model(x, tip):
+        doc = ezdxf.new()
+        msp = doc.modelspace()
+        rect(msp, "PHOI 5", 0, 0, 100, 100)
+        rect(msp, "F3", 20, 10, 20, 80)                 # mép hốc ở x = 40, đáy cách mặt sau 2
+        msp.add_line((x, 5), (x, 95), dxfattribs={"layer": f"BOT V90 sau {tip}"})
+        p = tmp_path / "sv.dxf"
+        doc.saveas(p)
+        return JigModel(str(p))
+
+    exp = v_gap(1.0, 2.0, 1.5, np.pi / 4)
+    assert abs(exp - 0.75 * np.sqrt(2)) < 1e-9
+    m = model(41, 1.5)
+    m.min_step_chamfer = 1.2
+    m.analyze()
+    hit = [i for i in m.issues if "Hạ bậc–vát mỏng" in i.message]
+    assert len(hit) == 1 and "1.06 mm < 1.2" in hit[0].message and hit[0].spots
+    m.min_step_chamfer = 1.0
+    m.analyze()
+    assert not [i for i in m.issues if "Hạ bậc–vát" in i.message]
+    m = model(40.5, 3)                                  # mũi dao cao hơn đáy hốc -> thủng
+    assert any(i.level == "error" and "chạm mặt vát" in i.message for i in m.issues)
+    from jig2d3d import i18n
+    i18n.set_lang("zh")
+    try:
+        assert all(not re.search("[ạảấầẩậắằẳặẹẻẽếềểễệịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ]", i18n.tr(i.message))
+                   for i in m.issues if "vát" in i.message)
+    finally:
+        i18n.set_lang("vi")
