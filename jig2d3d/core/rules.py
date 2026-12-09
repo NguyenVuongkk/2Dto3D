@@ -21,6 +21,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from ..i18n import tr
+
 KINDS = {
     "PHOI": "Phôi",
     "F": "Phay mặt trước",
@@ -51,25 +53,25 @@ class LayerRule:
     def describe(self) -> str:
         k = self.kind
         if k == "PHOI":
-            return f"Phôi dày {fmt(self.depth)}" if self.depth else "Phôi (chưa có chiều dày)"
+            return tr("Phôi dày {d}", d=fmt(self.depth)) if self.depth else tr("Phôi (chưa có chiều dày)")
         if k in ("F", "B"):
-            s = f"{'Mặt trước' if k == 'F' else 'Mặt sau'} sâu {fmt(self.depth)}"
+            s = tr("Mặt trước sâu {d}" if k == "F" else "Mặt sau sâu {d}", d=fmt(self.depth))
             if self.start:
-                s += f" (từ {fmt(self.start)})"
+                s += tr(" (từ {s})", s=fmt(self.start))
             if self.rim:
-                s += ", phay viền ngoài"
+                s += tr(", phay viền ngoài")
             return s
         if k == "VAT":
-            s = f"Vát C{fmt(self.chamfer)} mặt {'sau' if self.side == 'B' else 'trước'}"
+            s = tr("Vát C{c} mặt sau" if self.side == "B" else "Vát C{c} mặt trước", c=fmt(self.chamfer))
             if self.offset:
-                s += f", thấp hơn mặt {fmt(self.offset)}"
+                s += tr(", thấp hơn mặt {o}", o=fmt(self.offset))
             return s
         if k == "VTOOL":
-            return (f"Dao vát {fmt(self.angle)}° mặt {'sau' if self.side == 'B' else 'trước'}, "
-                    f"mũi sâu {fmt(self.depth)}")
+            return tr("Dao vát {a}° mặt sau, mũi sâu {d}" if self.side == "B"
+                      else "Dao vát {a}° mặt trước, mũi sâu {d}", a=fmt(self.angle), d=fmt(self.depth))
         if k == "DAO":
-            return f"Đảo, vát đỉnh C{fmt(self.chamfer)}" if self.chamfer else "Đảo"
-        return KINDS[k]
+            return tr("Đảo, vát đỉnh C{c}", c=fmt(self.chamfer)) if self.chamfer else tr("Đảo")
+        return tr(KINDS[k])
 
 
 def fmt(v: float | None) -> str:

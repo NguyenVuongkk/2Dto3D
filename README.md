@@ -10,6 +10,10 @@ Giải nén → chạy `Jig2D3D.exe`. Các bản cũ (giữ 5 bản gần nhất
 
 Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
 
+## Ngôn ngữ / 语言
+Trên thanh công cụ có ô **Ngôn ngữ / 语言**: Tiếng Việt hoặc 中文 (简体). Đổi là áp dụng ngay cho toàn bộ giao diện,
+bảng layer, danh sách cảnh báo và hộp thoại; lựa chọn được nhớ cho lần mở sau. Tên layer trong bản vẽ giữ nguyên.
+
 ## Quy ước tên layer
 
 | Tên layer | Ý nghĩa |

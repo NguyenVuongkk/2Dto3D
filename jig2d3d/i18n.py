@@ -1,0 +1,242 @@
+"""Đa ngôn ngữ giao diện: Tiếng Việt (gốc) và 中文 (giản thể).
+
+Mã nguồn viết bằng tiếng Việt; tr(chuỗi_việt) trả về bản dịch khi đang chọn tiếng Trung.
+  tr("Mở DXF")                      -> khớp nguyên chuỗi
+  tr("Đã lưu: {fn}", fn=path)       -> mẫu có tham số
+  tr("Layer 'F2': nét không kín…")  -> thông báo đã định dạng sẵn (khớp theo mẫu ở PATTERNS)
+"""
+from __future__ import annotations
+
+import re
+
+LANGS = [("vi", "Tiếng Việt"), ("zh", "中文")]
+_lang = "vi"
+
+
+def set_lang(code: str):
+    global _lang
+    _lang = code if code in dict(LANGS) else "vi"
+
+
+def get_lang() -> str:
+    return _lang
+
+
+# --------------------------------------------------------------------------- chuỗi cố định / mẫu
+ZH = {
+    # --- thanh công cụ
+    "Mở DXF": "打开 DXF",
+    "Tải lại": "重新加载",
+    "XUẤT 3D": "生成 3D",
+    "Lưu STEP": "保存 STEP",
+    "Lưu STL": "保存 STL",
+    "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...":
+        "导出 STEP 实体（保留真圆弧），可用 SolidWorks、Inventor、NX、Creo 等软件打开",
+    " Thành tối thiểu: ": " 最小壁厚： ",
+    " Ngôn ngữ / 语言: ": " Ngôn ngữ / 语言： ",
+    # --- bảng layer
+    "Chưa mở file": "尚未打开文件",
+    "Hiện": "显示", "Màu": "颜色", "Layer": "图层", "Loại": "类型", "Giá trị": "数值",
+    "Ý nghĩa": "含义", "Nét": "线数",
+    "Hiện tất cả": "全部显示",
+    "Chỉ layer gia công": "仅加工图层",
+    "Thu vừa màn hình": "适应窗口",
+    "Chiều dày phôi": "毛坯厚度",
+    "Độ sâu": "深度",
+    "Cạnh vát C": "倒角边长 C",
+    "Vát đỉnh C": "顶部倒角 C",
+    "Độ sâu mũi dao": "刀尖深度",
+    "   (đã sửa tay)": "   （已手动修改）",
+    # --- loại layer (KINDS)
+    "Phôi": "毛坯",
+    "Phay mặt trước": "铣正面",
+    "Phay mặt sau": "铣背面",
+    "Phay thủng": "铣穿",
+    "Vát cạnh": "倒角",
+    "Dao vát (đường dao)": "倒角刀（刀路）",
+    "Đảo / chốt": "保留岛 / 定位销",
+    "Khắc laser": "激光刻字",
+    "Bỏ qua": "忽略",
+    # --- mô tả quy tắc (LayerRule.describe)
+    "Phôi dày {d}": "毛坯厚 {d}",
+    "Phôi (chưa có chiều dày)": "毛坯（未标注厚度）",
+    "Mặt trước sâu {d}": "正面深 {d}",
+    "Mặt sau sâu {d}": "背面深 {d}",
+    " (từ {s})": "（自 {s} 起）",
+    ", phay viền ngoài": "，铣外缘",
+    "Vát C{c} mặt trước": "正面倒角 C{c}",
+    "Vát C{c} mặt sau": "背面倒角 C{c}",
+    ", thấp hơn mặt {o}": "，低于表面 {o}",
+    "Dao vát {a}° mặt trước, mũi sâu {d}": "倒角刀 {a}°，正面，刀尖深 {d}",
+    "Dao vát {a}° mặt sau, mũi sâu {d}": "倒角刀 {a}°，背面，刀尖深 {d}",
+    "Đảo, vát đỉnh C{c}": "保留岛，顶部倒角 C{c}",
+    "Đảo": "保留岛",
+    # --- khung bên trái / thanh trạng thái
+    "Kiểm tra bản vẽ": "图纸检查",
+    "Bản vẽ 2D": "2D 图纸",
+    "Mô hình 3D": "3D 模型",
+    "Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả).": "打开 DXF 文件开始（Ctrl+O 或拖放）。",
+    "Kéo thả file DXF vào đây hoặc bấm  Mở DXF": "将 DXF 文件拖放到此处，或点击“打开 DXF”",
+    "Mở bản vẽ DXF": "打开 DXF 图纸",
+    "Không đọc được file:\n{e}": "无法读取文件：\n{e}",
+    "Đã cập nhật layer '{n}'. Bấm XUẤT 3D để dựng lại.": "已更新图层 '{n}'。请点击“生成 3D”重新生成。",
+    "Phôi {w} × {h} × {t} mm": "毛坯 {w} × {h} × {t} mm",
+    "Chưa có phôi": "无毛坯",
+    "✔  Không phát hiện lỗi. Có thể XUẤT 3D.": "✔  未发现问题，可以生成 3D。",
+    "Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo": "图纸检查：  {ne} 个错误，  {nw} 个警告",
+    "Vị trí {i}/{n} (mũi tên đỏ đậm). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.":
+        "位置 {i}/{n}（深红色箭头）。再次点击该警告行可跳到下一个位置。",
+    " — kín": " — 封闭",
+    " — HỞ": " — 未闭合",
+    # --- hộp thoại
+    "Có": "是", "Không": "否", "Huỷ": "取消",
+    "Chưa có biên dạng phôi (layer 'PHOI <dày>').": "没有毛坯轮廓（图层 'PHOI <厚度>'）。",
+    "Bản vẽ còn {n} lỗi (xem danh sách bên trái).\nVẫn dựng 3D? (các nét lỗi sẽ bị bỏ qua)":
+        "图纸仍有 {n} 个错误（见左侧列表）。\n仍要生成 3D 吗？（有错误的线条将被忽略）",
+    "Đang dựng mô hình 3D...": "正在生成 3D 模型...",
+    "Lỗi dựng 3D:\n{r}": "生成 3D 出错：\n{r}",
+    "Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.":
+        "已生成 3D：{n} 个三角面。点击模型可查看深度。",
+    "Đã lưu: {fn}": "已保存：{fn}",
+    "Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)":
+        "图纸仍有 {n} 个错误。仍要导出 STEP 吗？（有错误的线条将被忽略）",
+    "Bản vẽ có đường dao vát V. Chọn kiểu file STEP:": "图纸中含有 V 形倒角刀路。请选择 STEP 类型：",
+    "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
+    "file lớn hơn.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V.":
+        "• 含 V 形倒角（完整）：包含全部细节（含 V 形倒角）；曲面被分割成许多小平面，文件较大。\n"
+        "• 精确：真圆弧，可测半径；但不含 V 形倒角。",
+    "Đầy đủ vát V": "含 V 形倒角（完整）",
+    "Chính xác (không vát V)": "精确（不含 V 形倒角）",
+    "Đang dựng khối STEP (vài giây đến vài chục giây)...": "正在生成 STEP 实体（几秒到几十秒）...",
+    "Lỗi xuất STEP:\n{m}": "导出 STEP 出错：\n{m}",
+    "Đã lưu STEP (đầy đủ vát V): {p}\n{nf} mặt, {mb} MB, thể tích {v} cm³":
+        "已保存 STEP（含 V 形倒角）：{p}\n{nf} 个面，{mb} MB，体积 {v} cm³",
+    "Đã lưu STEP: {p}\nThể tích: {v} cm³{extra}": "已保存 STEP：{p}\n体积：{v} cm³{extra}",
+    "Dao vát V chưa có trong STEP chính xác (dùng kiểu 'đầy đủ vát V')":
+        "精确 STEP 中暂不含 V 形倒角刀（请使用“含 V 形倒角”类型）",
+    "Ghi file STEP thất bại": "写入 STEP 文件失败",
+    # --- khung 3D
+    "Trên": "俯视", "Dưới": "仰视", "Trước": "前视", "Phải": "右视",
+    "Mặt cắt": "剖面", "Cạnh": "边线", "Laser": "激光", "Đo": "测量",
+    " Màu: ": " 颜色： ", "Theo độ sâu": "按深度", "Vật liệu": "材质",
+    "  Vật liệu: ": "  材质： ",
+    "Chụp ảnh": "截图", "Lưu ảnh": "保存图片",
+    "Nhôm": "铝", "Nhôm anode cafe": "铝（阳极咖啡色）", "Nhôm anode đen": "铝（阳极黑色）",
+    "Durostone (xanh)": "合成石（蓝）", "Durostone (đen)": "合成石（黑）",
+    "FR4": "FR4", "Bakelite": "电木", "Thép": "钢",
+    "Khoảng cách: {d} mm": "距离：{d} mm",
+    "Đo: click 2 điểm trên mô hình": "测量：在模型上点击两个点",
+    "Đã lưu ảnh: {fn}": "已保存图片：{fn}",
+    "X={x} Y={y}: vùng thủng / ngoài phôi": "X={x} Y={y}：穿孔区域 / 毛坯之外",
+    "X={x} Y={y}: mặt trước sâu {a}, mặt sau sâu {b} → còn lại {c} mm":
+        "X={x} Y={y}：正面深 {a}，背面深 {b} → 剩余 {c} mm",
+}
+
+# --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
+# (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
+PATTERNS = [
+    ("Đơn vị bản vẽ không phải mm ($INSUNITS={u}). Phần mềm vẫn hiểu là mm.",
+     "图纸单位不是毫米 ($INSUNITS={u})。软件仍按毫米处理。"),
+    ("Layer '{n}': {t} = {s}, nhưng ghi {d}", "图层 '{n}'：{t} = {s}，但标注为 {d}"),
+    ("Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6').",
+     "未找到封闭的毛坯轮廓（图层名 'PHOI <厚度>'，如 'PHOI 6'）。"),
+    ("Có {n} biên dạng phôi, lấy biên lớn nhất.", "有 {n} 个毛坯轮廓，取最大的一个。"),
+    ("Layer '{n}' chưa ghi chiều dày (vd 'PHOI 6'). Tạm lấy 6 mm, sửa ở bảng layer.",
+     "图层 '{n}' 未标注厚度（如 'PHOI 6'）。暂按 6 mm 处理，请在图层表中修改。"),
+    ("Layer '{n}': 2 biên dạng cắt chéo nhau -> đã gộp thành 1 vùng phay.",
+     "图层 '{n}'：2 个轮廓相互交叉 -> 已合并为 1 个铣削区域。"),
+    ("Layer '{n}': thiếu góc dao hoặc độ sâu (vd 'BOT V120 sau 3.0').",
+     "图层 '{n}'：缺少刀具角度或深度（如 'BOT V120 sau 3.0'）。"),
+    ("Layer '{n}': góc dao {a}° không hợp lệ.", "图层 '{n}'：刀具角度 {a}° 无效。"),
+    ("Layer '{n}': mũi dao sâu {d} ≥ phôi {t}.", "图层 '{n}'：刀尖深度 {d} ≥ 毛坯厚度 {t}。"),
+    ("Layer '{n}' có {c} nét trong phôi nhưng không nhận dạng -> bỏ qua. Đổi loại ở bảng layer nếu cần.",
+     "图层 '{n}' 在毛坯范围内有 {c} 条线但无法识别 -> 已忽略。如需处理请在图层表中更改类型。"),
+    ("Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi và nét) vì {why}. "
+     "Muốn phay bên trong thì thêm chữ TRONG vào tên layer.",
+     "图层 '{n}'：靠近毛坯边缘的大封闭线 -> 按“铣外缘”处理（毛坯边缘与该线之间），原因：{why}。"
+     "如需铣内侧，请在图层名中加上 TRONG。"),
+    ("Layer '{n}': tự nối {a} nét rời thành {b} đường kín.", "图层 '{n}'：已将 {a} 条分散线自动连接成 {b} 条封闭线。"),
+    ("Layer '{n}': nét không kín, hở {g} mm.", "图层 '{n}'：线条未闭合，缺口 {g} mm。"),
+    ("Layer '{n}': đường bao tự cắt nhau.", "图层 '{n}'：轮廓自相交。"),
+    ("Layer '{n}': có nét trùng/thừa.", "图层 '{n}'：有重复/多余的线。"),
+    ("Layer '{n}': sâu {d} > phôi dày {t}. Nếu muốn thủng hãy dùng layer THR.",
+     "图层 '{n}'：深度 {d} > 毛坯厚度 {t}。如需铣穿请使用 THR 图层。"),
+    ("Layer '{n}': sâu {d}, đáy còn {r} mm < {m}.", "图层 '{n}'：深度 {d}，底部仅剩 {r} mm < {m}。"),
+    ("Thủng xuyên do mặt trước sâu {a} + mặt sau sâu {b} ≥ phôi {t} ({w}). Kiểm tra có đúng ý không.",
+     "正面深 {a} + 背面深 {b} ≥ 毛坯厚 {t}，导致穿透（{w}）。请确认是否为设计意图。"),
+    ("Thành mỏng {x} mm < {m}: mặt trước sâu {a} + mặt sau sâu {b} ({w}).",
+     "底部过薄 {x} mm < {m}：正面深 {a} + 背面深 {b}（{w}）。"),
+    ("Cạnh mỏng {x} mm < {m}: thành đứng giữa 2 hốc hoặc hốc với mép phôi ({w}).",
+     "薄边 {x} mm < {m}：两个凹槽之间或凹槽与毛坯边缘之间的竖壁（{w}）。"),
+    ("Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", "图层 '{n}'：无法识别倒角尺寸（如 'VAT C1'）。"),
+    ("Layer '{n}': nét vát không nằm trên mép phay nào -> bỏ qua khi dựng 3D.",
+     "图层 '{n}'：倒角线不在任何铣削边缘上 -> 生成 3D 时忽略。"),
+    ("Vát {n} cạnh", "已倒角 {n} 条边"),
+    ("Không vát được {n} nhóm cạnh", "有 {n} 组边无法倒角"),
+    ("Lỗi phép {c}", "布尔运算 {c} 出错"),
+    ("Nét/chữ laser nằm trên vùng phay ({n}): {c} nét.", "激光线条/文字位于铣削区域上（{n}）：{c} 条。"),
+]
+
+_WHY = {
+    "phay bên trong sẽ thủng/thành mỏng với mặt bên kia": "铣内侧会与另一面造成穿透或过薄",
+    "tên layer có chữ VIEN": "图层名含 VIEN",
+}
+
+
+def _compile(vi: str):
+    parts = re.split(r"\{(\w+)\}", vi)       # [văn bản, tên, văn bản, tên, ...]
+    rx = ""
+    for i, p in enumerate(parts):
+        rx += (f"(?P<{p}>.+?)" if i % 2 else re.escape(p))
+    return re.compile(rx, re.S)
+
+
+_COMPILED = [(_compile(v), z) for v, z in PATTERNS]
+
+
+def _where(s: str) -> str:
+    m = re.fullmatch(r"(\d+) vị trí(?:; gần nét hở ở layer (.+?) - có thể do nét hở)?", s)
+    if not m:
+        return s
+    out = f"{m.group(1)} 处"
+    if m.group(2):
+        out += f"；靠近图层 {m.group(2)} 的未闭合线，可能由此造成"
+    return out
+
+
+def _by_pattern(s: str) -> str | None:
+    for rx, z in _COMPILED:
+        m = rx.fullmatch(s)
+        if m:
+            d = m.groupdict()
+            if "w" in d:
+                d["w"] = _where(d["w"])
+            if "why" in d:
+                d["why"] = _WHY.get(d["why"], d["why"])
+            return z.format(**d)
+    return None
+
+
+def tr(s: str, /, **kw) -> str:
+    """Dịch chuỗi tiếng Việt sang ngôn ngữ đang chọn (không có bản dịch -> giữ nguyên)."""
+    if _lang == "zh":
+        t = ZH.get(s)
+        if t is None and not kw:
+            t = _by_pattern(s)
+        s = t if t is not None else s
+    return s.format(**kw) if kw else s
+
+
+class Bind:
+    """Gắn text cho widget và áp lại khi đổi ngôn ngữ: Bind.add(widget.setText, "Mở DXF")."""
+
+    def __init__(self):
+        self.items = []
+
+    def add(self, setter, key: str):
+        self.items.append((setter, key))
+        setter(tr(key))
+
+    def apply(self):
+        for setter, key in self.items:
+            setter(tr(key))

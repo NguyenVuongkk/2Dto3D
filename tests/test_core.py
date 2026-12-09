@@ -239,3 +239,43 @@ def test_rim_keywords(tmp_path):
     m = JigModel(str(p))
     assert m.depth_at(100, 75, "F") == 1.2 and m.depth_at(3, 3, "F") == 0.0
     assert m.depth_at(3, 3, "B") == 1.0 and m.depth_at(100, 75, "B") == 0.0
+
+
+_VI = __import__("re").compile(
+    "[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", __import__("re").I)
+
+
+def test_i18n_patterns_and_messages(tmp_path):
+    from jig2d3d import i18n
+    from jig2d3d.core.rules import KINDS
+    i18n.set_lang("zh")
+    try:
+        # mọi mẫu thông báo phải dịch được và không còn chữ Việt
+        for vi, zh in i18n.PATTERNS:
+            sample = __import__("re").sub(r"\{(\w+)\}", lambda m: "7" if m.group(1) != "w" else "3 vị trí", vi)
+            out = i18n.tr(sample)
+            assert not _VI.search(out), (vi, out)
+        for k in KINDS.values():
+            assert not _VI.search(i18n.tr(k)), k
+        for k, v in i18n.ZH.items():
+            assert not _VI.search(v.replace("Ngôn ngữ", "")), (k, v)
+        # thông báo thật từ file mẫu
+        doc = ezdxf.new()
+        msp = doc.modelspace()
+        rect(msp, "PHOI 5", 0, 0, 100, 100)
+        rect(msp, "F2.5", 10, 10, 20, 20)
+        rect(msp, "B2.5", 10, 10, 20, 20)          # thủng/thành mỏng
+        rect(msp, "F1.47+1.53--4.0", 50, 10, 10, 10)  # ghi chú tổng sai
+        rect(msp, "F3", 70, 10, 20, 20, closed=False)  # nét hở
+        msp.add_line((0, 0), (1, 1), dxfattribs={"layer": "KHONG_BIET"})
+        p = tmp_path / "i18n.dxf"
+        doc.saveas(p)
+        m = JigModel(str(p))
+        assert m.issues
+        for i in m.issues:
+            assert not _VI.search(i18n.tr(i.message)), i.message
+        assert i18n.tr("Mở DXF") == "打开 DXF"
+        assert i18n.tr("Đã lưu: {fn}", fn="a.stl") == "已保存：a.stl"
+    finally:
+        i18n.set_lang("vi")
+    assert i18n.tr("Mở DXF") == "Mở DXF"

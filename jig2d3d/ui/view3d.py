@@ -7,6 +7,8 @@ from ezdxf.colors import aci2rgb
 from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 
+from ..i18n import Bind, tr
+
 MATERIALS = {
     "Nhôm": "#c3c8cf",
     "Nhôm anode cafe": "#6b4a32",
@@ -43,37 +45,51 @@ class View3D(QtWidgets.QWidget):
         self.plotter.enable_anti_aliasing("ssaa")
         self.plotter.add_axes(line_width=2, labels_off=False)
 
+        self.tx = Bind()
         for text, fn in [("ISO", self.view_iso), ("Trên", self.view_top), ("Dưới", self.view_bottom),
                          ("Trước", self.view_front), ("Phải", self.view_right)]:
-            bar.addAction(text, fn)
+            self.tx.add(bar.addAction(text, fn).setText, text)
         bar.addSeparator()
         self.act_section = bar.addAction("Mặt cắt")
+        self.tx.add(self.act_section.setText, "Mặt cắt")
         self.act_section.setCheckable(True)
         self.act_section.toggled.connect(lambda _: self.redraw(keep_camera=True))
         self.act_edges = bar.addAction("Cạnh")
+        self.tx.add(self.act_edges.setText, "Cạnh")
         self.act_edges.setCheckable(True)
         self.act_edges.setChecked(True)
         self.act_edges.toggled.connect(lambda _: self.redraw(keep_camera=True))
         self.act_laser = bar.addAction("Laser")
+        self.tx.add(self.act_laser.setText, "Laser")
         self.act_laser.setCheckable(True)
         self.act_laser.setChecked(True)
         self.act_laser.toggled.connect(lambda _: self.redraw(keep_camera=True))
         self.act_measure = bar.addAction("Đo")
+        self.tx.add(self.act_measure.setText, "Đo")
         self.act_measure.setCheckable(True)
         self.act_measure.toggled.connect(self._toggle_measure)
         bar.addSeparator()
-        bar.addWidget(QtWidgets.QLabel(" Màu: "))
+        lb = QtWidgets.QLabel()
+        self.tx.add(lb.setText, " Màu: ")
+        bar.addWidget(lb)
         self.cb_color = QtWidgets.QComboBox()
-        self.cb_color.addItems(["Theo độ sâu", "Vật liệu"])
+        for i, name in enumerate(["Theo độ sâu", "Vật liệu"]):
+            self.cb_color.addItem("")
+            self.tx.add(lambda t, i=i: self.cb_color.setItemText(i, t), name)
         self.cb_color.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
         bar.addWidget(self.cb_color)
-        bar.addWidget(QtWidgets.QLabel("  Vật liệu: "))
+        lb = QtWidgets.QLabel()
+        self.tx.add(lb.setText, "  Vật liệu: ")
+        bar.addWidget(lb)
         self.cb_mat = QtWidgets.QComboBox()
-        self.cb_mat.addItems(list(MATERIALS))
+        for i, name in enumerate(MATERIALS):
+            self.cb_mat.addItem("", name)        # dữ liệu = tên gốc (tiếng Việt) để lưu cài đặt
+            self.tx.add(lambda t, i=i: self.cb_mat.setItemText(i, t), name)
         self.cb_mat.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
         bar.addWidget(self.cb_mat)
         bar.addSeparator()
-        bar.addAction("Chụp ảnh", self.screenshot)
+        self.act_shot = bar.addAction("Chụp ảnh", self.screenshot)
+        self.tx.add(self.act_shot.setText, "Chụp ảnh")
 
         self.model = None
         self.mesh: pv.PolyData | None = None
@@ -82,6 +98,9 @@ class View3D(QtWidgets.QWidget):
         self.layer_colors: dict[str, tuple] = {}
         self.hidden_layers: set[str] = set()
         self.plotter.track_click_position(self._on_click, side="left", double=False)
+
+    def retranslate(self):
+        self.tx.apply()
 
     # ------------------------------------------------------------------ dữ liệu
     def set_solid(self, model, verts, tris, labels, laser, layer_colors):
@@ -99,7 +118,7 @@ class View3D(QtWidgets.QWidget):
         self.model = None
 
     def _face_colors(self):
-        mat = np.array(QtGui.QColor(MATERIALS[self.cb_mat.currentText()]).getRgb()[:3], float)
+        mat = np.array(QtGui.QColor(MATERIALS[self.cb_mat.currentData()]).getRgb()[:3], float)
         by_depth = self.cb_color.currentIndex() == 0
         cols = np.empty((len(self.labels), 3))
         cache = {}
@@ -178,16 +197,16 @@ class View3D(QtWidgets.QWidget):
     def _toggle_measure(self, on):
         if on:
             self.plotter.add_measurement_widget(
-                callback=lambda a, b, d: self.info.emit(f"Khoảng cách: {d:.3f} mm"))
-            self.info.emit("Đo: click 2 điểm trên mô hình")
+                callback=lambda a, b, d: self.info.emit(tr("Khoảng cách: {d} mm", d=f"{d:.3f}")))
+            self.info.emit(tr("Đo: click 2 điểm trên mô hình"))
         else:
             self.plotter.clear_measure_widgets()
 
     def screenshot(self):
-        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu ảnh", "jig_3d.png", "PNG (*.png)")
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu ảnh"), "jig_3d.png", "PNG (*.png)")
         if fn:
             self.plotter.screenshot(fn, scale=2)
-            self.info.emit(f"Đã lưu ảnh: {fn}")
+            self.info.emit(tr("Đã lưu ảnh: {fn}", fn=fn))
 
     def _on_click(self, pos):
         if self.model is None or self.mesh is None or self.act_measure.isChecked():
@@ -197,8 +216,8 @@ class View3D(QtWidgets.QWidget):
         x, y = pos[0] + x0, pos[1] + y0
         dF, dB = m.depth_at(x, y, "F"), m.depth_at(x, y, "B")
         if dF == float("inf"):
-            self.info.emit(f"X={pos[0]:.2f} Y={pos[1]:.2f}: vùng thủng / ngoài phôi")
+            self.info.emit(tr("X={x} Y={y}: vùng thủng / ngoài phôi", x=f"{pos[0]:.2f}", y=f"{pos[1]:.2f}"))
             return
         left = m.thickness - dF - dB
-        self.info.emit(f"X={pos[0]:.2f} Y={pos[1]:.2f}: mặt trước sâu {dF:g}, mặt sau sâu {dB:g}"
-                       f" → còn lại {left:.2f} mm")
+        self.info.emit(tr("X={x} Y={y}: mặt trước sâu {a}, mặt sau sâu {b} → còn lại {c} mm",
+                          x=f"{pos[0]:.2f}", y=f"{pos[1]:.2f}", a=f"{dF:g}", b=f"{dB:g}", c=f"{left:.2f}"))

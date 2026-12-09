@@ -7,6 +7,8 @@ from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
 from ezdxf.addons.drawing.pyqt import (CorrespondingDXFEntity, CorrespondingDXFParentStack,
                                        PyQtBackend)
 
+from ..i18n import tr
+
 BG = "#212830"
 
 
@@ -30,10 +32,17 @@ class View2D(QtWidgets.QGraphicsView):
         self._layer_items: dict[str, list[QtWidgets.QGraphicsItem]] = {}
         self._marks: list[QtWidgets.QGraphicsItem] = []
         self._focus_items: list[QtWidgets.QGraphicsItem] = []
+        self._has_doc = False
         self._empty_hint()
 
+    def retranslate(self):
+        """Đổi ngôn ngữ: vẽ lại dòng hướng dẫn khi chưa có bản vẽ."""
+        if not self._has_doc:
+            self.scene().clear()
+            self._empty_hint()
+
     def _empty_hint(self):
-        t = self.scene().addSimpleText("Kéo thả file DXF vào đây hoặc bấm  Mở DXF")
+        t = self.scene().addSimpleText(tr("Kéo thả file DXF vào đây hoặc bấm  Mở DXF"))
         t.setBrush(QtGui.QColor("#8a94a6"))
         f = t.font()
         f.setPointSize(14)
@@ -44,6 +53,7 @@ class View2D(QtWidgets.QGraphicsView):
     def load(self, doc):
         sc = self.scene()
         sc.clear()
+        self._has_doc = True
         self._marks.clear()
         self._focus_items = []
         self._layer_items.clear()
@@ -81,7 +91,7 @@ class View2D(QtWidgets.QGraphicsView):
             color = QtGui.QColor("#ff3b3b" if iss.level == "error" else "#ffb020")
             for pts in iss.marks:
                 it = self._poly(pts, color, 3)
-                it.setToolTip(iss.message)
+                it.setToolTip(tr(iss.message))
                 self._marks.append(it)
 
     def _poly(self, pts, color, width):

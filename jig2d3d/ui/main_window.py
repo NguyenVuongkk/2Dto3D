@@ -7,6 +7,8 @@ import traceback
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from .. import i18n
+from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel
 from ..core.rules import KINDS, LayerRule, fmt
 from ..core.solid import build_solid, laser_lines, save_stl
@@ -16,6 +18,7 @@ from .view3d import MATERIALS, View3D, aci_rgb
 APP = "Jig 2D → 3D"
 KIND_KEYS = list(KINDS)
 COL_ON, COL_COLOR, COL_NAME, COL_KIND, COL_VAL, COL_INFO, COL_N = range(7)
+HEAD = ["Hiện", "Màu", "Layer", "Loại", "Giá trị", "Ý nghĩa", "Nét"]
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -30,25 +33,35 @@ class MainWindow(QtWidgets.QMainWindow):
         self._filling = False
 
         # ---------------- thanh công cụ
-        tb = self.addToolBar("Chính")
+        i18n.set_lang(self.settings.value("lang", "vi"))
+        self.tx = Bind()
+        tb = self.addToolBar("main")
         tb.setMovable(False)
         tb.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         st = self.style()
-        self.act_open = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogOpenButton), "Mở DXF", self.open_dialog)
+        self.act_open = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogOpenButton), "", self.open_dialog)
+        self.tx.add(self.act_open.setText, "Mở DXF")
         self.act_open.setShortcut("Ctrl+O")
-        self.act_reload = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_BrowserReload), "Tải lại", self.reload)
+        self.act_reload = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_BrowserReload), "", self.reload)
+        self.tx.add(self.act_reload.setText, "Tải lại")
         self.act_reload.setShortcut("F5")
         tb.addSeparator()
-        self.act_3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_MediaPlay), "XUẤT 3D", self.make_3d)
+        self.act_3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_MediaPlay), "", self.make_3d)
+        self.tx.add(self.act_3d.setText, "XUẤT 3D")
         self.act_3d.setShortcut("F6")
         f = self.act_3d.font()
         f.setBold(True)
         self.act_3d.setFont(f)
-        self.act_step = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "Lưu STEP", self.export_step)
-        self.act_step.setToolTip("Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
-        self.act_stl = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "Lưu STL", self.export_stl)
+        self.act_step = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "", self.export_step)
+        self.tx.add(self.act_step.setText, "Lưu STEP")
+        self.tx.add(self.act_step.setToolTip,
+                    "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
+        self.act_stl = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "", self.export_stl)
+        self.tx.add(self.act_stl.setText, "Lưu STL")
         tb.addSeparator()
-        tb.addWidget(QtWidgets.QLabel(" Thành tối thiểu: "))
+        lb = QtWidgets.QLabel()
+        self.tx.add(lb.setText, " Thành tối thiểu: ")
+        tb.addWidget(lb)
         self.sp_wall = QtWidgets.QDoubleSpinBox()
         self.sp_wall.setDecimals(2)
         self.sp_wall.setSingleStep(0.05)
@@ -57,6 +70,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_wall.setValue(float(self.settings.value("min_wall", 0.6)))
         self.sp_wall.valueChanged.connect(self._wall_changed)
         tb.addWidget(self.sp_wall)
+        tb.addSeparator()
+        lb = QtWidgets.QLabel()
+        self.tx.add(lb.setText, " Ngôn ngữ / 语言: ")
+        tb.addWidget(lb)
+        self.cb_lang = QtWidgets.QComboBox()
+        for code, name in LANGS:
+            self.cb_lang.addItem(name, code)
+        self.cb_lang.setCurrentIndex(max(0, self.cb_lang.findData(i18n.get_lang())))
+        self.cb_lang.currentIndexChanged.connect(self._lang_changed)
+        tb.addWidget(self.cb_lang)
         for a in (self.act_reload, self.act_3d, self.act_stl, self.act_step):
             a.setEnabled(False)
         self._step_job = None
@@ -65,13 +88,14 @@ class MainWindow(QtWidgets.QMainWindow):
         left = QtWidgets.QWidget()
         lv = QtWidgets.QVBoxLayout(left)
         lv.setContentsMargins(6, 6, 6, 6)
-        self.lbl_file = QtWidgets.QLabel("Chưa mở file")
+        self.lbl_file = QtWidgets.QLabel()
+        self.tx.add(self.lbl_file.setText, "Chưa mở file")
         self.lbl_file.setWordWrap(True)
         self.lbl_file.setStyleSheet("font-weight:bold; padding:4px;")
         lv.addWidget(self.lbl_file)
 
         self.table = QtWidgets.QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Hiện", "Màu", "Layer", "Loại", "Giá trị", "Ý nghĩa", "Nét"])
+        self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.DoubleClicked
@@ -90,12 +114,14 @@ class MainWindow(QtWidgets.QMainWindow):
         for text, fn in [("Hiện tất cả", lambda: self._show_layers(None)),
                          ("Chỉ layer gia công", lambda: self._show_layers("cut")),
                          ("Thu vừa màn hình", lambda: self.view2d.fit())]:
-            b = QtWidgets.QPushButton(text)
+            b = QtWidgets.QPushButton()
+            self.tx.add(b.setText, text)
             b.clicked.connect(fn)
             row.addWidget(b)
         lv.addLayout(row)
 
-        self.lbl_issues = QtWidgets.QLabel("Kiểm tra bản vẽ")
+        self.lbl_issues = QtWidgets.QLabel()
+        self.tx.add(self.lbl_issues.setText, "Kiểm tra bản vẽ")
         self.lbl_issues.setStyleSheet("font-weight:bold; padding-top:6px;")
         lv.addWidget(self.lbl_issues)
         self.issues = QtWidgets.QListWidget()
@@ -110,15 +136,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs = QtWidgets.QTabWidget()
         self.view2d = View2D()
         self.view3d = View3D()
-        self.tabs.addTab(self.view2d, "Bản vẽ 2D")
-        self.tabs.addTab(self.view3d, "Mô hình 3D")
+        self.tabs.addTab(self.view2d, "")
+        self.tabs.addTab(self.view3d, "")
+        self.tx.add(lambda t: self.tabs.setTabText(0, t), "Bản vẽ 2D")
+        self.tx.add(lambda t: self.tabs.setTabText(1, t), "Mô hình 3D")
         self.view2d.mouse_at.connect(lambda x, y: self.lbl_xy.setText(f"X {x:.3f}   Y {y:.3f}"))
         self.view2d.picked.connect(self._picked)
         self.view3d.info.connect(lambda s: self.statusBar().showMessage(s))
         mat = self.settings.value("material", "")
         if mat in MATERIALS:
-            self.view3d.cb_mat.setCurrentText(mat)
-        self.view3d.cb_mat.currentTextChanged.connect(lambda t: self.settings.setValue("material", t))
+            self.view3d.cb_mat.setCurrentIndex(self.view3d.cb_mat.findData(mat))
+        self.view3d.cb_mat.currentIndexChanged.connect(
+            lambda _: self.settings.setValue("material", self.view3d.cb_mat.currentData()))
 
         split = QtWidgets.QSplitter()
         split.addWidget(left)
@@ -128,7 +157,39 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(split)
         self.lbl_xy = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.lbl_xy)
-        self.statusBar().showMessage("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả).")
+        self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+
+    def _lang_changed(self):
+        code = self.cb_lang.currentData()
+        self.settings.setValue("lang", code)
+        i18n.set_lang(code)
+        self.retranslate()
+
+    def retranslate(self):
+        self.tx.apply()
+        self.view3d.retranslate()
+        self.view2d.retranslate()
+        self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
+        for r in range(self.table.rowCount()):
+            cb = self.table.cellWidget(r, COL_KIND)
+            for i, k in enumerate(KIND_KEYS):
+                cb.setItemText(i, tr(KINDS[k]))
+        if self.model:
+            for r in range(self.table.rowCount()):
+                self._update_row(r)
+            self._refresh()
+        else:
+            self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+
+    def _ask(self, text) -> bool:
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText(text)
+        yes = box.addButton(tr("Có"), QtWidgets.QMessageBox.YesRole)
+        box.addButton(tr("Không"), QtWidgets.QMessageBox.NoRole)
+        box.exec()
+        return box.clickedButton() is yes
 
     def closeEvent(self, ev):
         if self._step_job is not None:
@@ -154,7 +215,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_dialog(self):
         d = self.settings.value("last_dir", "")
-        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Mở bản vẽ DXF", d, "DXF (*.dxf)")
+        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Mở bản vẽ DXF"), d, "DXF (*.dxf)")
         if fn:
             self.settings.setValue("last_dir", os.path.dirname(fn))
             self.open_file(fn)
@@ -185,7 +246,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
         except Exception as e:
             traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, APP, f"Không đọc được file:\n{e}")
+            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
 
@@ -216,7 +277,7 @@ class MainWindow(QtWidgets.QMainWindow):
             t.setItem(r, COL_NAME, it)
             cb = QtWidgets.QComboBox()
             for k in KIND_KEYS:
-                cb.addItem(KINDS[k], k)
+                cb.addItem(tr(KINDS[k]), k)
             cb.setProperty("layer", n)
             cb.currentIndexChanged.connect(self._kind_changed)
             t.setCellWidget(r, COL_KIND, cb)
@@ -250,10 +311,10 @@ class MainWindow(QtWidgets.QMainWindow):
         vi.setText(fmt(val) if val is not None else "")
         editable = rule.kind in ("PHOI", "F", "B", "VAT", "DAO", "VTOOL")
         vi.setFlags(QtCore.Qt.ItemIsEnabled | (QtCore.Qt.ItemIsEditable if editable else QtCore.Qt.NoItemFlags))
-        vi.setToolTip({"PHOI": "Chiều dày phôi", "F": "Độ sâu", "B": "Độ sâu",
-                       "VAT": "Cạnh vát C", "DAO": "Vát đỉnh C",
-                       "VTOOL": "Độ sâu mũi dao"}.get(rule.kind, ""))
-        desc = rule.describe() + ("   (đã sửa tay)" if n in m.overrides else "")
+        vi.setToolTip(tr({"PHOI": "Chiều dày phôi", "F": "Độ sâu", "B": "Độ sâu",
+                          "VAT": "Cạnh vát C", "DAO": "Vát đỉnh C",
+                          "VTOOL": "Độ sâu mũi dao"}.get(rule.kind, "")))
+        desc = rule.describe() + (tr("   (đã sửa tay)") if n in m.overrides else "")
         self.table.item(r, COL_INFO).setText(desc)
         self.table.item(r, COL_N).setText(f"{info.count}")
         grey = rule.kind == "IGNORE"
@@ -300,7 +361,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if r >= 0:
             self._update_row(r)
         self._refresh()
-        self.statusBar().showMessage(f"Đã cập nhật layer '{layer}'. Bấm XUẤT 3D để dựng lại.")
+        self.statusBar().showMessage(tr("Đã cập nhật layer '{n}'. Bấm XUẤT 3D để dựng lại.", n=layer))
 
     def _show_layers(self, mode):
         if not self.model:
@@ -324,9 +385,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._spot = (-1, 0)
         if m.plate is not None:
             x0, y0, x1, y1 = m.plate.bounds
-            size = f"Phôi {x1 - x0:g} × {y1 - y0:g} × {fmt(m.thickness)} mm"
+            size = tr("Phôi {w} × {h} × {t} mm", w=f"{x1 - x0:g}", h=f"{y1 - y0:g}", t=fmt(m.thickness))
         else:
-            size = "Chưa có phôi"
+            size = tr("Chưa có phôi")
         self.lbl_file.setText(f"{os.path.basename(m.path)}\n{size}")
         self.issues.blockSignals(True)
         self.issues.clear()
@@ -334,15 +395,15 @@ class MainWindow(QtWidgets.QMainWindow):
         nw = sum(i.level == "warning" for i in m.issues)
         colors = {"error": "#ff6b6b", "warning": "#ffc145", "info": "#9fb3c8"}
         for iss in m.issues:
-            it = QtWidgets.QListWidgetItem(f"{iss.icon}  {iss.message}")
+            it = QtWidgets.QListWidgetItem(f"{iss.icon}  {tr(iss.message)}")
             it.setForeground(QtGui.QColor(colors[iss.level]))
             self.issues.addItem(it)
         if not m.issues:
-            it = QtWidgets.QListWidgetItem("✔  Không phát hiện lỗi. Có thể XUẤT 3D.")
+            it = QtWidgets.QListWidgetItem(tr("✔  Không phát hiện lỗi. Có thể XUẤT 3D."))
             it.setForeground(QtGui.QColor("#5ad17a"))
             self.issues.addItem(it)
         self.issues.blockSignals(False)
-        self.lbl_issues.setText(f"Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo")
+        self.lbl_issues.setText(tr("Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo", ne=ne, nw=nw))
         self.view2d.add_marks(m.issues)
 
     def _issue_clicked(self, row, click=False):
@@ -360,8 +421,9 @@ class MainWindow(QtWidgets.QMainWindow):
         n = self.view2d.focus_issue(iss, idx)
         self._spot = (row, idx % n if n else 0)
         if n > 1:
-            self.statusBar().showMessage(f"Vị trí {self._spot[1] + 1}/{n} (mũi tên đỏ đậm). "
-                                         "Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.")
+            self.statusBar().showMessage(tr(
+                "Vị trí {i}/{n} (mũi tên đỏ đậm). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.",
+                i=self._spot[1] + 1, n=n))
         if iss.layer:
             r = self._row_of(iss.layer)
             if r >= 0:
@@ -374,7 +436,7 @@ class MainWindow(QtWidgets.QMainWindow):
             closed = ""
             if e.dxftype() in ("LWPOLYLINE", "POLYLINE"):
                 c = getattr(e, "closed", False) or getattr(e, "is_closed", False)
-                closed = " — kín" if c else " — HỞ"
+                closed = tr(" — kín") if c else tr(" — HỞ")
             self.statusBar().showMessage(f"{e.dxftype()}  |  layer '{lay}'{closed}"
                                          + (f"  |  {rule.describe()}" if rule else ""))
             r = self._row_of(lay)
@@ -389,17 +451,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if not m:
             return
         if m.plate is None:
-            QtWidgets.QMessageBox.warning(self, APP, "Chưa có biên dạng phôi (layer 'PHOI <dày>').")
+            QtWidgets.QMessageBox.warning(self, APP, tr("Chưa có biên dạng phôi (layer 'PHOI <dày>')."))
             return
         if m.errors:
-            r = QtWidgets.QMessageBox.question(
-                self, APP, f"Bản vẽ còn {len(m.errors)} lỗi (xem danh sách bên trái).\n"
-                           "Vẫn dựng 3D? (các nét lỗi sẽ bị bỏ qua)")
-            if r != QtWidgets.QMessageBox.Yes:
+            if not self._ask(tr("Bản vẽ còn {n} lỗi (xem danh sách bên trái).\n"
+                                "Vẫn dựng 3D? (các nét lỗi sẽ bị bỏ qua)", n=len(m.errors))):
                 return
         if getattr(self, "_solid_job", None) is not None:
             return
-        dlg = QtWidgets.QProgressDialog("Đang dựng mô hình 3D...", None, 0, 0, self)
+        dlg = QtWidgets.QProgressDialog(tr("Đang dựng mô hình 3D..."), None, 0, 0, self)
         dlg.setWindowTitle(APP)
         dlg.setWindowModality(QtCore.Qt.WindowModal)
         dlg.setMinimumDuration(300)
@@ -414,7 +474,7 @@ class MainWindow(QtWidgets.QMainWindow):
         job.wait()
         self._solid_job = None
         if not ok:
-            QtWidgets.QMessageBox.critical(self, APP, f"Lỗi dựng 3D:\n{res}")
+            QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi dựng 3D:\n{r}", r=tr(str(res))))
             return
         (verts, tris, labels), laser = res
         colors = {n: aci_rgb(i.color) for n, i in m.layers.items()}
@@ -422,49 +482,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setCurrentIndex(1)
         self.view3d.set_solid(m, verts, tris, labels, laser, colors)
         self.act_stl.setEnabled(True)
-        self.statusBar().showMessage(f"Đã dựng 3D: {len(tris)} tam giác. Click lên mô hình để xem độ sâu.")
+        self.statusBar().showMessage(tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=len(tris)))
 
     def export_stl(self):
         if not self.solid:
             return
         base = os.path.splitext(self.model.path)[0] + ".stl"
-        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu STL", base, "STL (*.stl)")
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu STL"), base, "STL (*.stl)")
         if fn:
             save_stl(fn, *self.solid)
-            self.statusBar().showMessage(f"Đã lưu: {fn}")
+            self.statusBar().showMessage(tr("Đã lưu: {fn}", fn=fn))
 
     def export_step(self):
         m = self.model
         if not m or m.plate is None or self._step_job is not None:
             return
         if m.errors:
-            r = QtWidgets.QMessageBox.question(
-                self, APP, f"Bản vẽ còn {len(m.errors)} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)")
-            if r != QtWidgets.QMessageBox.Yes:
+            if not self._ask(tr("Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)", n=len(m.errors))):
                 return
         mode = "exact"
         if m.layers_of("VTOOL"):
             box = QtWidgets.QMessageBox(self)
             box.setWindowTitle(APP)
             box.setIcon(QtWidgets.QMessageBox.Question)
-            box.setText("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:")
-            box.setInformativeText(
+            box.setText(tr("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:"))
+            box.setInformativeText(tr(
                 "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
-                "file lớn hơn.\n"
-                "• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V.")
-            b_full = box.addButton("Đầy đủ vát V", QtWidgets.QMessageBox.AcceptRole)
-            b_exact = box.addButton("Chính xác (không vát V)", QtWidgets.QMessageBox.AcceptRole)
-            box.addButton("Huỷ", QtWidgets.QMessageBox.RejectRole)
+                "file lớn hơn.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V."))
+            b_full = box.addButton(tr("Đầy đủ vát V"), QtWidgets.QMessageBox.AcceptRole)
+            b_exact = box.addButton(tr("Chính xác (không vát V)"), QtWidgets.QMessageBox.AcceptRole)
+            box.addButton(tr("Huỷ"), QtWidgets.QMessageBox.RejectRole)
             box.exec()
             if box.clickedButton() is b_full:
                 mode = "mesh"
             elif box.clickedButton() is not b_exact:
                 return
         base = os.path.splitext(m.path)[0] + ".step"
-        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu STEP", base, "STEP (*.step *.stp)")
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu STEP"), base, "STEP (*.step *.stp)")
         if not fn:
             return
-        dlg = QtWidgets.QProgressDialog("Đang dựng khối STEP (vài giây đến vài chục giây)...", None, 0, 0, self)
+        dlg = QtWidgets.QProgressDialog(tr("Đang dựng khối STEP (vài giây đến vài chục giây)..."), None, 0, 0, self)
         dlg.setWindowTitle(APP)
         dlg.setWindowModality(QtCore.Qt.WindowModal)
         dlg.setMinimumDuration(0)
@@ -483,7 +540,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(msg)
             QtWidgets.QMessageBox.information(self, APP, msg)
         else:
-            QtWidgets.QMessageBox.critical(self, APP, f"Lỗi xuất STEP:\n{msg}")
+            QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất STEP:\n{m}", m=tr(msg)))
 
 
 class _StepJob(QtCore.QThread):
@@ -503,8 +560,8 @@ class _StepJob(QtCore.QThread):
                 p = v[t]
                 vol = abs((p[:, 0] * __import__("numpy").cross(p[:, 1], p[:, 2])).sum()) / 6
                 mb = os.path.getsize(self.path) / 1e6
-                self.done.emit(True, f"Đã lưu STEP (đầy đủ vát V): {self.path}\n"
-                                     f"{nf} mặt, {mb:.1f} MB, thể tích {vol / 1000:.2f} cm³")
+                self.done.emit(True, tr("Đã lưu STEP (đầy đủ vát V): {p}\n{nf} mặt, {mb} MB, thể tích {v} cm³",
+                                        p=self.path, nf=nf, mb=f"{mb:.1f}", v=f"{vol / 1000:.2f}"))
             except Exception as e:
                 traceback.print_exc()
                 self.done.emit(False, str(e))
@@ -516,8 +573,9 @@ class _StepJob(QtCore.QThread):
             name = os.path.splitext(os.path.basename(self.path))[0]
             save_step(self.path, shape, name)
             vol = shape_volume(shape)
-            extra = ("\n" + "\n".join(notes)) if notes else ""
-            self.done.emit(True, f"Đã lưu STEP: {self.path}\nThể tích: {vol / 1000:.2f} cm³{extra}")
+            extra = ("\n" + "\n".join(tr(n) for n in notes)) if notes else ""
+            self.done.emit(True, tr("Đã lưu STEP: {p}\nThể tích: {v} cm³{extra}",
+                                    p=self.path, v=f"{vol / 1000:.2f}", extra=extra))
         except Exception as e:
             traceback.print_exc()
             self.done.emit(False, str(e))
