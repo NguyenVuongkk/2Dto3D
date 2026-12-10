@@ -10,7 +10,7 @@ Mã nguồn, comment, thông báo lỗi và commit message viết bằng **tiế
 ## Lệnh
 ```bash
 pip install -r requirements.txt pytest      # Python 3.12+ (CI dùng 3.13)
-python run.py [file.dxf]                    # chạy GUI
+python run.py [file.dxf]                    # chạy GUI (Windows: run_windows.bat)
 python run.py --selftest                    # dựng DXF mẫu → 3D + STEP, không mở cửa sổ (CI dùng để kiểm .exe)
 python -m pytest -q tests                   # toàn bộ test
 python -m pytest -q tests/test_core.py::test_rim_contour_mills_outside   # 1 test
@@ -24,15 +24,15 @@ Không có linter cấu hình. CI (`.github/workflows/build-windows.yml`) chỉ 
 - Skill dự án ở `.claude/skills/` (vd `nhan-dang-vung-phay`) – sửa logic nhận dạng thì cập nhật skill cùng lúc.
 
 ## Kiến trúc
-Luồng dữ liệu: `DXF → rules.parse_layer → JigModel (phân tích + Issue) → solid.build_solid (lưới) / step.build_step_shape (B-rep) → UI`.
+Mã nằm trong package `jig2d3d/` (`run.py` → `jig2d3d/main.py`: `--selftest` hoặc mở GUI). Luồng dữ liệu: `DXF → rules.parse_layer → JigModel (phân tích + Issue) → solid.build_solid (lưới) / step.build_step_shape (B-rep) → UI`.
 
-- `core/rules.py` — `parse_layer(name) -> LayerRule` (kind: `PHOI/F/B/THR/VAT/DAO/VTOOL…/LASER/IGNORE`, depth, start, chamfer, side, notes). `normalize()` bỏ dấu/hoa thường. Mọi quy ước tên layer mới thêm ở đây.
-- `core/model.py` — `JigModel` là lõi: đọc entity (ezdxf) thành `Shape`, nối nét rời (`_chain`, `JOIN_TOL`), tìm phôi + chiều dày, dựng vùng phay bằng **shapely** theo quy tắc lồng nhau (`nested_region`, `nest_groups`), phát hiện nét viền (`_decide_rims`), bậc nông trong hốc sâu (`_find_steps`), rồi chạy các `_check_*` sinh `Issue`. Kết quả lưu ở `regions`, `polys`, `segs` (đoạn gốc giữ cung tròn cho STEP), `steps`, `open_paths`. `overrides` (người dùng sửa loại/độ sâu trên bảng layer) được ưu tiên qua `model.rule(layer)`; sửa xong phải gọi lại `analyze()`. Ngưỡng `min_wall`, `min_floor`, `min_step_chamfer` là thuộc tính của model.
-- `core/solid.py` — dựng khối lưới bằng **manifold3d**: lăng trụ phôi trừ các hốc F/B/THR, trừ bậc giữ lại, trừ khối vát và quét dao V (`_tool_sweeps`). Tọa độ dời về góc phôi. Dùng cho hiển thị 3D, STL và STEP dạng lưới.
-- `core/step.py` — STEP chính xác bằng **OpenCascade (OCP, `cadquery-ocp`)**, dựng lại từ `segs` để giữ cung thật; không có vát V. OCP import muộn trong `_occ()`; `_fn()` xử lý khác biệt hậu tố `_s` giữa các bản OCP.
-- `core/step_mesh.py` — ghi STEP "đầy đủ vát V" từ lưới của `solid.py` (gộp tam giác đồng phẳng thành mặt).
-- `ui/` — `main_window.py` (bảng layer, danh sách Issue, chạy dựng 3D/STEP trong `QThread`), `view2d.py` (QGraphicsView vẽ DXF + mũi tên đánh dấu lỗi), `view3d.py` (pyvista/pyvistaqt), `nav3d.py` (điều khiển camera kiểu SolidWorks, hàm thuần có test).
-- `i18n.py` — chuỗi gốc là tiếng Việt; `tr()` tra `ZH` (khớp nguyên chuỗi) rồi `PATTERNS` (mẫu `{tham_số}` khớp regex cho thông báo đã định dạng). **Thêm/sửa thông báo `Issue` hoặc chữ trên giao diện thì phải thêm bản dịch 中文 tương ứng** vào `ZH`/`PATTERNS`; widget gắn chữ qua `Bind.add()` để đổi ngôn ngữ tức thì.
+- `jig2d3d/core/rules.py` — `parse_layer(name) -> LayerRule` (kind: `PHOI/F/B/THR/VAT/DAO/VTOOL…/LASER/IGNORE`, depth, start, chamfer, side, notes). `normalize()` bỏ dấu/hoa thường. Mọi quy ước tên layer mới thêm ở đây.
+- `jig2d3d/core/model.py` — `JigModel` là lõi: đọc entity (ezdxf) thành `Shape`, nối nét rời (`_chain`, `JOIN_TOL`), tìm phôi + chiều dày, dựng vùng phay bằng **shapely** theo quy tắc lồng nhau (`nested_region`, `nest_groups`), phát hiện nét viền (`_decide_rims`), bậc nông trong hốc sâu (`_find_steps`), rồi chạy các `_check_*` sinh `Issue`. Kết quả lưu ở `regions`, `polys`, `segs` (đoạn gốc giữ cung tròn cho STEP), `steps`, `open_paths`. `overrides` (người dùng sửa loại/độ sâu trên bảng layer) được ưu tiên qua `model.rule(layer)`; sửa xong phải gọi lại `analyze()`. Ngưỡng `min_wall`, `min_floor`, `min_step_chamfer` là thuộc tính của model.
+- `jig2d3d/core/solid.py` — dựng khối lưới bằng **manifold3d**: lăng trụ phôi trừ các hốc F/B/THR, trừ bậc giữ lại, trừ khối vát và quét dao V (`_tool_sweeps`). Tọa độ dời về góc phôi. Dùng cho hiển thị 3D, STL và STEP dạng lưới.
+- `jig2d3d/core/step.py` — STEP chính xác bằng **OpenCascade (OCP, `cadquery-ocp`)**, dựng lại từ `segs` để giữ cung thật; không có vát V. OCP import muộn trong `_occ()`; `_fn()` xử lý khác biệt hậu tố `_s` giữa các bản OCP.
+- `jig2d3d/core/step_mesh.py` — ghi STEP "đầy đủ vát V" từ lưới của `solid.py` (gộp tam giác đồng phẳng thành mặt).
+- `jig2d3d/ui/` — `main_window.py` (bảng layer, danh sách Issue, chạy dựng 3D/STEP trong `QThread`), `view2d.py` (QGraphicsView vẽ DXF + mũi tên đánh dấu lỗi), `view3d.py` (pyvista/pyvistaqt), `nav3d.py` (điều khiển camera kiểu SolidWorks, hàm thuần có test).
+- `jig2d3d/i18n.py` — chuỗi gốc là tiếng Việt; `tr()` tra `ZH` (khớp nguyên chuỗi) rồi `PATTERNS` (mẫu `{tham_số}` khớp regex cho thông báo đã định dạng). **Thêm/sửa thông báo `Issue` hoặc chữ trên giao diện thì phải thêm bản dịch 中文 tương ứng** vào `ZH`/`PATTERNS`; widget gắn chữ qua `Bind.add()` để đổi ngôn ngữ tức thì.
 
 ## Test
 `tests/test_core.py` tự tạo DXF bằng ezdxf trong `tmp_path` (helper `rect()`, fixture `dxf`) rồi kiểm `JigModel.issues`, vùng phay, thể tích khối. Khi thêm quy tắc/kiểm tra mới, viết test theo cùng kiểu: dựng DXF tối thiểu → assert Issue/thể tích.
