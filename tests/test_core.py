@@ -692,10 +692,32 @@ def test_assembly_explode_separates_levels(tmp_path):
     a = build_assembly(_asm(tmp_path, _asm_doc()))
     assert not any(explode_offsets(a, 0))
     dz = {p.block: d for p, d in zip(a.parts, explode_offsets(a, 1.0))}
-    step = dz["A02_Tren1_0"]
-    assert dz["A01_BASE"] == 0 and step > a.size[2]
-    assert np.isclose(dz["A04_Tren2_0"], 2 * step) and np.isclose(dz["A06_Duoi2_0"], -2 * step)
-    assert np.isclose(dz["P1_CHOT_5"], 3 * step)
+    assert dz["A01_BASE"] == 0 and dz["A02_Tren1_0"] > a.size[2]
+    assert dz["P1_CHOT_5"] > dz["A04_Tren2_0"] > dz["A02_Tren1_0"]
+    assert dz["A06_Duoi2_0"] < dz["A05_Duoi1_0"] < -a.size[2]
+
+
+def test_assembly_explode_even_gaps_and_nested_part():
+    """'Duoi1_35' lắp lọt trong khoảng cao của 'Duoi1_0' vẫn tách thành lớp riêng; khe giữa các lớp bằng nhau."""
+    from shapely.geometry import box
+    from jig2d3d.core.assembly import AsmPart, Assembly, BlockName, explode_layers, explode_offsets
+
+    def part(pos, level, z0, z1, y0, y1):
+        v = np.array([[0, 0, 0], [100, y1 - y0, z1 - z0]], float)
+        return AsmPart(pos, BlockName("X", pos, level, 0), None, v, [], [], 0, y0, box(0, y0, 100, y1),
+                       z1 - z0, z0, z1)
+
+    a = Assembly([part("BASE", 0, 0, 20, 0, 80), part("DUOI", 1, -45, 0, 0, 15),
+                  part("DUOI", 1, -45, 0, 65, 80), part("DUOI", 1, -45, -35, 0, 15),
+                  part("TREN", 1, 27, 30, 0, 80)])
+    assert explode_layers(a) == [0, -1, -1, -2, 1]
+    assert not any(explode_offsets(a, 0))
+    for amount in (0.1, 0.5, 1.0):
+        d = explode_offsets(a, amount)
+        z = [(p.z0 + s, p.z1 + s) for p, s in zip(a.parts, d)]
+        gaps = [z[0][0] - z[1][1], z[1][0] - z[3][1], z[4][0] - z[0][1]]
+        assert np.allclose(gaps, gaps[0]) and gaps[0] > 7 and d[1] == d[2]
+    assert explode_offsets(a, 1.0)[3] < explode_offsets(a, 0.5)[3]       # kéo càng nhiều càng xa
 
 
 def test_pdf_label_layout():

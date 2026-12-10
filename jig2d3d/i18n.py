@@ -178,7 +178,8 @@ ZH = {
         "{n} 个零件 · {m} · {ne} 个错误，{nw} 个警告 · 文件：{f}.step",
     "Xem 3D cả bộ (có chế độ nổ)": "查看整套 3D（含爆炸视图）",
     "Bộ lắp ghép – xem 3D": "装配体 – 3D 视图",
-    "Nổ (kéo các tấm rời nhau theo trục Z):": "爆炸（沿 Z 轴拉开各板）：",
+    "Mở hình 3D để chọn mức tách, rồi xuất PDF": "打开 3D 视图选择分离程度，然后导出 PDF",
+    "Kéo thanh chọn mức tách, xem hình, rồi bấm nút xuất PDF bên dưới.": "拖动滑块选择分离程度，查看效果后点击下面的导出 PDF 按钮。",
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
     "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Linh kiện": "零件", "Khối lượng": "重量",
@@ -221,6 +222,7 @@ ZH = {
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    ("Mức tách các chi tiết: {p}%", "零件分离程度：{p}%"),
     ("Khung 'lapghep' có {n} đối tượng không phải block, đã bỏ qua.", "'lapghep' 框内有 {n} 个非块对象，已忽略。"),
     ("Khung 'lapghep' trống: không có block nào.", "'lapghep' 框内为空：没有任何块。"),
     ("Block '{b}': tên không đúng quy tắc (Mã_ViTri_KhoangCach, ví dụ 'A01_Tren1_0'; tấm nền 'A01_BASE'; "

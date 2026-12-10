@@ -129,14 +129,56 @@ class Assembly:
         return x, y, z
 
 
+def explode_layers(asm: Assembly) -> list[int]:
+    """Lớp tách của từng linh kiện: 0 = BASE, dương = phía trên, âm = phía dưới.
+
+    Theo cấp ghi trong tên block, nhưng linh kiện chồng XY lên linh kiện khác mà nằm sâu hơn (xa BASE hơn)
+    thì sang lớp sau, kể cả khi tên cùng cấp (vd 'Duoi1_35' lắp lọt vào rãnh dưới của 'Duoi1_0').
+    Chốt được rút lên trên lớp cao nhất.
+    """
+    layers = [0] * len(asm.parts)
+    for side, sign in (("TREN", 1), ("DUOI", -1)):
+        def near(p, sign=sign):                       # mặt gần BASE, càng lớn càng xa BASE
+            return p.z0 if sign > 0 else -p.z1
+
+        done: list[tuple[AsmPart, int]] = []
+        for i, p in sorted(((i, p) for i, p in enumerate(asm.parts) if p.bn.pos == side),
+                           key=lambda t: near(t[1])):
+            inner = [k for q, k in done
+                     if near(q) < near(p) - 1e-6 and q.plate.intersection(p.plate).area > MIN_OVERLAP]
+            k = max([p.bn.level] + [n + 1 for n in inner])
+            done.append((p, k))
+            layers[i] = sign * k
+    top = max(layers, default=0)
+    return [max(top, 0) + 1 if p.bn.pos == "CHOT" else k for p, k in zip(asm.parts, layers)]
+
+
 def explode_offsets(asm: Assembly, amount: float) -> list[float]:
-    """Độ dời Z của từng linh kiện ở chế độ nổ (amount 0..1). BASE đứng yên, mỗi cấp tách thêm 1 bước,
-    chốt được rút lên trên cả cấp Tren cao nhất."""
+    """Độ dời Z của từng linh kiện ở chế độ nổ (amount 0..1). BASE đứng yên, các lớp tách ra sao cho
+    khe hở giữa 2 lớp liền nhau BẰNG NHAU (từ amount 0.1; dưới đó chuyển dần từ vị trí lắp)."""
     x, y, z = asm.size
-    step = amount * max(z + 20, 0.45 * max(x, y))       # tấm rộng mà mỏng vẫn tách rõ
-    top = max((p.bn.level for p in asm.parts if p.bn.pos == "TREN"), default=0)
-    level = {"TREN": lambda p: p.bn.level, "DUOI": lambda p: -p.bn.level, "CHOT": lambda p: top + 1}
-    return [level[p.bn.pos](p) * step if p.bn.pos in level else 0.0 for p in asm.parts]
+    layers = explode_layers(asm)
+    span: dict[int, tuple[float, float]] = {}
+    for p, k in zip(asm.parts, layers):
+        lo, hi = span.get(k, (p.z0, p.z1))
+        span[k] = min(lo, p.z0), max(hi, p.z1)
+    span.setdefault(0, (0.0, 0.0))
+    # khe hở hiện có giữa mỗi lớp và lớp liền trong nó (âm = lồng vào nhau)
+    gaps: dict[int, tuple[float, int]] = {}
+    for sign in (1, -1):
+        prev = 0
+        for k in sorted((k for k in span if k * sign > 0), key=abs):
+            g = span[k][0] - span[prev][1] if sign > 0 else span[prev][0] - span[k][1]
+            gaps[k] = g, prev
+            prev = k
+    # tấm rộng mà mỏng vẫn tách rõ
+    even = max([0.0] + [g for g, _ in gaps.values()]) + amount * max(z + 20, 0.45 * max(x, y))
+    w = min(1.0, max(0.0, amount) / 0.1)
+    shift = {0: 0.0}
+    for k in sorted(gaps, key=abs):
+        g, prev = gaps[k]
+        shift[k] = shift[prev] + (1 if k > 0 else -1) * w * (even - g)
+    return [shift[k] for k in layers]
 
 
 def block_model(base: JigModel, insert) -> JigModel:

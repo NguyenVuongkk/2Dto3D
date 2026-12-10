@@ -13,7 +13,7 @@ from ..core.batch import Part, export_part_step, part_model, safe_name, unique_n
 from ..core.model import JigModel
 from ..core.solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mesh_volume
 from ..i18n import tr
-from .asm_pdf import export_assembly_pdf
+from .asm_pdf import DEFAULT_EXPLODE, VIEW, export_assembly_pdf
 from .view3d import face_colors, fmt_mass, mass_str
 
 THUMB = (320, 240)      # mỗi góc nhìn; mỗi thẻ có 2 ảnh (mặt trước | mặt sau)
@@ -260,7 +260,7 @@ class PartTable(QtWidgets.QTableWidget):
         self.setFixedHeight(h)
 
 
-def ask_export_pdf(parent, asm: Assembly, name: str, explode: float = 0.0):
+def ask_export_pdf(parent, asm: Assembly, name: str, explode: float):
     """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
     settings = QtCore.QSettings("jig2d3d", "jig2d3d")
     start = os.path.join(str(settings.value("pdf_dir", "")), name + ".pdf")
@@ -280,6 +280,7 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float = 0.0):
         QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
     else:
         settings.setValue("pdf_dir", os.path.dirname(path))
+        settings.setValue("pdf_explode", round(explode * 100))
         QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
 
 
@@ -393,15 +394,16 @@ class BatchDialog(QtWidgets.QDialog):
         v.addStretch(1)
         btn = QtWidgets.QPushButton(tr("Xem 3D cả bộ (có chế độ nổ)"))
 
-        def view_3d():
-            AssemblyDialog(self, asm, self.asm_name).exec()
+        def view_3d(for_pdf=False):
+            AssemblyDialog(self, asm, self.asm_name, for_pdf).exec()
             table.sync()
             refresh()
-        btn.clicked.connect(view_3d)
+        btn.clicked.connect(lambda: view_3d())
         btn.setEnabled(bool(asm.parts))
         v.addWidget(btn)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
-        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, self.asm_name))
+        pdf.setToolTip(tr("Mở hình 3D để chọn mức tách, rồi xuất PDF"))
+        pdf.clicked.connect(lambda: view_3d(True))
         pdf.setEnabled(bool(asm.parts))
         v.addWidget(pdf)
         h.addLayout(v, 1)
@@ -473,9 +475,12 @@ class BatchDialog(QtWidgets.QDialog):
 
 
 class AssemblyDialog(QtWidgets.QDialog):
-    """Xem 3D cả bộ lắp ghép, kéo thanh để nổ các tấm theo trục Z."""
+    """Xem 3D cả bộ lắp ghép, kéo thanh để tách các chi tiết theo trục Z; PDF xuất đúng mức tách đang chọn.
 
-    def __init__(self, parent, asm: Assembly, name: str = "lapghep"):
+    for_pdf: mở để xuất PDF -> đặt sẵn mức tách đã dùng lần trước và góc nhìn giống bản PDF.
+    """
+
+    def __init__(self, parent, asm: Assembly, name: str = "lapghep", for_pdf: bool = False):
         super().__init__(parent)
         import pyvista as pv
         from pyvistaqt import QtInteractor
@@ -497,15 +502,29 @@ class AssemblyDialog(QtWidgets.QDialog):
                 specular=0.25, ambient=0.15))
         self.plotter.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
         self.nav = SWNavigator(self.plotter, self.plotter.interactor, self._center, lambda: False)
-        self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
+        self.plotter.view_vector(VIEW if for_pdf else (0.45, -1.0, 1.1), viewup=(0, 0, 1))
         self.plotter.reset_camera()
 
         side = QtWidgets.QVBoxLayout()
-        side.addWidget(QtWidgets.QLabel(tr("Nổ (kéo các tấm rời nhau theo trục Z):")))
+        if for_pdf:
+            hint = QtWidgets.QLabel(tr("Kéo thanh chọn mức tách, xem hình, rồi bấm nút xuất PDF bên dưới."))
+            hint.setWordWrap(True)
+            hint.setStyleSheet("color:#ffc145;")
+            side.addWidget(hint)
+        level = QtWidgets.QLabel()
+        side.addWidget(level)
         self.sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.sl.setRange(0, 100)
+
+        def show_level(v):
+            level.setText(tr("Mức tách các chi tiết: {p}%", p=v))
+        show_level(0)
+        self.sl.valueChanged.connect(show_level)
         self.sl.valueChanged.connect(self._explode)
         side.addWidget(self.sl)
+        if for_pdf:
+            saved = QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_explode", round(DEFAULT_EXPLODE * 100))
+            self.sl.setValue(int(saved))
         size = QtWidgets.QLabel(size_text(asm))
         size.setWordWrap(True)
         size.setStyleSheet("font-weight:bold;")

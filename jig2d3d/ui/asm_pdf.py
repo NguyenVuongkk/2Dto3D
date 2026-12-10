@@ -16,7 +16,7 @@ from ..i18n import tr
 
 RENDER = (2000, 1600)       # điểm ảnh của hình 3D trong PDF
 VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
-DEFAULT_EXPLODE = 0.6       # độ nổ khi thanh kéo đang để 0 (lắp kín thì tấm dưới bị che mất)
+DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
 
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
@@ -105,11 +105,13 @@ def layout_labels(anchors, top: float, bottom: float, row_h: float):
     return out
 
 
-def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str], explode: float = 0.0):
-    """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang. colors: màu từng linh kiện theo thứ tự asm.parts."""
+def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
+                        explode: float = DEFAULT_EXPLODE):
+    """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang. colors: màu từng linh kiện theo thứ tự asm.parts;
+    explode: mức tách 0..1 người dùng đã chọn."""
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
-    img, ids, hidden = _render(asm, explode if explode > 0.05 else DEFAULT_EXPLODE, colors)
+    img, ids, hidden = _render(asm, explode, colors)
     anchors = anchor_points(ids, len(asm.parts), hidden)
 
     # cắt bỏ viền trắng quanh hình
