@@ -21,28 +21,43 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 
 ## Quy ước tên layer
 
-| Tên layer | Ý nghĩa |
-|---|---|
-| `PHOI 6` | Biên dạng phôi, dày 6 mm (bắt buộc) |
-| `F1.2` | Phay mặt trước sâu 1.2 |
-| `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu 4.0 (lấy số sau `--` hoặc `=`) |
-| `B4.2` | Phay mặt sau sâu 4.2 |
-| `THR` | Phay thủng |
-| `VAT C1` | Vát C1 mặt trước, phía trong phần phay thủng / hạ bậc |
-| `VAT 0.5+C1` | Vát C1, mép vát thấp hơn mặt phôi 0.5 |
-| `VAT C1 BOT` | Vát mặt sau (`BOT VAT C1` cũng được). Nét vát nằm trong hốc cùng mặt mà không ghi độ sâu mép thì tự lấy độ sâu hốc làm mép vát |
-| `BOT V120 sau 3.0` | Đường **tâm dao vát** 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau. Dao chạy theo đường, không cần trùng mép lỗ. `V90`, `VAT120` cũng được; không ghi `BOT` = mặt trước |
-| `DAO VAT C0.2` | Đảo / chốt giữ lại, đỉnh vát C0.2 |
-| `LASER`, `刻字` | Khắc laser (chỉ hiển thị) |
-| Layer khác | Bỏ qua (khung, kích thước, ghi chú, hình chiếu...) |
+Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.
+**Mỗi layer chỉ mang 1 ý nghĩa**: phần mềm đọc từ đầu tên, gặp loại nào thì dừng ở đó
+(vd `F1.2 VAT C1` chỉ hiểu là phay F1.2, phần vát bị bỏ qua; `B2.0 - C1.5` chỉ hiểu là B2.0).
 
-- Hai đường kín lồng nhau trên cùng layer → phay phần ở giữa.
+| Loại | Mẫu tên | Ý nghĩa | Vẽ nét |
+|---|---|---|---|
+| Phôi (bắt buộc) | `PHOI 6` | Biên dạng phôi, dày 6 mm | 1 đường kín |
+| Phay mặt trước | `F1.2` | Phay từ mặt trước sâu 1.2 | Đường kín |
+| | `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu **4.0** (lấy số sau `--`, `=` hoặc `-`). Tổng cộng sai sẽ bị cảnh báo | |
+| | `F1.2+1.1` | Không ghi tổng → tự cộng = 2.3 | |
+| | `F3 VIEN` / `F3 TRONG` | Ép nét kín lớn sát mép phôi là phay viền ngoài / phay bên trong | |
+| Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5 TRONG` | Như mặt trước, tính từ mặt sau | Đường kín |
+| Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
+| Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
+| | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |
+| Vát cạnh mặt sau | `VAT C1 BOT` hoặc `BOT VAT C1` | Như trên, ở mặt sau | |
+| | `VAT 2.0+C1 BOT` hoặc `BOT VAT 2.0+C1` | Mép vát sâu 2.0 tính từ mặt sau | |
+| Đảo / chốt | `DAO` | Đảo giữ lại (không vát) | Trùng biên đảo |
+| | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
+| Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
+| | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90`… đều được | |
+| Khắc laser | `LASER`, `KHAC…`, `刻字` | Chỉ hiển thị, kiểm tra chữ nằm trên vùng phay | Chữ / nét |
+| Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
+
+Lưu ý khi đặt tên vát:
+- Số trước `+C` là **độ sâu của mép vát** (= độ sâu bậc/hốc nơi có mép), không phải độ sâu lỗ.
+- Không ghi số trước `+C` mà nét vát nằm trong hốc cùng mặt → phần mềm tự lấy đáy hốc làm mép vát.
+- Nét vát phải trùng khít mép phay, nếu không sẽ có cảnh báo "nét vát không nằm trên mép phay nào".
+- Mỗi cỡ vát / mỗi độ sâu mép khác nhau thì dùng layer riêng.
+- Muốn vát đỉnh đảo đã bị hạ thấp: dùng `VAT <độ sâu>+C…` vẽ trùng biên đảo thay cho `DAO`.
+
+Quy tắc nét kín cùng layer:
 - 1 đường kín → phay bên trong. 2 lồng nhau → phay giữa. 3 lồng nhau → phay trong cùng và giữa 2 nét ngoài. 1 nét bao nhiều nét con → phay trong nét ngoài, các nét con là **đảo** giữ lại.
-- **Nét viền** (đường kín lớn sát mép phôi, layer F/B) → mặc định **phay viền ngoài** (dải giữa mép phôi và nét viền); nét trong viền vẫn theo các quy tắc trên, nét ngoài viền không ảnh hưởng. Nếu bên trong có nét chiếm ≥ 50% diện tích thì coi là cụm nét lồng nhau, không phải viền. Ghi `VIEN` / `TRONG` vào tên layer (vd `B2.5 TRONG`) để chỉ định.
+- **Nét viền** (đường kín lớn sát mép phôi, layer F/B) → mặc định **phay viền ngoài** (dải giữa mép phôi và nét viền); nét trong viền vẫn theo các quy tắc trên, nét ngoài viền không ảnh hưởng. Nếu bên trong có nét chiếm ≥ 50% diện tích thì coi là cụm nét lồng nhau, không phải viền. Ghi `VIEN` / `TRONG` để chỉ định.
 - Nét nông nằm gọn trong vùng phay sâu hơn cùng mặt (vd `B0.9` trong `B1.8`) → **bậc giữ lại** ở độ sâu nông.
 - Nét trùng khít nhau ở layer nông và layer phay tiếp sâu hơn (vd cùng lỗ Ø4 ở `F1.2+1.1--2.3` và `F1.2+1.1+2.1--4.4`) → phay hết độ sâu lớn, không tính là bậc.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
-- Không phân biệt chữ hoa/thường, có dấu hay không dấu.
 
 ## Kiểm tra tự động
 - Nét không kín (tô đỏ, đánh dấu 2 đầu hở). Nét rời khít nhau được tự nối.
