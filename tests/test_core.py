@@ -214,6 +214,23 @@ def test_shallow_step_inside_deep_pocket(tmp_path):
     assert abs(shape_volume(build_step_shape(m)) - expect) < 0.5
 
 
+def test_same_contour_on_shallow_and_deep_layer(tmp_path):
+    """Lỗ vẽ trùng khít ở layer 2.3 và layer phay tiếp 4.4 -> phay hết 4.4, không phải bậc."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 100)
+    rect(msp, "F1.2+1.1--2.3", 10, 10, 60, 60)
+    msp.add_circle((30, 30), 2, dxfattribs={"layer": "F1.2+1.1--2.3"})
+    msp.add_circle((30, 30), 2, dxfattribs={"layer": "F1.2+1.1+2.1--4.4"})
+    msp.add_circle((50, 50), 2, dxfattribs={"layer": "F1.2+1.1+2.1--4.4"})
+    p = tmp_path / "same.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert not m.steps.get("F1.2+1.1+2.1--4.4")
+    assert m.depth_at(30, 30, "F") == 4.4
+    assert m.depth_at(50, 50, "F") == 4.4
+
+
 def test_thin_rib_warning(tmp_path):
     doc = ezdxf.new()
     msp = doc.modelspace()

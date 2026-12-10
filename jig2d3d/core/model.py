@@ -465,6 +465,7 @@ class JigModel:
             for n in lays:
                 dn = self.rule(n).depth or 0
                 zone = self.regions[n].buffer(0.01)
+                parts = list(_polys(self.regions[n]))
                 for m in lays:
                     dm = self.rule(m).depth or 0
                     if m == n or dm >= dn:
@@ -472,8 +473,14 @@ class JigModel:
                     for j, q in enumerate(self.polys.get(m, [])):
                         if j == 0 and getattr(self, "_rim", {}).get(m):
                             continue
-                        if Polygon(q.exterior).within(zone):
-                            self.steps.setdefault(n, []).append((dm, m, j))
+                        sh = Polygon(q.exterior)
+                        if not sh.within(zone):
+                            continue
+                        # nét nông trùng khít hốc sâu (cùng đường bao vẽ lại ở layer phay tiếp) -> không phải bậc
+                        if any(p.intersects(sh) and p.difference(sh).area < max(0.01, 1e-3 * p.area)
+                               for p in parts):
+                            continue
+                        self.steps.setdefault(n, []).append((dm, m, j))
 
     def step_shell(self, m, j) -> Polygon:
         return Polygon(self.polys[m][j].exterior)

@@ -40,6 +40,7 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 - 1 đường kín → phay bên trong. 2 lồng nhau → phay giữa. 3 lồng nhau → phay trong cùng và giữa 2 nét ngoài. 1 nét bao nhiều nét con → phay trong nét ngoài, các nét con là **đảo** giữ lại.
 - **Nét viền** (đường kín lớn sát mép phôi, layer F/B) → mặc định **phay viền ngoài** (dải giữa mép phôi và nét viền); nét trong viền vẫn theo các quy tắc trên, nét ngoài viền không ảnh hưởng. Nếu bên trong có nét chiếm ≥ 50% diện tích thì coi là cụm nét lồng nhau, không phải viền. Ghi `VIEN` / `TRONG` vào tên layer (vd `B2.5 TRONG`) để chỉ định.
 - Nét nông nằm gọn trong vùng phay sâu hơn cùng mặt (vd `B0.9` trong `B1.8`) → **bậc giữ lại** ở độ sâu nông.
+- Nét trùng khít nhau ở layer nông và layer phay tiếp sâu hơn (vd cùng lỗ Ø4 ở `F1.2+1.1--2.3` và `F1.2+1.1+2.1--4.4`) → phay hết độ sâu lớn, không tính là bậc.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
 - Không phân biệt chữ hoa/thường, có dấu hay không dấu.
 
