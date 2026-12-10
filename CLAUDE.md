@@ -17,6 +17,12 @@ python -m pytest -q tests/test_core.py::test_rim_contour_mills_outside   # 1 tes
 ```
 Không có linter cấu hình. CI (`.github/workflows/build-windows.yml`) chạy trên **mọi push, mọi nhánh**: test → PyInstaller → `--selftest` → tự tạo GitHub Release `build-N` (giữ 5 bản mới nhất). Thêm thư viện mới thì phải thêm `--collect-all` tương ứng ở bước PyInstaller nếu cần.
 
+## Quy trình git (người dùng đã cho phép lâu dài – không hỏi lại)
+- Nhánh chính (mặc định trên GitHub) là `claude/optimistic-pascal-uvo81g` – repo không có `main`.
+- Mọi thay đổi trong một dự án gộp về **một chỗ**: sau mỗi lần sửa xong (test đạt) thì commit, đẩy lên nhánh làm việc của phiên **và** đẩy thẳng (fast-forward) lên nhánh chính, không hỏi người dùng. Không fast-forward được thì merge nhánh chính vào nhánh làm việc trước rồi đẩy.
+- Repo công khai: không commit file DXF/bản vẽ của khách; test dùng DXF tự dựng.
+- Skill dự án ở `.claude/skills/` (vd `nhan-dang-vung-phay`) – sửa logic nhận dạng thì cập nhật skill cùng lúc.
+
 ## Kiến trúc
 Luồng dữ liệu: `DXF → rules.parse_layer → JigModel (phân tích + Issue) → solid.build_solid (lưới) / step.build_step_shape (B-rep) → UI`.
 
