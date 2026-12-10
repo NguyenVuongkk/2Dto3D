@@ -96,8 +96,10 @@ ZH = {
     "Chưa có phôi": "无毛坯",
     "✔  Không phát hiện lỗi. Có thể XUẤT 3D.": "✔  未发现问题，可以生成 3D。",
     "Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo": "图纸检查：  {ne} 个错误，  {nw} 个警告",
-    "Vị trí {i}/{n} (mũi tên đỏ đậm). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.":
-        "位置 {i}/{n}（深红色箭头）。再次点击该警告行可跳到下一个位置。",
+    "Vị trí {i}/{n} (mũi tên đỏ đậm trên 3D). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.":
+        "位置 {i}/{n}（3D 模型上的深红色箭头）。再次点击该警告行可跳到下一个位置。",
+    "Cảnh báo này không có vị trí cụ thể.": "此警告没有具体位置。",
+    "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lưu mọi quyền.": "版权所有 © 2026 阮文王。保留所有权利。",
     " — kín": " — 封闭",
     " — HỞ": " — 未闭合",
     # --- hộp thoại
@@ -150,6 +152,7 @@ ZH = {
     "Khoảng cách: {d} mm": "距离：{d} mm",
     "Đo: click 2 điểm trên mô hình": "测量：在模型上点击两个点",
     "Đã lưu ảnh: {fn}": "已保存图片：{fn}",
+    "Khối lượng: {m}  (V = {v} cm³, ρ = {r} g/cm³)": "重量：{m}  （V = {v} cm³，ρ = {r} g/cm³）",
     "X={x} Y={y}: vùng thủng / ngoài phôi": "X={x} Y={y}：穿孔区域 / 毛坯之外",
     "X={x} Y={y}: mặt trước sâu {a}, mặt sau sâu {b} → còn lại {c} mm":
         "X={x} Y={y}：正面深 {a}，背面深 {b} → 剩余 {c} mm",

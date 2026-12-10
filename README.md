@@ -19,6 +19,14 @@ Chuột giữa kéo = xoay quanh tâm mô hình · Ctrl + chuột giữa = dịc
 con lăn = phóng/thu tại vị trí con trỏ (lăn ra trước = thu nhỏ; nút "Đảo chiều lăn" để đổi) ·
 nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xoay 15° (Shift 90°) · chuột trái = chọn điểm/đo.
 
+## Xem lỗi trên 3D, khối lượng
+- Bản vẽ 2D giữ nguyên như file DXF, không vẽ thêm gì.
+- Bấm một dòng cảnh báo → chuyển sang tab 3D, **mũi tên đỏ** gắn cố định trên mô hình chỉ vào vị trí lỗi
+  (xoay mô hình thì mũi tên xoay theo). Chưa dựng 3D thì phần mềm tự dựng. Nhiều vị trí: mũi tên đậm là vị trí
+  đang xem, bấm lại dòng đó để sang vị trí kế. Lỗi ở mặt sau thì mũi tên chỉ từ dưới lên.
+- **Khối lượng** chi tiết (góc dưới, thanh trạng thái) = thể tích sau phay × khối lượng riêng vật liệu đang chọn:
+  nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
+
 ## Quy ước tên layer
 
 Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.
@@ -62,7 +70,7 @@ Quy tắc nét kín cùng layer:
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.
 
 ## Kiểm tra tự động
-- Nét không kín (tô đỏ, đánh dấu 2 đầu hở). Nét rời khít nhau được tự nối.
+- Nét không kín (mũi tên chỉ chỗ hở trên 3D). Nét rời khít nhau được tự nối.
 - Nét trùng/thừa, đường bao tự cắt.
 - **Đế mỏng**: phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau) < **Đế tối thiểu** (mặc định 0.6 mm), hoặc bị thủng.
 - **Thành ngang mỏng**: thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi, < **Thành ngang tối thiểu** (xét ở mọi độ sâu, cả mặt trước lẫn mặt sau).

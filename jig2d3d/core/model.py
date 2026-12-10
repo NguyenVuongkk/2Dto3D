@@ -936,6 +936,48 @@ def v_gap(rho, zf, zt, a):
     return float(np.hypot(px - t * vx, pz - t * vz))
 
 
+def issue_points_3d(model: "JigModel", iss: Issue):
+    """Vị trí mũi tên 3D của cảnh báo, theo tọa độ khối 3D (gốc = góc phôi).
+
+    Trả về [(x, y, z, mat_sau)]: z là mặt đã phay tại điểm đó; mat_sau=True -> mũi tên chỉ từ dưới lên.
+    """
+    if model.plate is None:
+        return []
+    spots = [tuple(sp) for sp in (iss.spots or [])]
+    if not spots and iss.where:
+        spots = [(*iss.where, 1.0)]
+    T = model.thickness
+    r = model.rule(iss.layer) if iss.layer in model.layers else None
+    side = None
+    if r is not None and r.kind in ("F", "B"):
+        side = r.kind
+    elif r is not None and r.kind in ("VAT", "DAO", "VTOOL"):
+        side = r.side
+    x0, y0, _, _ = model.plate.bounds
+    out = []
+    for x, y, rad in spots:
+        back = side == "B" if side else _back_side_near(model, x, y, rad)
+        d = model.depth_at(x, y, "B" if back else "F")
+        if d == float("inf"):
+            d = 0.0
+        out.append((x - x0, y - y0, d if back else T - d, back))
+    return out
+
+
+def _back_side_near(model, x, y, rad) -> bool:
+    """Lỗi không gắn layer (thành mỏng…): xem quanh vị trí, phay mặt sau sâu hơn mặt trước -> chỉ từ mặt sau."""
+    k = min(max(rad, 0.5), 5.0) + 0.5
+    dF = dB = 0.0
+    for a in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+        px, py = x + k * np.cos(a), y + k * np.sin(a)
+        f, b = model.depth_at(px, py, "F"), model.depth_at(px, py, "B")
+        if f != float("inf"):
+            dF = max(dF, f)
+        if b != float("inf"):
+            dB = max(dB, b)
+    return dB > dF
+
+
 def _spots(ps):
     """Điểm chỉ mũi tên cho từng vùng: điểm nằm trong vùng, bán kính theo kích thước vùng."""
     out = []

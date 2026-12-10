@@ -212,6 +212,19 @@ def laser_lines(model: JigModel):
     return out
 
 
+def mesh_volume(verts, tris) -> float:
+    """Thể tích khối lưới kín (mm³)."""
+    if len(tris) == 0:
+        return 0.0
+    p = np.asarray(verts, float)[np.asarray(tris)]
+    return float(abs(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) / 6)
+
+
+def mass_g(volume_mm3: float, density: float) -> float:
+    """Khối lượng (g) từ thể tích mm³ và khối lượng riêng g/cm³."""
+    return volume_mm3 / 1000.0 * density
+
+
 def save_stl(path, verts, tris):
     import struct
     with open(path, "wb") as f:

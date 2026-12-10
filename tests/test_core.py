@@ -485,3 +485,44 @@ def test_vien_without_rim_contour_keeps_islands(tmp_path):
     m = JigModel(str(p))
     assert [m.depth_at(x, 15, "F") for x in (15, 45, 75)] == [0, 0, 0]
     assert m.depth_at(5, 5, "F") == 1.5
+
+
+def test_mass_and_volume(tmp_path):
+    """Khối lượng = thể tích khối 3D sau phay × khối lượng riêng vật liệu."""
+    from jig2d3d.core.solid import mass_g, mesh_volume
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 100)
+    rect(msp, "F2", 10, 10, 20, 20)       # hốc 20×20×2 = 800 mm³
+    p = tmp_path / "kl.dxf"
+    doc.saveas(p)
+    v, t, _ = build_solid(JigModel(str(p)))
+    vol = mesh_volume(v, t)
+    assert np.isclose(vol, 100 * 100 * 5 - 800, rtol=1e-6)
+    assert np.isclose(mass_g(vol, 2.70), 49.2 * 2.70)   # nhôm: 49.2 cm³ -> 132.84 g
+
+
+def test_issue_arrow_points_3d(tmp_path):
+    """Mũi tên 3D chỉ đúng vị trí lỗi, nằm trên mặt đã phay (tọa độ dời về góc phôi)."""
+    from jig2d3d.core.model import issue_points_3d
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 50, 50, 100, 100)
+    rect(msp, "F2", 60, 60, 20, 20)
+    rect(msp, "F2", 80.4, 60, 20, 20)     # thành 0.4 giữa 2 hốc
+    rect(msp, "B1.5", 60, 110, 20, 20)
+    rect(msp, "B1.5", 80.3, 110, 20, 20)
+    p = tmp_path / "arrow.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    ribs = [i for i in m.issues if "Thành ngang mỏng" in i.message]
+    assert ribs
+    for iss in ribs:
+        pts = issue_points_3d(m, iss)
+        assert pts
+        for x, y, z, back in pts:
+            assert 29 < x < 32
+            if y < 50:                       # hốc mặt trước: mũi tên trên mặt trên phôi (thành không phay)
+                assert not back and np.isclose(z, 5.0)
+            else:                            # hốc mặt sau: mũi tên từ dưới lên
+                assert back and np.isclose(z, 0.0)

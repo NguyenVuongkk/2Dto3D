@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
+from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from .nav3d import SWNavigator
 
@@ -21,6 +22,27 @@ MATERIALS = {
     "Bakelite": "#b5652b",
     "Thép": "#8f969e",
 }
+
+
+# khối lượng riêng (g/cm³) – giá trị trung bình thường dùng
+DENSITY = {
+    "Nhôm": 2.70,
+    "Nhôm anode cafe": 2.70,
+    "Nhôm anode đen": 2.70,
+    "Durostone (xanh)": 1.90,
+    "Durostone (đen)": 1.90,
+    "FR4": 1.85,
+    "Bakelite": 1.40,
+    "Thép": 7.85,
+}
+
+
+def mass_text(volume_mm3: float, material: str) -> str:
+    """Chuỗi hiển thị khối lượng chi tiết theo vật liệu."""
+    rho = DENSITY.get(material, 2.70)
+    g = mass_g(volume_mm3, rho)
+    m = f"{g / 1000:.3f} kg" if g >= 1000 else f"{g:.1f} g"
+    return tr("Khối lượng: {m}  (V = {v} cm³, ρ = {r} g/cm³)", m=m, v=f"{volume_mm3 / 1000:.2f}", r=f"{rho:.2f}")
 
 
 def _setting(key, default):
@@ -103,7 +125,10 @@ class View3D(QtWidgets.QWidget):
             self.cb_mat.addItem("", name)        # dữ liệu = tên gốc (tiếng Việt) để lưu cài đặt
             self.tx.add(lambda t, i=i: self.cb_mat.setItemText(i, t), name)
         self.cb_mat.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
+        self.cb_mat.currentIndexChanged.connect(lambda _: self._update_mass())
         bar.addWidget(self.cb_mat)
+        self.lbl_mass = QtWidgets.QLabel()      # cửa sổ chính đặt nhãn này ở thanh trạng thái
+        self.lbl_mass.setStyleSheet("padding:0 8px; font-weight:bold; color:#5ad17a;")
         bar.addSeparator()
         self.act_shot = bar.addAction("Chụp ảnh", self.screenshot)
         self.tx.add(self.act_shot.setText, "Chụp ảnh")
@@ -129,10 +154,18 @@ class View3D(QtWidgets.QWidget):
         self.laser: list[np.ndarray] = []
         self.layer_colors: dict[str, tuple] = {}
         self.hidden_layers: set[str] = set()
+        self.volume = 0.0
+        self._marks: list[tuple] = []      # [(x, y, z, mặt_sau)] vị trí mũi tên chỉ lỗi
+        self._mark_cur = 0
+        self._mark_names: list[str] = []
         self.plotter.track_click_position(self._on_click, side="left", double=False)
 
     def retranslate(self):
         self.tx.apply()
+        self._update_mass()
+
+    def _update_mass(self):
+        self.lbl_mass.setText(mass_text(self.volume, self.cb_mat.currentData()) if self.mesh is not None else "")
 
     def _pivot(self):
         """Tâm xoay = tâm mô hình."""
@@ -157,6 +190,9 @@ class View3D(QtWidgets.QWidget):
         self.labels = labels
         self.laser = laser
         self.layer_colors = layer_colors
+        self.volume = mesh_volume(verts, tris)
+        self._marks, self._mark_cur = [], 0
+        self._update_mass()
         self.redraw(keep_camera=False)
 
     def clear(self):
@@ -177,6 +213,9 @@ class View3D(QtWidgets.QWidget):
         self.model = None
         self.labels = []
         self.laser = []
+        self.volume = 0.0
+        self._marks, self._mark_cur, self._mark_names = [], 0, []
+        self._update_mass()
         self.info.emit("")
 
     def _face_colors(self):
@@ -225,10 +264,54 @@ class View3D(QtWidgets.QWidget):
             pd = pv.PolyData(np.vstack(pts))
             pd.lines = np.hstack(lines)
             p.add_mesh(pd, color="#ff8a3d", line_width=1.5)
+        self._mark_names = []
+        self._draw_marks()
         if cam is not None:
             p.camera_position = cam
         else:
             self.view_iso()
+
+    # ---------------------------------------------------------- mũi tên lỗi
+    def show_marks(self, pts, cur=0):
+        """Gắn mũi tên cố định vào mô hình tại các vị trí lỗi (xoay theo mô hình); dời khung nhìn tới vị trí cur."""
+        self._marks = list(pts)
+        self._mark_cur = cur
+        self._draw_marks()
+        if self.mesh is not None and self._marks:
+            x, y, z, _ = self._marks[cur % len(self._marks)]
+            cam = self.plotter.camera
+            fp = np.array(cam.focal_point)
+            d = np.array((x, y, z)) - fp
+            cam.position = tuple(np.array(cam.position) + d)
+            cam.focal_point = (x, y, z)
+        self.plotter.render()
+
+    def clear_marks(self):
+        self._marks = []
+        self._draw_marks()
+        self.plotter.render()
+
+    def _draw_marks(self):
+        p = self.plotter
+        for n in self._mark_names:
+            p.remove_actor(n, render=False)
+        self._mark_names = []
+        if self.mesh is None or not self._marks:
+            return
+        b = self.mesh.bounds
+        L = float(np.clip(0.08 * max(b[1] - b[0], b[3] - b[2]), 8.0, 40.0))
+        for i, (x, y, z, back) in enumerate(self._marks):
+            cur = i == self._mark_cur % len(self._marks)
+            k = L * (1.0 if cur else 0.75)
+            o = np.array((-0.45, -0.6, -1.2 if back else 1.2))
+            o /= np.linalg.norm(o)
+            tip = np.array((x, y, z))
+            arrow = pv.Arrow(start=tip + o * k, direction=-o, scale=k, tip_length=0.35, tip_radius=0.13,
+                             shaft_radius=0.045)
+            name = f"_mark{i}"
+            p.add_mesh(arrow, color="#ff2020" if cur else "#ff8a8a", name=name, pickable=False,
+                       smooth_shading=True, render=False, reset_camera=False)
+            self._mark_names.append(name)
 
     # -------------------------------------------------------------- góc nhìn
     def view_iso(self):

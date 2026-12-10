@@ -31,7 +31,7 @@ Mã nằm trong package `jig2d3d/` (`run.py` → `jig2d3d/main.py`: `--selftest`
 - `jig2d3d/core/solid.py` — dựng khối lưới bằng **manifold3d**: lăng trụ phôi trừ các hốc F/B/THR, trừ bậc giữ lại, trừ khối vát và quét dao V (`_tool_sweeps`). Tọa độ dời về góc phôi. Dùng cho hiển thị 3D, STL và STEP dạng lưới.
 - `jig2d3d/core/step.py` — STEP chính xác bằng **OpenCascade (OCP, `cadquery-ocp`)**, dựng lại từ `segs` để giữ cung thật; không có vát V. OCP import muộn trong `_occ()`; `_fn()` xử lý khác biệt hậu tố `_s` giữa các bản OCP.
 - `jig2d3d/core/step_mesh.py` — ghi STEP "đầy đủ vát V" từ lưới của `solid.py` (gộp tam giác đồng phẳng thành mặt).
-- `jig2d3d/ui/` — `main_window.py` (bảng layer, danh sách Issue, chạy dựng 3D/STEP trong `QThread`), `view2d.py` (QGraphicsView vẽ DXF + mũi tên đánh dấu lỗi), `view3d.py` (pyvista/pyvistaqt), `nav3d.py` (điều khiển camera kiểu SolidWorks, hàm thuần có test).
+- `jig2d3d/ui/` — `main_window.py` (bảng layer, danh sách Issue, chạy dựng 3D/STEP trong `QThread`), `view2d.py` (QGraphicsView vẽ DXF nguyên bản, không vẽ thêm), `view3d.py` (pyvista/pyvistaqt; mũi tên lỗi là actor 3D từ `model.issue_points_3d`, khối lượng = `solid.mesh_volume` × `DENSITY`), `nav3d.py` (điều khiển camera kiểu SolidWorks, hàm thuần có test).
 - `jig2d3d/i18n.py` — chuỗi gốc là tiếng Việt; `tr()` tra `ZH` (khớp nguyên chuỗi) rồi `PATTERNS` (mẫu `{tham_số}` khớp regex cho thông báo đã định dạng). **Thêm/sửa thông báo `Issue` hoặc chữ trên giao diện thì phải thêm bản dịch 中文 tương ứng** vào `ZH`/`PATTERNS`; widget gắn chữ qua `Bind.add()` để đổi ngôn ngữ tức thì.
 
 ## Test

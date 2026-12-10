@@ -9,13 +9,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .. import i18n
 from ..i18n import LANGS, Bind, tr
-from ..core.model import JigModel
+from ..core.model import JigModel, issue_points_3d
 from ..core.rules import KINDS, LayerRule, fmt
-from ..core.solid import build_solid, laser_lines, save_stl
+from ..core.solid import build_solid, laser_lines, mesh_volume, save_stl
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
 APP = "Jig 2D → 3D"
+COPYRIGHT = "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lưu mọi quyền."
 KIND_KEYS = list(KINDS)
 COL_ON, COL_COLOR, COL_NAME, COL_KIND, COL_VAL, COL_INFO, COL_N = range(7)
 HEAD = ["Hiện", "Màu", "Layer", "Loại", "Giá trị", "Ý nghĩa", "Nét"]
@@ -162,6 +163,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(split)
         self.lbl_xy = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.lbl_xy)
+        self.statusBar().addPermanentWidget(self.view3d.lbl_mass)
+        self.lbl_copy = QtWidgets.QLabel()
+        self.lbl_copy.setStyleSheet("color:#8a94a6; padding:0 6px;")
+        self.tx.add(self.lbl_copy.setText, COPYRIGHT)
+        self.statusBar().addPermanentWidget(self.lbl_copy)      # góc dưới bên phải
         self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
 
     def _lang_changed(self):
@@ -252,6 +258,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solid = None
         self._spot = (-1, 0)
         self._spot_skip = False
+        self._pending_marks = False
         self._filling = True
         self.table.clearSelection()
         self.table.setRowCount(0)
@@ -472,7 +479,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.issues.addItem(it)
         self.issues.blockSignals(False)
         self.lbl_issues.setText(tr("Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo", ne=ne, nw=nw))
-        self.view2d.add_marks(m.issues)
+        self.view3d.clear_marks()
 
     def _issue_clicked(self, row, click=False):
         if not self.model or row < 0 or row >= len(self.model.issues):
@@ -485,17 +492,36 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._spot_skip = not click
         iss = self.model.issues[row]
-        self.tabs.setCurrentIndex(0)
-        n = self.view2d.focus_issue(iss, idx)
+        pts = issue_points_3d(self.model, iss)
+        n = len(pts)
         self._spot = (row, idx % n if n else 0)
-        if n > 1:
-            self.statusBar().showMessage(tr(
-                "Vị trí {i}/{n} (mũi tên đỏ đậm). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.",
-                i=self._spot[1] + 1, n=n))
+        if self.solid is None:
+            # chưa có 3D: dựng luôn (không hỏi lại vì người dùng đang xem chính các lỗi này), xong sẽ hiện mũi tên
+            self._pending_marks = True
+            self.make_3d(confirm=False)
+        else:
+            self._show_marks()
         if iss.layer:
             r = self._row_of(iss.layer)
             if r >= 0:
                 self.table.selectRow(r)
+
+    def _show_marks(self):
+        """Hiện mũi tên 3D cho cảnh báo đang chọn."""
+        row, i = self._spot
+        if not self.model or self.solid is None or row < 0 or row >= len(self.model.issues):
+            return
+        pts = issue_points_3d(self.model, self.model.issues[row])
+        self.tabs.setCurrentIndex(1)
+        if not pts:
+            self.view3d.clear_marks()
+            self.statusBar().showMessage(tr("Cảnh báo này không có vị trí cụ thể."))
+            return
+        self.view3d.show_marks(pts, i)
+        if len(pts) > 1:
+            self.statusBar().showMessage(tr(
+                "Vị trí {i}/{n} (mũi tên đỏ đậm trên 3D). Bấm lại vào dòng cảnh báo để sang vị trí tiếp theo.",
+                i=i + 1, n=len(pts)))
 
     def _picked(self, e):
         try:
@@ -514,14 +540,16 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
 
     # ================================================================ 3D
-    def make_3d(self):
+    def make_3d(self, confirm=True):
         m = self.model
         if not m:
             return
+        if confirm:
+            self._pending_marks = False
         if m.plate is None:
             QtWidgets.QMessageBox.warning(self, APP, tr("Chưa có biên dạng phôi (layer 'PHOI <dày>')."))
             return
-        if m.errors:
+        if m.errors and confirm:
             if not self._ask(tr("Bản vẽ còn {n} lỗi (xem danh sách bên trái).\n"
                                 "Vẫn dựng 3D? (các nét lỗi sẽ bị bỏ qua)", n=len(m.errors))):
                 return
@@ -553,6 +581,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view3d.set_solid(m, verts, tris, labels, laser, colors)
         self.act_stl.setEnabled(True)
         self.statusBar().showMessage(tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=len(tris)))
+        if getattr(self, "_pending_marks", False):
+            self._pending_marks = False
+            self._show_marks()
 
     def export_stl(self):
         if not self.solid:
@@ -627,8 +658,7 @@ class _StepJob(QtCore.QThread):
                 v, t, _ = build_solid(self.model, coarse=0.05)
                 name = os.path.splitext(os.path.basename(self.path))[0]
                 nf = save_step_mesh(self.path, v, t, name)
-                p = v[t]
-                vol = abs((p[:, 0] * __import__("numpy").cross(p[:, 1], p[:, 2])).sum()) / 6
+                vol = mesh_volume(v, t)
                 mb = os.path.getsize(self.path) / 1e6
                 self.done.emit(True, tr("Đã lưu STEP (đầy đủ vát V): {p}\n{nf} mặt, {mb} MB, thể tích {v} cm³",
                                         p=self.path, nf=nf, mb=f"{mb:.1f}", v=f"{vol / 1000:.2f}"))
