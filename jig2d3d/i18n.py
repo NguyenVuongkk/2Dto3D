@@ -178,6 +178,9 @@ PATTERNS = [
      "Muốn phay bên trong thì thêm chữ TRONG vào tên layer.",
      "图层 '{n}'：靠近毛坯边缘的大封闭线 -> 按“铣外缘”处理（毛坯边缘与该线之间），原因：{why}。"
      "如需铣内侧，请在图层名中加上 TRONG。"),
+    ("Layer '{n}': nét ngoài cùng bao trùm cả phôi -> phay toàn bộ bên trong, các nét con là đảo giữ lại "
+     "(bỏ qua chữ VIEN).",
+     "图层 '{n}'：最外侧封闭线包住整个毛坯 -> 铣削其内部全部区域，内部的小封闭线为保留的凸台（忽略 VIEN）。"),
     ("Layer '{n}': tự nối {a} nét rời thành {b} đường kín.", "图层 '{n}'：已将 {a} 条分散线自动连接成 {b} 条封闭线。"),
     ("Layer '{n}': nét không kín, hở {g} mm.", "图层 '{n}'：线条未闭合，缺口 {g} mm。"),
     ("Layer '{n}': đường bao tự cắt nhau.", "图层 '{n}'：轮廓自相交。"),

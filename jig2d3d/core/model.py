@@ -272,7 +272,10 @@ class JigModel:
 
         def inside(s: Shape):
             g = LineString(s.pts) if len(s.pts) > 1 else Point(s.pts[0])
-            return g.intersects(zone)
+            if g.intersects(zone):
+                return True
+            # nét kín bao trùm cả phôi (vẽ to hơn phôi) -> vẫn xét: phay toàn bộ bên trong nét
+            return bool(s.closed and len(s.pts) > 2 and make_valid(Polygon(s.pts)).contains(self.plate))
 
         for n, info in self.layers.items():
             info.count = sum(1 for s in self.shapes.get(n, []) if inside(s))
@@ -347,8 +350,20 @@ class JigModel:
         for n in cands:
             r = self.rule(n)
             polys, segs = self.polys[n], self.segs[n]
+            if not polys:
+                continue
             rim = max(range(len(polys)), key=lambda k: polys[k].area)
             shell = Polygon(polys[rim].exterior)
+            if shell.buffer(1e-6).contains(self.plate):
+                # nét ngoài cùng bao trùm cả phôi -> không có dải viền: theo quy tắc lồng nhau thường
+                self.issues.append(Issue(
+                    "info", f"Layer '{n}': nét ngoài cùng bao trùm cả phôi -> phay toàn bộ bên trong, "
+                            "các nét con là đảo giữ lại (bỏ qua chữ VIEN).", n))
+                continue
+            if shell.area < 0.5 * self.plate.area:
+                # ghi VIEN nhưng không có nét viền lớn -> mép phôi là viền: phay hết, các nét là đảo
+                rim = None
+                shell = self.plate
             grown = shell.buffer(1e-6)
             keep = [k for k in range(len(polys)) if k == rim or grown.contains(Polygon(polys[k].exterior))]
             for k in range(len(polys)):
@@ -358,6 +373,8 @@ class JigModel:
                         "warning", f"Layer '{n}': nét cắt qua nét viền -> bỏ qua nét này.", n,
                         (c.x, c.y), _outline(polys[k])))
             keep.sort(key=lambda k: k != rim)
+            if rim is None:     # không có nét viền: các nét là đảo nằm thẳng trong vùng phay
+                keep.sort(key=lambda k: -polys[k].area)
             big = self.plate.buffer(1.0, join_style=2)
             r_polys = [big] + [polys[k] for k in keep]
             self.polys[n], self.segs[n] = r_polys, [None] + [segs[k] for k in keep]

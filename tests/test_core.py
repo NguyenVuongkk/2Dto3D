@@ -450,3 +450,38 @@ def test_vat_layer_bot_first_and_auto_edge_depth(tmp_path):
         return _vol(v, t)
     expect = 2 * 0.5 * 2 * np.pi * (3 + 1 / 3)
     assert abs((make(False) - make(True)) - expect) / expect < 0.01
+
+
+@pytest.mark.parametrize("layer", ["F1.5", "F1.5 VIEN"])
+def test_outer_contour_bigger_than_plate_keeps_islands(tmp_path, layer):
+    """Nét bao ngoài vẽ to hơn phôi + các đảo bên trong -> phay hết, giữ lại tất cả đảo (kể cả khi ghi VIEN)."""
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    rect(msp, "PHOI 4", 0, 0, 100, 40)
+    rect(msp, layer, -0.5, -0.5, 101, 41)
+    for x in (10, 40, 70):
+        rect(msp, layer, x, 10, 10, 10)
+    p = tmp_path / "isl.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    for x in (15, 45, 75):
+        assert m.depth_at(x, 15, "F") == 0
+    assert m.depth_at(5, 5, "F") == 1.5
+    v, t, _ = build_solid(m)
+    expect = 100 * 40 * 4 - (100 * 40 - 3 * 100) * 1.5
+    assert abs(_vol(v, t) - expect) / expect < 1e-3
+
+
+def test_vien_without_rim_contour_keeps_islands(tmp_path):
+    """Ghi VIEN nhưng chỉ vẽ các đảo -> mép phôi là viền: phay hết, giữ lại các đảo."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 4", 0, 0, 100, 40)
+    for x in (10, 40, 70):
+        rect(msp, "F1.5 VIEN", x, 10, 10, 10)
+    p = tmp_path / "isl2.dxf"
+    doc.saveas(p)
+    m = JigModel(str(p))
+    assert [m.depth_at(x, 15, "F") for x in (15, 45, 75)] == [0, 0, 0]
+    assert m.depth_at(5, 5, "F") == 1.5
