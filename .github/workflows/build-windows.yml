@@ -2,7 +2,7 @@ name: Build Windows exe
 
 on:
   push:
-    branches: ["**"]
+    branches: ["claude/optimistic-pascal-uvo81g"]   # chỉ build từ nhánh chính
   workflow_dispatch:
 
 permissions:
