@@ -526,3 +526,64 @@ def test_issue_arrow_points_3d(tmp_path):
                 assert not back and np.isclose(z, 5.0)
             else:                            # hốc mặt sau: mũi tên từ dưới lên
                 assert back and np.isclose(z, 0.0)
+
+
+def _multi_dxf(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 100, 80)            # linh kiện 1: có chữ bên dưới
+    rect(msp, "F2", 10, 10, 20, 20)
+    msp.add_text("JIG:A/01", height=5, dxfattribs={"insert": (10, -12)})
+    rect(msp, "PHOI 5", 150, 0, 100, 80)          # linh kiện 2: không có chữ
+    rect(msp, "B1", 160, 10, 30, 30)
+    rect(msp, "PHOI 4", 0, -200, 100, 80)         # linh kiện 3: nằm hàng dưới, có chữ
+    msp.add_text("AAA", height=5, dxfattribs={"insert": (5, -215)})
+    rect(msp, "PHOI 3", 20, -190, 30, 30)         # viền nằm trong viền lớn hơn: không phải linh kiện
+    msp.add_text("khac", height=4, dxfattribs={"layer": "LASER", "insert": (60, 40)})
+    p = tmp_path / "multi.dxf"
+    doc.saveas(p)
+    return str(p)
+
+
+def test_batch_find_parts_and_names(tmp_path):
+    import datetime
+    from jig2d3d.core.batch import find_parts
+    m = JigModel(_multi_dxf(tmp_path))
+    parts = find_parts(m, datetime.date(2026, 12, 10))
+    assert len(parts) == 3
+    # thứ tự: hàng trên (trái -> phải), rồi hàng dưới
+    assert [p.plate.bounds[0] for p in parts] == [0, 150, 0]
+    assert [p.label for p in parts] == ["JIG A 01", "", "AAA"]      # ký tự cấm trong tên file bị làm sạch
+    assert [p.name for p in parts] == ["JIG A 01", "20261210_02", "AAA"]
+
+
+def test_batch_single_part_is_not_batch(dxf):
+    from jig2d3d.core.batch import find_parts
+    assert len(find_parts(JigModel(dxf))) == 1
+
+
+def test_batch_part_models_and_step(tmp_path):
+    from jig2d3d.core.batch import export_part_step, find_parts, part_model
+    m = JigModel(_multi_dxf(tmp_path))
+    parts = find_parts(m)
+    before = {n: i.count for n, i in m.layers.items()}
+    vols = []
+    for p in parts:
+        pm = part_model(m, p)
+        assert pm.plate.equals(p.plate) or pm.plate.symmetric_difference(p.plate).area < 1e-6
+        out = tmp_path / f"p{p.index}.step"
+        vols.append(export_part_step(pm, str(out), p.name))
+        assert out.stat().st_size > 1000
+    assert pm.thickness == 4 and part_model(m, parts[0]).thickness == 6
+    assert np.isclose(vols[0], 100 * 80 * 6 - 20 * 20 * 2, rtol=1e-4)
+    assert np.isclose(vols[1], 100 * 80 * 5 - 30 * 30 * 1, rtol=1e-4)
+    assert np.isclose(vols[2], 100 * 80 * 4, rtol=1e-4)
+    # mô hình gốc không bị đổi bởi mô hình linh kiện
+    assert {n: i.count for n, i in m.layers.items()} == before and m.plate_hint is None
+
+
+def test_batch_name_helpers():
+    from jig2d3d.core.batch import safe_name, unique_names
+    assert safe_name('  a<b>:c/d\\e|f?g*h"  ') == "a b c d e f g h"
+    assert safe_name("") == "" and safe_name("...") == ""
+    assert unique_names(["A", "a", "B", "A"]) == ["A", "a_2", "B", "A_3"]

@@ -193,6 +193,7 @@ class JigModel:
         self.min_floor = 0.6    # đế tối thiểu (phần còn lại theo chiều dày)
         self.min_step_chamfer = 0.6   # chỗ mỏng nhất giữa hạ bậc 1 mặt và mặt vát ở mặt kia
         self.overrides: dict[str, LayerRule] = {}
+        self.plate_hint: Polygon | None = None   # file nhiều linh kiện: chọn đúng viền phôi này thay vì viền lớn nhất
         self.layers: dict[str, LayerInfo] = {}
         self.shapes: dict[str, list[Shape]] = {}
         self._read()
@@ -250,18 +251,17 @@ class JigModel:
                 add(Issue("warning", note, n))
 
         # --- phôi
-        plate_layers = self.layers_of("PHOI")
-        cands = []
-        for n in plate_layers:
-            closed, segs = self._closed_polys(n, report=False)
-            cands += [(p, n, sg) for p, sg in zip(closed, segs)]
+        cands = self._plate_cands()
         if not cands:
             add(Issue("error", "Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6')."))
             return
         cands.sort(key=lambda c: -c[0].area)
+        if self.plate_hint is not None:
+            best = min(cands, key=lambda c: c[0].symmetric_difference(self.plate_hint).area)
+            cands = [best] + [c for c in cands if c is not best]
         self.plate, plate_layer, self.plate_segs = cands[0]
         self.thickness = self.rule(plate_layer).depth
-        if len(cands) > 1:
+        if len(cands) > 1 and self.plate_hint is None:
             add(Issue("info", f"Có {len(cands)} biên dạng phôi, lấy biên lớn nhất.", plate_layer))
         if not self.thickness:
             add(Issue("error", f"Layer '{plate_layer}' chưa ghi chiều dày (vd 'PHOI 6'). "
@@ -339,6 +339,14 @@ class JigModel:
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
+
+    def _plate_cands(self):
+        """Mọi nét kín trên layer PHOI: [(polygon, layer, segs)]."""
+        cands = []
+        for n in self.layers_of("PHOI"):
+            closed, segs = self._closed_polys(n, report=False)
+            cands += [(p, n, sg) for p, sg in zip(closed, segs)]
+        return cands
 
     def _decide_rims(self, cands, T):
         """Layer F/B có nét viền (nét kín lớn bao gần hết phôi, sát mép phôi) -> mặc định phay VIỀN NGOÀI.

@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Dự án
-Phần mềm desktop (PySide6) đọc bản vẽ jig SMT dạng DXF, nhận dạng loại gia công + độ sâu theo **tên layer**, kiểm tra lỗi bản vẽ (nét hở, thành/đế mỏng, vát…) và dựng khối 3D sau gia công; xuất STL/STEP. Đích chạy: Windows (.exe đóng gói bằng PyInstaller). Quy ước tên layer và danh sách kiểm tra đầy đủ nằm trong `README.md` — đó là "đặc tả" nghiệp vụ, cập nhật README khi đổi quy tắc.
+Phần mềm desktop (PySide6) đọc bản vẽ jig SMT dạng DXF, nhận dạng loại gia công + độ sâu theo **tên layer**, kiểm tra lỗi bản vẽ (nét hở, thành/đế mỏng, vát…) và dựng khối 3D sau gia công; xuất STEP (từng bản vẽ hoặc hàng loạt nhiều linh kiện trong 1 DXF). Đích chạy: Windows (.exe đóng gói bằng PyInstaller). Quy ước tên layer và danh sách kiểm tra đầy đủ nằm trong `README.md` — đó là "đặc tả" nghiệp vụ, cập nhật README khi đổi quy tắc.
 
 Mã nguồn, comment, thông báo lỗi và commit message viết bằng **tiếng Việt**.
 
@@ -28,7 +28,8 @@ Mã nằm trong package `jig2d3d/` (`run.py` → `jig2d3d/main.py`: `--selftest`
 
 - `jig2d3d/core/rules.py` — `parse_layer(name) -> LayerRule` (kind: `PHOI/F/B/THR/VAT/DAO/VTOOL…/LASER/IGNORE`, depth, start, chamfer, side, notes). `normalize()` bỏ dấu/hoa thường. Mọi quy ước tên layer mới thêm ở đây.
 - `jig2d3d/core/model.py` — `JigModel` là lõi: đọc entity (ezdxf) thành `Shape`, nối nét rời (`_chain`, `JOIN_TOL`), tìm phôi + chiều dày, dựng vùng phay bằng **shapely** theo quy tắc lồng nhau (`nested_region`, `nest_groups`), phát hiện nét viền (`_decide_rims`), bậc nông trong hốc sâu (`_find_steps`), rồi chạy các `_check_*` sinh `Issue`. Kết quả lưu ở `regions`, `polys`, `segs` (đoạn gốc giữ cung tròn cho STEP), `steps`, `open_paths`. `overrides` (người dùng sửa loại/độ sâu trên bảng layer) được ưu tiên qua `model.rule(layer)`; sửa xong phải gọi lại `analyze()`. Ngưỡng `min_wall`, `min_floor`, `min_step_chamfer` là thuộc tính của model.
-- `jig2d3d/core/solid.py` — dựng khối lưới bằng **manifold3d**: lăng trụ phôi trừ các hốc F/B/THR, trừ bậc giữ lại, trừ khối vát và quét dao V (`_tool_sweeps`). Tọa độ dời về góc phôi. Dùng cho hiển thị 3D, STL và STEP dạng lưới.
+- `jig2d3d/core/solid.py` — dựng khối lưới bằng **manifold3d**: lăng trụ phôi trừ các hốc F/B/THR, trừ bậc giữ lại, trừ khối vát và quét dao V (`_tool_sweeps`). Tọa độ dời về góc phôi. Dùng cho hiển thị 3D, tính thể tích/khối lượng và STEP dạng lưới.
+- `jig2d3d/core/batch.py` — xuất hàng loạt: `find_parts` coi mỗi viền phôi ngoài cùng (layer PHOI) là 1 linh kiện, đặt tên theo chữ TEXT/MTEXT ngay dưới viền (không có thì `YYYYMMDD_NN`); `part_model` tạo `JigModel` riêng cho từng linh kiện bằng `plate_hint` (dùng chung dữ liệu đã đọc, `analyze()` chọn đúng viền phôi đó thay vì viền lớn nhất). `ui/batch_dialog.py` dựng 3D/ xuất STEP ở luồng nền, vẽ ảnh xem trước offscreen và hộp thoại xem trước; `main_window.open_file` hỏi xuất hàng loạt khi thấy >1 linh kiện (không nạp 2D).
 - `jig2d3d/core/step.py` — STEP chính xác bằng **OpenCascade (OCP, `cadquery-ocp`)**, dựng lại từ `segs` để giữ cung thật; không có vát V. OCP import muộn trong `_occ()`; `_fn()` xử lý khác biệt hậu tố `_s` giữa các bản OCP.
 - `jig2d3d/core/step_mesh.py` — ghi STEP "đầy đủ vát V" từ lưới của `solid.py` (gộp tam giác đồng phẳng thành mặt).
 - `jig2d3d/ui/` — `main_window.py` (bảng layer, danh sách Issue, chạy dựng 3D/STEP trong `QThread`), `view2d.py` (QGraphicsView vẽ DXF nguyên bản, không vẽ thêm), `view3d.py` (pyvista/pyvistaqt; mũi tên lỗi là actor 3D từ `model.issue_points_3d`, khối lượng = `solid.mesh_volume` × `DENSITY`), `nav3d.py` (điều khiển camera kiểu SolidWorks, hàm thuần có test).

@@ -1,0 +1,168 @@
+"""Xuất hàng loạt: 1 file DXF gộp nhiều linh kiện, mỗi viền phôi (layer PHOI) là 1 linh kiện.
+
+Tên linh kiện = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi; không có chữ thì đặt theo
+"năm tháng ngày + số thứ tự" (vd 20261210_01).
+"""
+from __future__ import annotations
+
+import copy
+import dataclasses
+import datetime
+import re
+from dataclasses import dataclass
+
+import numpy as np
+from ezdxf import bbox as dxfbbox
+from shapely.geometry import Polygon, box
+
+from .model import JigModel
+from .solid import build_solid, mesh_volume
+
+MAX_GAP_ABS = 60.0      # chữ cách mép dưới phôi tối đa (mm) hoặc 0.75 chiều cao phôi, lấy số lớn hơn
+MAX_GAP_REL = 0.75
+
+
+@dataclass
+class Part:
+    index: int                 # số thứ tự (từ 1), xếp từ trên xuống dưới, trái sang phải
+    plate: Polygon
+    layer: str
+    label: str = ""            # chữ đọc được bên dưới phôi ("" = không có)
+    default: str = ""          # tên tự đặt: năm tháng ngày + số thứ tự
+
+    @property
+    def name(self) -> str:
+        return self.label or self.default
+
+
+def safe_name(s: str, limit: int = 80) -> str:
+    """Làm sạch chuỗi để dùng làm tên file Windows."""
+    s = re.sub(r"[\x00-\x1f<>:\"/\\|?*]", " ", s or "")
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s[:limit].rstrip(" .")
+
+
+def unique_names(names: list[str]) -> list[str]:
+    """Trùng tên (không phân biệt hoa/thường) thì thêm _2, _3…"""
+    seen: dict[str, int] = {}
+    out = []
+    for n in names:
+        k = n.lower()
+        seen[k] = seen.get(k, 0) + 1
+        out.append(n if seen[k] == 1 else f"{n}_{seen[k]}")
+    # tên đã thêm hậu tố có thể lại trùng tên khác: lặp cho tới khi hết trùng
+    used: set[str] = set()
+    for i, n in enumerate(out):
+        base, k = n, 2
+        while n.lower() in used:
+            n = f"{base}_{k}"
+            k += 1
+        used.add(n.lower())
+        out[i] = n
+    return out
+
+
+def _order(polys: list[Polygon]) -> list[int]:
+    """Thứ tự đọc: hàng từ trên xuống, trong hàng từ trái sang phải."""
+    info = [(i, p.centroid.x, p.centroid.y, p.bounds[3] - p.bounds[1]) for i, p in enumerate(polys)]
+    info.sort(key=lambda t: -t[2])
+    rows: list[list] = []
+    for t in info:
+        for r in rows:
+            if abs(r[0][2] - t[2]) < 0.5 * min(r[0][3], t[3]):
+                r.append(t)
+                break
+        else:
+            rows.append([t])
+    return [t[0] for r in rows for t in sorted(r, key=lambda t: t[1])]
+
+
+def _texts(doc):
+    """[(chữ, tâm x, y đỉnh chữ, tâm y)] của mọi TEXT/MTEXT trong modelspace."""
+    out = []
+    for e in doc.modelspace():
+        t = e.dxftype()
+        if t not in ("TEXT", "MTEXT"):
+            continue
+        try:
+            raw = e.plain_text() if t == "MTEXT" else e.dxf.text
+        except Exception:
+            continue
+        line = next((x.strip() for x in str(raw).replace("\\P", "\n").splitlines() if x.strip()), "")
+        if not line:
+            continue
+        try:
+            bb = dxfbbox.extents([e])
+            if bb.has_data:
+                out.append((line, (bb.extmin.x + bb.extmax.x) / 2, bb.extmax.y, (bb.extmin.y + bb.extmax.y) / 2))
+                continue
+        except Exception:
+            pass
+        ins = e.dxf.insert
+        out.append((line, ins.x, ins.y, ins.y))
+    return out
+
+
+def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part]:
+    """Các linh kiện trong bản vẽ (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
+    today = today or datetime.date.today()
+    cands = sorted(model._plate_cands(), key=lambda c: -c[0].area)
+    kept: list[tuple[Polygon, str]] = []
+    for p, lay, _ in cands:
+        # viền nằm trong / trùng viền lớn hơn không phải linh kiện riêng
+        if any(k.intersection(p).area > 0.9 * p.area for k, _ in kept):
+            continue
+        kept.append((p, lay))
+    order = _order([p for p, _ in kept])
+    parts = [Part(n + 1, kept[i][0], kept[i][1]) for n, i in enumerate(order)]
+    stamp = f"{today:%Y%m%d}"
+    for pt in parts:
+        pt.default = f"{stamp}_{pt.index:02d}"
+
+    # chữ bên dưới: chữ thuộc về viền phôi nằm ngay phía trên nó (x của chữ nằm trong bề ngang phôi)
+    plates = [p.plate for p in parts]
+    best: dict[int, tuple[float, str]] = {}
+    for text, cx, ytop, cy in _texts(model.doc):
+        from shapely.geometry import Point
+        if any(p.buffer(0.5).contains(Point(cx, cy)) for p in plates):
+            continue                      # chữ khắc laser nằm trong phôi: không phải tên
+        owner, gap = None, None
+        for i, p in enumerate(plates):
+            x0, y0, x1, y1 = p.bounds
+            g = y0 - ytop
+            if x0 - 0.05 * (x1 - x0) <= cx <= x1 + 0.05 * (x1 - x0) and g >= -1.0:
+                if gap is None or g < gap:
+                    owner, gap = i, g
+        if owner is None:
+            continue
+        x0, y0, x1, y1 = plates[owner].bounds
+        if gap > max(MAX_GAP_ABS, MAX_GAP_REL * (y1 - y0)):
+            continue
+        if owner not in best or gap < best[owner][0]:
+            best[owner] = (gap, text)
+    for i, (_, text) in best.items():
+        parts[i].label = safe_name(text)
+    return parts
+
+
+def part_model(base: JigModel, part: Part) -> JigModel:
+    """Mô hình riêng cho 1 linh kiện (dùng chung dữ liệu đã đọc của file gốc)."""
+    m = copy.copy(base)
+    m.layers = {k: dataclasses.replace(v) for k, v in base.layers.items()}
+    m.overrides = dict(base.overrides)
+    m.plate_hint = part.plate
+    m.analyze()
+    return m
+
+
+def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact") -> float:
+    """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V)."""
+    if mode == "mesh":
+        from .step_mesh import save_step_mesh
+        v, t, _ = build_solid(pm, coarse=0.05)
+        save_step_mesh(path, v, t, name)
+        return mesh_volume(v, t)
+    from .step import build_step_shape, save_step, shape_volume
+    shape = build_step_shape(pm)
+    save_step(path, shape, name)
+    return shape_volume(shape)

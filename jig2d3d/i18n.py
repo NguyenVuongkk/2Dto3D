@@ -35,7 +35,6 @@ ZH = {
     "Đang dựng 3D / xuất STEP, chờ xong rồi thử lại.": "正在生成 3D / 导出 STEP，请等待完成后再试。",
     "XUẤT 3D": "生成 3D",
     "Lưu STEP": "保存 STEP",
-    "Lưu STL": "保存 STL",
     "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...":
         "导出 STEP 实体（保留真圆弧），可用 SolidWorks、Inventor、NX、Creo 等软件打开",
     " Thành ngang tối thiểu: ": " 最小侧壁厚： ",
@@ -129,6 +128,43 @@ ZH = {
     "Dao vát V chưa có trong STEP chính xác (dùng kiểu 'đầy đủ vát V')":
         "精确 STEP 中暂不含 V 形倒角刀（请使用“含 V 形倒角”类型）",
     "Ghi file STEP thất bại": "写入 STEP 文件失败",
+    # --- xuất hàng loạt
+    "Xuất hàng loạt": "批量导出",
+    "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động xuất STEP từng "
+    "linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo ngày + số thứ tự.":
+        "选择包含多个零件的 DXF 文件（每个毛坯轮廓为 1 个零件），预览 3D 后自动逐个导出 STEP。"
+        "文件名取自图纸正下方的文字，没有文字则按 日期 + 序号 命名。",
+    "Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\nBạn có muốn xuất hàng loạt 3D không?":
+        "图纸中有 {n} 个零件（每个毛坯轮廓为 1 个零件）。\n是否要批量导出 3D？",
+    "Đã huỷ. Xem lại bản vẽ rồi mở lại file.": "已取消。请检查图纸后重新打开文件。",
+    "Chọn file DXF nhiều linh kiện": "选择多零件 DXF 文件",
+    "Không tìm thấy viền phôi nào (layer 'PHOI <dày>').": "未找到任何毛坯轮廓（图层 'PHOI <厚度>'）。",
+    "Lỗi xuất hàng loạt:\n{e}": "批量导出出错：\n{e}",
+    "Đang dựng 3D từng linh kiện...": "正在逐个生成零件 3D...",
+    "Đang dựng 3D: {i}/{n}  {name}": "正在生成 3D：{i}/{n}  {name}",
+    "Đang vẽ hình xem trước...": "正在绘制预览图...",
+    "Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.": "已取消批量导出。请修改图纸后从头再来。",
+    "Có {n} linh kiện còn lỗi (viền đỏ). Vẫn xuất? (các nét lỗi sẽ bị bỏ qua, linh kiện không dựng được sẽ bị bỏ)":
+        "有 {n} 个零件仍有错误（红框）。仍要导出吗？（有错误的线条将被忽略，无法生成的零件将被跳过）",
+    "Chọn thư mục lưu các file STEP": "选择保存 STEP 文件的文件夹",
+    "Có {n} file đã tồn tại trong thư mục. Ghi đè?": "文件夹中已有 {n} 个同名文件。是否覆盖？",
+    "Đang xuất STEP...": "正在导出 STEP...",
+    "Đang xuất STEP: {i}/{n}  {name}": "正在导出 STEP：{i}/{n}  {name}",
+    "Đã xuất {ok}/{n} file STEP vào:\n{d}": "已导出 {ok}/{n} 个 STEP 文件到：\n{d}",
+    "Lỗi:": "错误：",
+    "Xuất hàng loạt – xem trước 3D": "批量导出 – 3D 预览",
+    "{file}: {n} linh kiện. Kiểm tra từng hình 3D. Hình nào có vấn đề (viền đỏ) thì bấm Huỷ, sửa lại bản vẽ rồi làm lại từ đầu.":
+        "{file}：共 {n} 个零件。请逐个检查 3D 图。若有问题（红框），请点击“取消”，修改图纸后从头再来。",
+    "Có {n} linh kiện còn lỗi.": "有 {n} 个零件仍有错误。",
+    "Không có linh kiện nào còn lỗi.": "没有零件存在错误。",
+    "Mặt trước": "正面", "Mặt sau": "背面",
+    "Xuất STEP tất cả": "全部导出 STEP",
+    "(không vẽ được hình xem trước)": "（无法绘制预览图）",
+    "Tên file STEP (không gồm .step)": "STEP 文件名（不含 .step）",
+    "Không dựng được 3D: {e}": "无法生成 3D：{e}",
+    "{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo": "{w} × {h} × {t} mm · {m} · {ne} 个错误，{nw} 个警告",
+    "tên lấy từ chữ dưới bản vẽ": "名称取自图纸下方文字",
+    "tên tự đặt (ngày + số thứ tự)": "自动命名（日期 + 序号）",
     # --- khung 3D
     "Trên": "俯视", "Dưới": "仰视", "Trước": "前视", "Phải": "右视",
     "Mặt cắt": "剖面", "Cạnh": "边线", "Laser": "激光", "Đo": "测量",

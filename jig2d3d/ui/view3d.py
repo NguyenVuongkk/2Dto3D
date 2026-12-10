@@ -37,11 +37,16 @@ DENSITY = {
 }
 
 
+def mass_str(volume_mm3: float, material: str) -> str:
+    """Khối lượng chi tiết theo vật liệu, vd '126.4 g' hoặc '1.254 kg'."""
+    g = mass_g(volume_mm3, DENSITY.get(material, 2.70))
+    return f"{g / 1000:.3f} kg" if g >= 1000 else f"{g:.1f} g"
+
+
 def mass_text(volume_mm3: float, material: str) -> str:
     """Chuỗi hiển thị khối lượng chi tiết theo vật liệu."""
     rho = DENSITY.get(material, 2.70)
-    g = mass_g(volume_mm3, rho)
-    m = f"{g / 1000:.3f} kg" if g >= 1000 else f"{g:.1f} g"
+    m = mass_str(volume_mm3, material)
     return tr("Khối lượng: {m}  (V = {v} cm³, ρ = {r} g/cm³)", m=m, v=f"{volume_mm3 / 1000:.2f}", r=f"{rho:.2f}")
 
 
@@ -65,6 +70,25 @@ def aci_rgb(aci: int):
         return (235, 235, 235)
     r = aci2rgb(aci)
     return (r.r, r.g, r.b)
+
+
+def face_colors(labels, layer_colors, material: str, by_depth: bool):
+    """Màu từng mặt tam giác (RGB uint8) theo độ sâu layer hoặc theo vật liệu."""
+    mat = np.array(QtGui.QColor(MATERIALS[material]).getRgb()[:3], float)
+    cols = np.empty((len(labels), 3))
+    cache = {}
+    for i, lab in enumerate(labels):
+        c = cache.get(lab)
+        if c is None:
+            if lab in ("@TOP", "@BOTTOM") or not by_depth:
+                c = mat
+            elif lab in ("@WALL", "@CHAMFER", "@STEP"):
+                c = mat * 0.75 + 20
+            else:
+                c = np.array(layer_colors.get(lab, (200, 200, 200)), float) * 0.7 + mat * 0.3
+            cache[lab] = c
+        cols[i] = c
+    return np.clip(cols, 0, 255).astype(np.uint8)
 
 
 class View3D(QtWidgets.QWidget):
@@ -219,22 +243,8 @@ class View3D(QtWidgets.QWidget):
         self.info.emit("")
 
     def _face_colors(self):
-        mat = np.array(QtGui.QColor(MATERIALS[self.cb_mat.currentData()]).getRgb()[:3], float)
-        by_depth = self.cb_color.currentIndex() == 0
-        cols = np.empty((len(self.labels), 3))
-        cache = {}
-        for i, lab in enumerate(self.labels):
-            c = cache.get(lab)
-            if c is None:
-                if lab in ("@TOP", "@BOTTOM") or not by_depth:
-                    c = mat
-                elif lab in ("@WALL", "@CHAMFER", "@STEP"):
-                    c = mat * 0.85 if not by_depth else mat * 0.75 + 20
-                else:
-                    c = np.array(self.layer_colors.get(lab, (200, 200, 200)), float) * 0.7 + mat * 0.3
-                cache[lab] = c
-            cols[i] = c
-        return np.clip(cols, 0, 255).astype(np.uint8)
+        return face_colors(self.labels, self.layer_colors, self.cb_mat.currentData(),
+                           self.cb_color.currentIndex() == 0)
 
     def redraw(self, keep_camera=True):
         if self.mesh is None:

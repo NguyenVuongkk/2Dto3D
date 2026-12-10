@@ -19,6 +19,20 @@ Chuột giữa kéo = xoay quanh tâm mô hình · Ctrl + chuột giữa = dịc
 con lăn = phóng/thu tại vị trí con trỏ (lăn ra trước = thu nhỏ; nút "Đảo chiều lăn" để đổi) ·
 nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xoay 15° (Shift 90°) · chuột trái = chọn điểm/đo.
 
+## Xuất hàng loạt (nhiều linh kiện trong 1 file DXF)
+Gộp các linh kiện vào 1 file DXF, **mỗi viền phôi (layer `PHOI <dày>`) là 1 linh kiện** (viền nằm trong viền khác
+hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, vát, laser… nằm trong viền của nó.
+- Mở file bình thường: nếu đếm được **1 linh kiện** thì làm như cũ; **nhiều linh kiện** thì phần mềm hỏi có xuất hàng
+  loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
+  trên thanh công cụ rồi chọn file.
+- Chọn **Có** → hiện hộp thoại xem trước 3D (mặt trước | mặt sau) cho từng linh kiện, không hiện bản vẽ 2D. Thẻ
+  viền đỏ = còn lỗi, viền cam = có cảnh báo. Hình nào có vấn đề thì **Huỷ**, sửa bản vẽ rồi làm lại từ đầu.
+- Ổn thì bấm **Xuất STEP tất cả**, chọn thư mục; mỗi linh kiện ra 1 file `.step`.
+- **Tên file** = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi (chữ thuộc viền phôi nằm ngay phía trên nó, cách tối
+  đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì đặt `năm tháng ngày_số thứ tự`, vd `20261210_02`. Số thứ tự
+  xếp từ trên xuống dưới, trái sang phải. Có thể sửa tên ngay trong ô ở hộp thoại; tên trùng tự thêm `_2`, `_3`.
+- Chữ nằm trong viền phôi (vd chữ khắc laser) không dùng làm tên.
+
 ## Xem lỗi trên 3D, khối lượng
 - Bản vẽ 2D giữ nguyên như file DXF, không vẽ thêm gì.
 - Bấm một dòng cảnh báo → chuyển sang tab 3D, **mũi tên đỏ** gắn cố định trên mô hình chỉ vào vị trí lỗi
@@ -92,4 +106,4 @@ Quy tắc nét kín cùng layer:
    - Có dao vát V thì chọn 1 trong 2:
      - **Đầy đủ vát V**: có đủ mọi chi tiết; mặt cong chia thành nhiều mặt phẳng nhỏ, file lớn hơn.
      - **Chính xác**: cung tròn thật nhưng không có vát V.
-5. **Lưu STL**: để gửi khách duyệt hoặc in 3D.
+5. **Xuất hàng loạt** (nút riêng): xem mục dưới.

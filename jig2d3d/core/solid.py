@@ -223,16 +223,3 @@ def mesh_volume(verts, tris) -> float:
 def mass_g(volume_mm3: float, density: float) -> float:
     """Khối lượng (g) từ thể tích mm³ và khối lượng riêng g/cm³."""
     return volume_mm3 / 1000.0 * density
-
-
-def save_stl(path, verts, tris):
-    import struct
-    with open(path, "wb") as f:
-        f.write(b"jig2d3d".ljust(80, b" "))
-        f.write(struct.pack("<I", len(tris)))
-        for t in tris:
-            a, b, c = verts[t]
-            n = np.cross(b - a, c - a)
-            ln = np.linalg.norm(n)
-            n = n / ln if ln else n
-            f.write(struct.pack("<12fH", *n, *a, *b, *c, 0))

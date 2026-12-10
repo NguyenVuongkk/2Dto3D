@@ -41,6 +41,18 @@ def selftest() -> int:
     sh = build_step_shape(m)
     save_step(os.path.join(os.path.dirname(fn), "selftest.step"), sh)
     print("STEP volume", round(shape_volume(sh), 1))
+    # xuất hàng loạt: 2 viền phôi, tên lấy từ chữ dưới bản vẽ
+    from jig2d3d.core.batch import export_part_step, find_parts, part_model
+    msp.add_lwpolyline([(150, 0), (250, 0), (250, 80), (150, 80)], close=True, dxfattribs={"layer": "PHOI 5"})
+    msp.add_text("SELFTEST-B", height=5, dxfattribs={"insert": (160, -12)})
+    fn2 = os.path.join(os.path.dirname(fn), "batch.dxf")
+    doc.saveas(fn2)
+    mb = JigModel(fn2)
+    parts = find_parts(mb)
+    assert len(parts) == 2 and parts[1].name == "SELFTEST-B", parts
+    for pt in parts:
+        export_part_step(part_model(mb, pt), os.path.join(os.path.dirname(fn), pt.name + ".step"), pt.name)
+    print("BATCH OK", [pt.name for pt in parts])
     import pyvista  # noqa: F401  (kiểm tra VTK đóng gói đủ)
     import pyvistaqt  # noqa: F401
     ok = len(t) > 0 and m.thickness == 6

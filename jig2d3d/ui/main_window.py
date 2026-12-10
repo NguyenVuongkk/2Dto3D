@@ -11,7 +11,9 @@ from .. import i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
 from ..core.rules import KINDS, LayerRule, fmt
-from ..core.solid import build_solid, laser_lines, mesh_volume, save_stl
+from ..core.batch import find_parts
+from ..core.solid import build_solid, laser_lines, mesh_volume
+from .batch_dialog import BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
@@ -62,8 +64,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_step.setText, "Lưu STEP")
         self.tx.add(self.act_step.setToolTip,
                     "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
-        self.act_stl = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "", self.export_stl)
-        self.tx.add(self.act_stl.setText, "Lưu STL")
+        self.act_batch = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogDetailedView), "",
+                                      self.batch_open)
+        self.tx.add(self.act_batch.setText, "Xuất hàng loạt")
+        self.tx.add(self.act_batch.setToolTip,
+                    "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động "
+                    "xuất STEP từng linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo "
+                    "ngày + số thứ tự.")
         tb.addSeparator()
         old = float(self.settings.value("min_wall", 0.6))     # bản cũ dùng 1 giá trị chung
         self.sp_wall = self._spin(tb, " Thành ngang tối thiểu: ", "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi",
@@ -86,7 +93,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_lang.setCurrentIndex(max(0, self.cb_lang.findData(i18n.get_lang())))
         self.cb_lang.currentIndexChanged.connect(self._lang_changed)
         tb.addWidget(self.cb_lang)
-        for a in (self.act_reload, self.act_3d, self.act_stl, self.act_step):
+        for a in (self.act_reload, self.act_3d, self.act_step):
             a.setEnabled(False)
         self._step_job = None
 
@@ -238,7 +245,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _busy(self) -> bool:
         """Đang dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
-        if self._step_job is not None or getattr(self, "_solid_job", None) is not None:
+        if (self._step_job is not None or getattr(self, "_solid_job", None) is not None
+                or getattr(self, "_batch_busy", False)):
             self.statusBar().showMessage(tr("Đang dựng 3D / xuất STEP, chờ xong rồi thử lại."))
             return True
         return False
@@ -269,7 +277,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view2d.reset()
         self.view3d.clear()
         self.tabs.setCurrentIndex(0)
-        for a in (self.act_reload, self.act_3d, self.act_stl, self.act_step):
+        for a in (self.act_reload, self.act_3d, self.act_step):
             a.setEnabled(False)
         self.setWindowTitle(APP)
         self.tx.apply()      # trả lại chữ mặc định ("Chưa mở file", "Kiểm tra bản vẽ")
@@ -280,6 +288,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._clear_state()      # mở đè lên file cũ: dọn sạch trạng thái cũ trước
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        multi = None
         try:
             m = JigModel(fn)
             m.min_wall = self.sp_wall.value()
@@ -288,6 +297,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if overrides:
                 m.overrides = {k: v for k, v in overrides.items() if k in m.layers}
             m.analyze()
+            parts = find_parts(m)
+            if len(parts) > 1:
+                multi = (m, parts)      # nhiều linh kiện: hỏi xuất hàng loạt, không nạp bản vẽ 2D
+                raise _MultiPart
             self.model = m
             self.solid = None
             self.view2d.load(m.doc)
@@ -297,14 +310,143 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh()
             for a in (self.act_reload, self.act_3d, self.act_step):
                 a.setEnabled(True)
-            self.act_stl.setEnabled(False)
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
+        except _MultiPart:
+            pass
         except Exception as e:
             traceback.print_exc()
             self._clear_state()  # không để lại trạng thái nửa cũ nửa mới
             QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
+        if multi:
+            self._offer_batch(*multi)
+
+    # ======================================================== xuất hàng loạt
+    def _offer_batch(self, base, parts):
+        """File có nhiều viền phôi: hỏi có xuất hàng loạt không. Không -> về trạng thái ban đầu."""
+        if self._ask(tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
+                        "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))):
+            self._run_batch(base, parts)
+        else:
+            self._clear_state()
+            self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
+
+    def batch_open(self):
+        """Nút 'Xuất hàng loạt': chọn file DXF nhiều linh kiện và làm thẳng quy trình hàng loạt."""
+        if self._busy():
+            return
+        d = self.settings.value("last_dir", "")
+        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Chọn file DXF nhiều linh kiện"), d, "DXF (*.dxf)")
+        if not fn:
+            return
+        self.settings.setValue("last_dir", os.path.dirname(fn))
+        self._clear_state()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            base = JigModel(fn)
+            base.min_wall = self.sp_wall.value()
+            base.min_floor = self.sp_floor.value()
+            base.min_step_chamfer = self.sp_vat.value()
+            base.analyze()
+            parts = find_parts(base)
+        except Exception as e:
+            traceback.print_exc()
+            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if not parts:
+            QtWidgets.QMessageBox.warning(self, APP, tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>')."))
+            return
+        self._run_batch(base, parts)
+
+    def _wait(self, job):
+        """Chạy luồng nền và chờ xong (giao diện vẫn phản hồi nhờ vòng lặp sự kiện cục bộ)."""
+        loop = QtCore.QEventLoop()
+        job.finished.connect(loop.quit)
+        job.start()
+        loop.exec()
+        job.wait()
+
+    def _progress(self, text, n):
+        dlg = QtWidgets.QProgressDialog(text, None, 0, n, self)
+        dlg.setWindowTitle(APP)
+        dlg.setWindowModality(QtCore.Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+        dlg.show()
+        QtWidgets.QApplication.processEvents()
+        return dlg
+
+    def _run_batch(self, base, parts):
+        self._batch_busy = True
+        status = ""
+        try:
+            status = self._run_batch_inner(base, parts) or ""
+        except Exception as e:
+            traceback.print_exc()
+            QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất hàng loạt:\n{e}", e=e))
+        finally:
+            self._batch_busy = False
+            self._clear_state()      # xong (hoặc huỷ) -> về trạng thái ban đầu
+        if status:
+            self.statusBar().showMessage(status)
+
+    def _run_batch_inner(self, base, parts):
+        n = len(parts)
+        dlg = self._progress(tr("Đang dựng 3D từng linh kiện..."), n)
+        job = BuildJob(base, parts)
+        job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
+            tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
+        self._wait(job)
+        items = job.result
+        dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
+        dlg.setRange(0, 0)
+        QtWidgets.QApplication.processEvents()
+        material = self.view3d.cb_mat.currentData()
+        render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0)
+        dlg.close()
+
+        title = os.path.basename(base.path)
+        while True:
+            box = BatchDialog(self, title, items, material)
+            if box.exec() != QtWidgets.QDialog.Accepted:
+                return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
+            names = box.names()
+            todo = [(b, nm) for b, nm in zip(items, names) if b.model is not None and not b.error]
+            bad = sum(1 for b in items if b.error or b.model.errors)
+            if bad and not self._ask(tr("Có {n} linh kiện còn lỗi (viền đỏ). Vẫn xuất? "
+                                        "(các nét lỗi sẽ bị bỏ qua, linh kiện không dựng được sẽ bị bỏ)", n=bad)):
+                continue
+            mode = "exact"
+            if any(b.model.layers_of("VTOOL") for b, _ in todo):
+                mode = self._ask_step_mode()
+                if mode is None:
+                    continue
+            d = QtWidgets.QFileDialog.getExistingDirectory(
+                self, tr("Chọn thư mục lưu các file STEP"),
+                self.settings.value("last_out_dir", os.path.dirname(base.path)))
+            if not d:
+                continue
+            self.settings.setValue("last_out_dir", d)
+            jobs = [(b, os.path.join(d, nm + ".step"), nm) for b, nm in todo]
+            exist = [j for j in jobs if os.path.exists(j[1])]
+            if exist and not self._ask(tr("Có {n} file đã tồn tại trong thư mục. Ghi đè?", n=len(exist))):
+                continue
+            break
+
+        dlg = self._progress(tr("Đang xuất STEP..."), len(jobs))
+        job = ExportJob(jobs, mode)
+        job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
+            tr("Đang xuất STEP: {i}/{n}  {name}", i=i + 1, n=len(jobs), name=name))))
+        self._wait(job)
+        dlg.close()
+        msg = tr("Đã xuất {ok}/{n} file STEP vào:\n{d}", ok=len(job.ok), n=len(jobs), d=d)
+        if job.fail:
+            msg += "\n\n" + tr("Lỗi:") + "\n" + "\n".join(f"• {nm}: {tr(e)}" for nm, e in job.fail)
+        (QtWidgets.QMessageBox.warning if job.fail else QtWidgets.QMessageBox.information)(self, APP, msg)
+        return msg.splitlines()[0]
 
     # ============================================================ bảng layer
     def _fill_table(self):
@@ -579,20 +721,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solid = (verts, tris)
         self.tabs.setCurrentIndex(1)
         self.view3d.set_solid(m, verts, tris, labels, laser, colors)
-        self.act_stl.setEnabled(True)
         self.statusBar().showMessage(tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=len(tris)))
         if getattr(self, "_pending_marks", False):
             self._pending_marks = False
             self._show_marks()
 
-    def export_stl(self):
-        if not self.solid:
-            return
-        base = os.path.splitext(self.model.path)[0] + ".stl"
-        fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu STL"), base, "STL (*.stl)")
-        if fn:
-            save_stl(fn, *self.solid)
-            self.statusBar().showMessage(tr("Đã lưu: {fn}", fn=fn))
+    def _ask_step_mode(self):
+        """Bản vẽ có dao vát V: hỏi kiểu STEP. Trả về 'exact' | 'mesh' | None (huỷ)."""
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText(tr("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:"))
+        box.setInformativeText(tr(
+            "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
+            "file lớn hơn.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V."))
+        b_full = box.addButton(tr("Đầy đủ vát V"), QtWidgets.QMessageBox.AcceptRole)
+        b_exact = box.addButton(tr("Chính xác (không vát V)"), QtWidgets.QMessageBox.AcceptRole)
+        box.addButton(tr("Huỷ"), QtWidgets.QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_full:
+            return "mesh"
+        return "exact" if box.clickedButton() is b_exact else None
 
     def export_step(self):
         m = self.model
@@ -603,20 +752,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
         mode = "exact"
         if m.layers_of("VTOOL"):
-            box = QtWidgets.QMessageBox(self)
-            box.setWindowTitle(APP)
-            box.setIcon(QtWidgets.QMessageBox.Question)
-            box.setText(tr("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:"))
-            box.setInformativeText(tr(
-                "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
-                "file lớn hơn.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V."))
-            b_full = box.addButton(tr("Đầy đủ vát V"), QtWidgets.QMessageBox.AcceptRole)
-            b_exact = box.addButton(tr("Chính xác (không vát V)"), QtWidgets.QMessageBox.AcceptRole)
-            box.addButton(tr("Huỷ"), QtWidgets.QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() is b_full:
-                mode = "mesh"
-            elif box.clickedButton() is not b_exact:
+            mode = self._ask_step_mode()
+            if mode is None:
                 return
         base = os.path.splitext(m.path)[0] + ".step"
         fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu STEP"), base, "STEP (*.step *.stp)")
@@ -642,6 +779,10 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, APP, msg)
         else:
             QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất STEP:\n{m}", m=tr(msg)))
+
+
+class _MultiPart(Exception):
+    """Báo hiệu: file có nhiều linh kiện (thoát khỏi nhánh nạp 1 linh kiện)."""
 
 
 class _StepJob(QtCore.QThread):
