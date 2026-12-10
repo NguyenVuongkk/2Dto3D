@@ -672,6 +672,20 @@ def test_assembly_stacking_heights(tmp_path):
     assert np.isclose(a.volume, sum(p.volume for p in a.parts))
 
 
+def test_assembly_material_per_part_and_size(tmp_path):
+    """Mặc định nhôm; đổi vật liệu 1 linh kiện thì khối lượng cả bộ tính lại. Kích thước bao ngoài cả bộ."""
+    from jig2d3d.core.assembly import build_assembly
+    a = build_assembly(_asm(tmp_path, _asm_doc()))
+    assert all(p.material == "Nhôm" for p in a.parts)
+    assert np.isclose(a.mass_g, a.volume / 1000 * 2.70)
+    base = next(p for p in a.parts if p.block == "A01_BASE")
+    before = a.mass_g
+    base.material = "SUS304"
+    assert np.isclose(a.mass_g - before, base.volume / 1000 * (7.93 - 2.70))
+    # base 100×80 chứa mọi tấm theo XY; Z từ đáy Duoi2 (-6) đến đỉnh Tren2 (18)
+    assert np.allclose(a.size, (100, 80, 24), atol=1e-3)
+
+
 def test_assembly_pin_hits_plate_without_hole(tmp_path):
     from jig2d3d.core.assembly import build_assembly
     a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))

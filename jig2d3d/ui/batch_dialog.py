@@ -11,9 +11,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core.assembly import Assembly, build_assembly, save_assembly_step
 from ..core.batch import Part, export_part_step, part_model, safe_name, unique_names
 from ..core.model import JigModel
-from ..core.solid import build_solid, mesh_volume
+from ..core.solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mesh_volume
 from ..i18n import tr
-from .view3d import face_colors, mass_str
+from .view3d import face_colors, fmt_mass, mass_str
 
 THUMB = (320, 240)      # mỗi góc nhìn; mỗi thẻ có 2 ảnh (mặt trước | mặt sau)
 COLS = 2
@@ -29,6 +29,7 @@ class Built:
     error: str = ""
     volume: float = 0.0          # mm³
     image: QtGui.QImage | None = None
+    material: str = DEFAULT_MATERIAL
 
     @property
     def model_colors(self) -> dict:
@@ -199,6 +200,70 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
         pl.close()
 
 
+class MaterialBox(QtWidgets.QComboBox):
+    """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
+
+    def __init__(self, current: str):
+        super().__init__()
+        for name in PART_DENSITY:
+            self.addItem(tr(name), name)
+        self.setCurrentIndex(self.findData(current))
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class PartTable(QtWidgets.QTableWidget):
+    """Bảng linh kiện trong bộ lắp ghép: chọn vật liệu từng dòng, khối lượng tính lại ngay."""
+    changed = QtCore.Signal()
+
+    def __init__(self, asm: Assembly):
+        super().__init__(len(asm.parts), 3)
+        self.parts = sorted(asm.parts, key=lambda q: -q.z1)      # trên xuống dưới
+        self.boxes: list[MaterialBox] = []
+        self.setHorizontalHeaderLabels([tr("Linh kiện"), tr("Vật liệu"), tr("Khối lượng")])
+        self.verticalHeader().setVisible(False)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        hh = self.horizontalHeader()
+        hh.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+        for row, p in enumerate(self.parts):
+            it = QtWidgets.QTableWidgetItem(p.name)
+            it.setForeground(QtGui.QColor(role_color(p)))
+            it.setToolTip(tr("{name}: z {a} → {b} mm, dày {t} mm", name=p.name,
+                             a=f"{p.z0:g}", b=f"{p.z1:g}", t=f"{p.T:g}"))
+            self.setItem(row, 0, it)
+            box = MaterialBox(p.material)
+            box.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
+            self.boxes.append(box)
+            self.setCellWidget(row, 1, box)
+            self.setItem(row, 2, QtWidgets.QTableWidgetItem(fmt_mass(p.mass_g)))
+        self.resizeRowsToContents()
+
+    def _pick(self, row: int):
+        p = self.parts[row]
+        p.material = self.boxes[row].currentData()
+        self.item(row, 2).setText(fmt_mass(p.mass_g))
+        self.changed.emit()
+
+    def sync(self):
+        """Cập nhật lại theo vật liệu đã đổi ở cửa sổ khác."""
+        for box, p in zip(self.boxes, self.parts):
+            box.setCurrentIndex(box.findData(p.material))
+
+    def fit_height(self, max_rows: int = 8):
+        h = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth() + 2
+        h += sum(self.rowHeight(r) for r in range(min(self.rowCount(), max_rows)))
+        self.setFixedHeight(h)
+
+
+def size_text(asm: Assembly) -> str:
+    x, y, z = (f"{round(v, 2):g}" for v in asm.size)
+    return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
+
+
 def _own(m: JigModel):
     """Cảnh báo gắn với vị trí/layer cụ thể (bỏ cảnh báo chung cả bản vẽ như đơn vị)."""
     return [i for i in m.issues if i.layer or i.where is not None]
@@ -207,11 +272,11 @@ def _own(m: JigModel):
 class BatchDialog(QtWidgets.QDialog):
     """Lưới ảnh 3D xem trước; bấm 'Xuất STEP' để xuất tất cả, 'Huỷ' để làm lại từ đầu."""
 
-    def __init__(self, parent, title: str, items: list[Built], material: str,
+    def __init__(self, parent, title: str, items: list[Built],
                  asm: Assembly | None = None, asm_image: QtGui.QImage | None = None, asm_name: str = "lapghep"):
         super().__init__(parent)
         self.items = items
-        self.asm, self.material, self.asm_name = asm, material, asm_name
+        self.asm, self.asm_name = asm, asm_name
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
         self.resize(1400, 900)
         lay = QtWidgets.QVBoxLayout(self)
@@ -235,7 +300,7 @@ class BatchDialog(QtWidgets.QDialog):
             grid.addWidget(self._asm_card(asm, asm_image), 0, 0, 1, COLS)
             r0 = 1
         for k, b in enumerate(items):
-            grid.addWidget(self._card(b, material), r0 + k // COLS, k % COLS)
+            grid.addWidget(self._card(b), r0 + k // COLS, k % COLS)
         grid.setRowStretch(r0 + len(items) // COLS + 1, 1)
         area.setWidget(host)
         lay.addWidget(area, 1)
@@ -277,13 +342,25 @@ class BatchDialog(QtWidgets.QDialog):
         t = QtWidgets.QLabel(tr("BỘ LẮP GHÉP"))
         t.setStyleSheet("font-weight:bold; font-size:14px;")
         v.addWidget(t)
-        lb = QtWidgets.QLabel(tr("{n} chi tiết · {m} · {ne} lỗi, {nw} cảnh báo · file: {f}.step",
-                                 n=len(asm.parts), m=mass_str(asm.volume, self.material),
-                                 ne=len(asm.errors), nw=sum(i.level == "warning" for i in asm.issues),
-                                 f=self.asm_name))
+        lb = QtWidgets.QLabel()
         lb.setWordWrap(True)
         lb.setStyleSheet("color:%s;" % ("#ff6b6b" if bad else "#9fb3c8"))
         v.addWidget(lb)
+
+        def refresh():
+            lb.setText(tr("{n} chi tiết · {m} · {ne} lỗi, {nw} cảnh báo · file: {f}.step",
+                          n=len(asm.parts), m=fmt_mass(asm.mass_g), ne=len(asm.errors),
+                          nw=sum(i.level == "warning" for i in asm.issues), f=self.asm_name))
+        refresh()
+        table = PartTable(asm)
+        if asm.parts:
+            size = QtWidgets.QLabel(size_text(asm))
+            size.setStyleSheet("font-weight:bold;")
+            size.setWordWrap(True)
+            v.addWidget(size)
+            table.fit_height()
+            table.changed.connect(refresh)
+            v.addWidget(table)
         for i in asm.issues[:6]:
             m = QtWidgets.QLabel(f"{i.icon} {tr(i.message)}")
             m.setWordWrap(True)
@@ -291,13 +368,18 @@ class BatchDialog(QtWidgets.QDialog):
             v.addWidget(m)
         v.addStretch(1)
         btn = QtWidgets.QPushButton(tr("Xem 3D cả bộ (có chế độ nổ)"))
-        btn.clicked.connect(lambda: AssemblyDialog(self, asm, self.material).exec())
+
+        def view_3d():
+            AssemblyDialog(self, asm).exec()
+            table.sync()
+            refresh()
+        btn.clicked.connect(view_3d)
         btn.setEnabled(bool(asm.parts))
         v.addWidget(btn)
         h.addLayout(v, 1)
         return fr
 
-    def _card(self, b: Built, material: str):
+    def _card(self, b: Built):
         bad = bool(b.error or (b.model and b.model.errors))
         warn = bool(b.model and any(i.level == "warning" for i in _own(b.model)))
         col = "#ff4d4d" if bad else ("#ffb020" if warn else "#3b4552")
@@ -317,21 +399,36 @@ class BatchDialog(QtWidgets.QDialog):
         ed.setToolTip(tr("Tên file STEP (không gồm .step)"))
         self.edits.append(ed)
         v.addWidget(ed)
-        if b.error:
-            info = tr("Không dựng được 3D: {e}", e=b.error)
-        else:
-            x0, y0, x1, y1 = b.model.plate.bounds
-            from ..core.rules import fmt
-            ne = len(b.model.errors)
-            nw = sum(i.level == "warning" for i in _own(b.model))
-            info = tr("{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo",
-                      w=f"{x1 - x0:g}", h=f"{y1 - y0:g}", t=fmt(b.model.thickness),
-                      m=mass_str(b.volume, material), ne=ne, nw=nw)
         src = tr("tên lấy từ chữ dưới bản vẽ") if b.part.label else tr("tên tự đặt (ngày + số thứ tự)")
-        lb = QtWidgets.QLabel(f"#{b.part.index}  {info}\n({src})")
+        lb = QtWidgets.QLabel()
         lb.setWordWrap(True)
         lb.setStyleSheet("color:%s;" % ("#ff6b6b" if bad else "#9fb3c8"))
+
+        def refresh():
+            if b.error:
+                info = tr("Không dựng được 3D: {e}", e=b.error)
+            else:
+                x0, y0, x1, y1 = b.model.plate.bounds
+                from ..core.rules import fmt
+                info = tr("{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo",
+                          w=f"{x1 - x0:g}", h=f"{y1 - y0:g}", t=fmt(b.model.thickness),
+                          m=mass_str(b.volume, b.material), ne=len(b.model.errors),
+                          nw=sum(i.level == "warning" for i in _own(b.model)))
+            lb.setText(f"#{b.part.index}  {info}\n({src})")
+        refresh()
         v.addWidget(lb)
+        if not b.error:
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(QtWidgets.QLabel(tr("Vật liệu")))
+            box = MaterialBox(b.material)
+
+            def pick(_):
+                b.material = box.currentData()
+                refresh()
+            box.currentIndexChanged.connect(pick)
+            row.addWidget(box)
+            row.addStretch(1)
+            v.addLayout(row)
         if b.model:
             msgs = [i for i in _own(b.model) if i.level in ("error", "warning")][:3]
             if msgs:
@@ -350,7 +447,7 @@ class BatchDialog(QtWidgets.QDialog):
 class AssemblyDialog(QtWidgets.QDialog):
     """Xem 3D cả bộ lắp ghép, kéo thanh để nổ các tấm theo trục Z."""
 
-    def __init__(self, parent, asm: Assembly, material: str):
+    def __init__(self, parent, asm: Assembly):
         super().__init__(parent)
         import pyvista as pv
         from pyvistaqt import QtInteractor
@@ -381,15 +478,20 @@ class AssemblyDialog(QtWidgets.QDialog):
         self.sl.setRange(0, 100)
         self.sl.valueChanged.connect(self._explode)
         side.addWidget(self.sl)
-        lb = QtWidgets.QLabel(tr("Khối lượng cả bộ: {m}", m=mass_str(asm.volume, material)))
+        size = QtWidgets.QLabel(size_text(asm))
+        size.setWordWrap(True)
+        size.setStyleSheet("font-weight:bold;")
+        side.addWidget(size)
+        lb = QtWidgets.QLabel()
         lb.setStyleSheet("font-weight:bold; color:#5ad17a;")
         side.addWidget(lb)
-        lst = QtWidgets.QListWidget()
-        for p in sorted(asm.parts, key=lambda q: -q.z1):
-            it = QtWidgets.QListWidgetItem(f"{p.name}   z {p.z0:g} → {p.z1:g}  (dày {p.T:g})")
-            it.setForeground(QtGui.QColor(role_color(p)))
-            lst.addItem(it)
-        side.addWidget(lst, 1)
+
+        def refresh():
+            lb.setText(tr("Khối lượng cả bộ: {m}", m=fmt_mass(asm.mass_g)))
+        refresh()
+        table = PartTable(asm)
+        table.changed.connect(refresh)
+        side.addWidget(table, 1)
         for i in asm.issues:
             m = QtWidgets.QLabel(f"{i.icon} {tr(i.message)}")
             m.setWordWrap(True)
@@ -400,7 +502,7 @@ class AssemblyDialog(QtWidgets.QDialog):
         side.addWidget(close)
         w = QtWidgets.QWidget()
         w.setLayout(side)
-        w.setFixedWidth(340)
+        w.setFixedWidth(420)
         row.addWidget(w)
 
     def _center(self):

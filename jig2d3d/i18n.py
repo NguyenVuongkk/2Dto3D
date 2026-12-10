@@ -180,6 +180,9 @@ ZH = {
     "Bộ lắp ghép – xem 3D": "装配体 – 3D 视图",
     "Nổ (kéo các tấm rời nhau theo trục Z):": "爆炸（沿 Z 轴拉开各板）：",
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
+    "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
+    "Linh kiện": "零件", "Khối lượng": "重量",
+    "{name}: z {a} → {b} mm, dày {t} mm": "{name}：z {a} → {b} mm，厚 {t} mm",
     "Đóng": "关闭",
     # --- khung 3D
     "Trên": "俯视", "Dưới": "仰视", "Trước": "前视", "Phải": "右视",
@@ -190,6 +193,7 @@ ZH = {
     "Nhôm": "铝", "Nhôm anode cafe": "铝（阳极咖啡色）", "Nhôm anode đen": "铝（阳极黑色）",
     "Durostone (xanh)": "合成石（蓝）", "Durostone (đen)": "合成石（黑）",
     "FR4": "FR4", "Bakelite": "电木", "Thép": "钢",
+    "Durostone": "合成石", "SUS304": "SUS304 不锈钢",
     "Đảo chiều lăn": "反转滚轮方向",
     "Mặc định như SolidWorks: lăn ra trước = thu nhỏ, lăn về sau = phóng to. Bấm để đảo lại.":
         "默认与 SolidWorks 相同：向前滚动 = 缩小，向后滚动 = 放大。点击可反转。",

@@ -429,7 +429,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         title = os.path.basename(base.path)
         while True:
-            box = BatchDialog(self, title, items, material, asm, asm_img, stem + "_lapghep")
+            box = BatchDialog(self, title, items, asm, asm_img, stem + "_lapghep")
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             names = box.names()

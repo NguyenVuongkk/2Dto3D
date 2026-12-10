@@ -220,6 +220,17 @@ def mesh_volume(verts, tris) -> float:
     return float(abs(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) / 6)
 
 
+# vật liệu chọn được cho từng linh kiện -> khối lượng riêng (g/cm³)
+PART_DENSITY = {
+    "Nhôm": 2.70,
+    "Bakelite": 1.40,
+    "FR4": 1.85,
+    "Durostone": 1.90,
+    "SUS304": 7.93,
+}
+DEFAULT_MATERIAL = "Nhôm"
+
+
 def mass_g(volume_mm3: float, density: float) -> float:
     """Khối lượng (g) từ thể tích mm³ và khối lượng riêng g/cm³."""
     return volume_mm3 / 1000.0 * density

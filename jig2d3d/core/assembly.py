@@ -24,7 +24,7 @@ from shapely.geometry import Polygon
 from .batch import outer_plates
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .rules import normalize, parse_layer
-from .solid import build_solid, mesh_volume
+from .solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
 MIN_INTERFERE = 2.0       # mm³ – thể tích chạm nhau tối thiểu mới báo (bỏ sai số tạo lưới)
@@ -82,6 +82,11 @@ class AsmPart:
     T: float
     z0: float = 0.0
     z1: float = 0.0
+    material: str = DEFAULT_MATERIAL     # 1 khoá của PART_DENSITY, người dùng chọn riêng từng linh kiện
+
+    @property
+    def mass_g(self) -> float:
+        return mass_g(self.volume, PART_DENSITY[self.material])
 
     @property
     def name(self) -> str:
@@ -107,6 +112,21 @@ class Assembly:
     @property
     def volume(self) -> float:
         return sum(p.volume for p in self.parts)
+
+    @property
+    def mass_g(self) -> float:
+        """Khối lượng cả bộ, mỗi linh kiện tính theo vật liệu của nó."""
+        return sum(p.mass_g for p in self.parts)
+
+    @property
+    def size(self) -> tuple[float, float, float]:
+        """Kích thước bao ngoài cả bộ đã lắp (X, Y, Z), gồm cả khe hở và chốt."""
+        if not self.parts:
+            return 0.0, 0.0, 0.0
+        lo = np.min([p.world_verts().min(axis=0) for p in self.parts], axis=0)
+        hi = np.max([p.world_verts().max(axis=0) for p in self.parts], axis=0)
+        x, y, z = (float(v) for v in hi - lo)
+        return x, y, z
 
 
 def block_model(base: JigModel, insert) -> JigModel:

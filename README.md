@@ -57,7 +57,8 @@ dưới, block không có viền phôi, đối tượng không phải block tron
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Hộp thoại xem trước có thêm thẻ **BỘ LẮP GHÉP** (ảnh
-mặt trước | mặt sau, khối lượng cả bộ, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **nổ** theo trục Z. Bấm
+mặt trước | mặt sau, **kích thước tổng thể** dài × rộng × cao của cả bộ đã lắp, khối lượng cả bộ, bảng chọn **vật liệu
+từng linh kiện**, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **nổ** theo trục Z. Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 
@@ -68,6 +69,9 @@ tròn thật, không có phần vát V).
   đang xem, bấm lại dòng đó để sang vị trí kế. Lỗi ở mặt sau thì mũi tên chỉ từ dưới lên.
 - **Khối lượng** chi tiết (góc dưới, thanh trạng thái) = thể tích sau phay × khối lượng riêng vật liệu đang chọn:
   nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
+- Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
+  bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Lựa chọn không được
+  lưu vào file, mở lại bản vẽ thì trở về nhôm.
 
 ## Quy ước tên layer
 

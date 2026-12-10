@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
-from ..core.solid import mass_g, mesh_volume
+from ..core.solid import PART_DENSITY, mass_g, mesh_volume
 from ..i18n import Bind, tr
 from .nav3d import SWNavigator
 
@@ -26,20 +26,21 @@ MATERIALS = {
 
 # khối lượng riêng (g/cm³) – giá trị trung bình thường dùng
 DENSITY = {
-    "Nhôm": 2.70,
+    **PART_DENSITY,
     "Nhôm anode cafe": 2.70,
     "Nhôm anode đen": 2.70,
     "Durostone (xanh)": 1.90,
     "Durostone (đen)": 1.90,
-    "FR4": 1.85,
-    "Bakelite": 1.40,
     "Thép": 7.85,
 }
 
 
 def mass_str(volume_mm3: float, material: str) -> str:
     """Khối lượng chi tiết theo vật liệu, vd '126.4 g' hoặc '1.254 kg'."""
-    g = mass_g(volume_mm3, DENSITY.get(material, 2.70))
+    return fmt_mass(mass_g(volume_mm3, DENSITY.get(material, 2.70)))
+
+
+def fmt_mass(g: float) -> str:
     return f"{g / 1000:.3f} kg" if g >= 1000 else f"{g:.1f} g"
 
 
