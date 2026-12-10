@@ -16,6 +16,7 @@ from ezdxf import bbox as dxfbbox
 from shapely.geometry import Polygon, box
 
 from .model import JigModel
+from .rules import parse_layer
 from .solid import build_solid, mesh_volume
 
 MAX_GAP_ABS = 60.0      # chữ cách mép dưới phôi tối đa (mm) hoặc 0.75 chiều cao phôi, lấy số lớn hơn
@@ -114,6 +115,24 @@ def outer_plates(model: JigModel) -> list[tuple[Polygon, str]]:
     return kept
 
 
+def _block_plates(doc) -> list[tuple[tuple[float, float, float, float], str]]:
+    """(khung bao nét phôi, tên block) của từng block chèn trong bản vẽ."""
+    out = []
+    for ins in doc.modelspace().query("INSERT"):
+        name = ins.dxf.name
+        if name.startswith("*"):          # block ẩn do CAD tự đặt
+            continue
+        try:
+            ents = [e for e in ins.virtual_entities()
+                    if parse_layer(ins.dxf.layer if e.dxf.layer == "0" else e.dxf.layer).kind == "PHOI"]
+            bb = dxfbbox.extents(ents)
+        except Exception:
+            continue
+        if bb.has_data:
+            out.append(((bb.extmin.x, bb.extmin.y, bb.extmax.x, bb.extmax.y), name))
+    return out
+
+
 def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part]:
     """Các linh kiện trong bản vẽ (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
     today = today or datetime.date.today()
@@ -123,6 +142,13 @@ def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part
     stamp = f"{today:%Y%m%d}"
     for pt in parts:
         pt.default = f"{stamp}_{pt.index:02d}"
+    # linh kiện vẽ thành block: không có chữ bên dưới thì lấy tên block thay cho ngày
+    blocks = _block_plates(model.doc)
+    for pt in parts:
+        for bounds, name in blocks:
+            if max(abs(a - b) for a, b in zip(bounds, pt.plate.bounds)) < 1.0:
+                pt.default = safe_name(name) or pt.default
+                break
 
     # chữ bên dưới: chữ thuộc về viền phôi nằm ngay phía trên nó (x của chữ nằm trong bề ngang phôi)
     plates = [p.plate for p in parts]

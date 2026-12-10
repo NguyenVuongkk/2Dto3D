@@ -1,0 +1,328 @@
+"""Khung xem 3D bộ lắp ghép: hình lớn (nét cạnh, mức tách), bảng đổi vị trí lắp + vật liệu, xuất PDF."""
+from __future__ import annotations
+
+import os
+import traceback
+
+import numpy as np
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
+from ..core.solid import PART_DENSITY
+from ..i18n import tr
+from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
+from .view3d import fmt_mass
+
+ROLE_COLORS = {
+    "BASE": "#c3c8cf",
+    "TREN": ["#6fa8dc", "#8fbc8f", "#b4a7d6", "#76c7c0"],
+    "DUOI": ["#e0a060", "#e6b8a2", "#d9c27a", "#c98f8f"],
+    "CHOT": "#e06666",
+}
+EDGE_COLOR = "#0b0d10"
+
+
+def role_color(p) -> str:
+    c = ROLE_COLORS[p.bn.pos]
+    return c if isinstance(c, str) else c[(p.bn.level - 1) % len(c)]
+
+
+def poly_and_edges(verts, tris):
+    """Lưới pyvista và các nét cạnh của nó (chỗ 2 mặt gấp nhau từ 30°)."""
+    import pyvista as pv
+    faces = np.hstack([np.full((len(tris), 1), 3), tris]).ravel()
+    mesh = pv.PolyData(verts, faces)
+    edges = mesh.extract_feature_edges(feature_angle=30, boundary_edges=False,
+                                       non_manifold_edges=False, manifold_edges=False)
+    return mesh, edges
+
+
+def make_plotter(parent, center):
+    """Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks."""
+    from pyvistaqt import QtInteractor
+    from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
+    from .nav3d import SWNavigator
+    pl = QtInteractor(parent)
+    pl.set_background("#1b2027", top="#39424f")
+    pl.add_axes(line_width=2)
+    pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
+    return pl, SWNavigator(pl, pl.interactor, center, lambda: False)
+
+
+class MaterialBox(QtWidgets.QComboBox):
+    """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
+
+    def __init__(self, current: str):
+        super().__init__()
+        for name in PART_DENSITY:
+            self.addItem(tr(name), name)
+        self.setCurrentIndex(self.findData(current))
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class _PosBox(QtWidgets.QComboBox):
+    def __init__(self):
+        super().__init__()
+        for key, text in (("BASE", "Tấm nền"), ("TREN", "Lắp trên"), ("DUOI", "Lắp dưới"), ("CHOT", "Chốt")):
+            self.addItem(tr(text), key)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class _Spin(QtWidgets.QDoubleSpinBox):
+    def __init__(self, lo: float, hi: float, decimals: int):
+        super().__init__()
+        self.setRange(lo, hi)
+        self.setDecimals(decimals)
+        self.setKeyboardTracking(False)          # gõ xong mới xếp lại
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class PartTable(QtWidgets.QTableWidget):
+    """Bảng linh kiện trong bộ lắp ghép: đổi vị trí, cấp, khoảng cách, vật liệu từng dòng."""
+    changed = QtCore.Signal()      # đổi vật liệu
+    moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
+    picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
+
+    def __init__(self, asm: Assembly):
+        super().__init__(len(asm.parts), 6)
+        self.asm = asm
+        self.parts = sorted(asm.parts, key=lambda q: -q.z1)      # trên xuống dưới
+        self.rows: list[tuple] = []
+        self.setHorizontalHeaderLabels([tr(t) for t in (
+            "Linh kiện", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")])
+        self.verticalHeader().setVisible(False)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        hh = self.horizontalHeader()
+        hh.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        for c in range(1, 6):
+            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
+        for row, p in enumerate(self.parts):
+            self.setItem(row, 0, QtWidgets.QTableWidgetItem(p.block))
+            pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(0, 2000, 2)
+            mat = MaterialBox(p.material)
+            for c, w in enumerate((pos, level, gap, mat), start=1):
+                self.setCellWidget(row, c, w)
+            self.setItem(row, 5, QtWidgets.QTableWidgetItem(fmt_mass(p.mass_g)))
+            self.rows.append((pos, level, gap, mat))
+            pos.currentIndexChanged.connect(lambda _, r=row: self._move(r))
+            level.valueChanged.connect(lambda _, r=row: self._move(r))
+            gap.valueChanged.connect(lambda _, r=row: self._move(r))
+            mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
+        self.sync()
+        self.resizeRowsToContents()
+        self.itemSelectionChanged.connect(self._selected)
+
+    def sync(self):
+        """Đưa giá trị đang dùng của từng linh kiện lên bảng."""
+        for row, (p, (pos, level, gap, _)) in enumerate(zip(self.parts, self.rows)):
+            for w in (pos, level, gap):
+                w.blockSignals(True)
+            pos.setCurrentIndex(pos.findData(p.bn.pos))
+            level.setValue(max(1, p.bn.level))
+            gap.setValue(p.bn.gap)
+            level.setEnabled(p.bn.pos in ("TREN", "DUOI"))
+            gap.setEnabled(p.bn.pos != "BASE")
+            for w in (pos, level, gap):
+                w.blockSignals(False)
+            it = self.item(row, 0)
+            it.setForeground(QtGui.QColor(role_color(p)))
+            it.setToolTip(tr("{name}: z {a} → {b} mm, dày {t} mm", name=p.block,
+                             a=f"{p.z0:g}", b=f"{p.z1:g}", t=f"{p.T:g}"))
+
+    def _move(self, row: int):
+        pos, level, gap, _ = self.rows[row]
+        set_position(self.asm, self.parts[row], pos.currentData(), int(level.value()), gap.value())
+        self.sync()
+        self.moved.emit()
+
+    def _pick(self, row: int):
+        p = self.parts[row]
+        p.material = self.rows[row][3].currentData()
+        self.item(row, 5).setText(fmt_mass(p.mass_g))
+        self.changed.emit()
+
+    def _selected(self):
+        rows = self.selectionModel().selectedRows()
+        self.picked.emit(self.parts[rows[0].row()] if rows else None)
+
+
+def ask_export_pdf(parent, asm: Assembly, name: str, explode: float):
+    """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
+    settings = QtCore.QSettings("jig2d3d", "jig2d3d")
+    start = os.path.join(str(settings.value("pdf_dir", "")), name + ".pdf")
+    path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất bản vẽ lắp ráp PDF"), start, "PDF (*.pdf)")
+    if not path:
+        return
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+    error = ""
+    try:
+        export_assembly_pdf(asm, path, name, [role_color(p) for p in asm.parts], explode)
+    except Exception as e:
+        traceback.print_exc()
+        error = str(e)
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
+    if error:
+        QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
+    else:
+        settings.setValue("pdf_dir", os.path.dirname(path))
+        settings.setValue("pdf_explode", round(explode * 100))
+        QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
+
+
+def size_text(asm: Assembly) -> str:
+    x, y, z = (f"{round(v, 2):g}" for v in asm.size)
+    return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
+
+
+class AssemblyView(QtWidgets.QWidget):
+    """Hình 3D lớn của cả bộ + thanh công cụ (mức tách, nét cạnh, nhìn xuyên, xuất PDF)."""
+
+    def __init__(self, asm: Assembly, name: str):
+        super().__init__()
+        self.asm, self.name = asm, name
+        self.selected = None
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        self.plotter, self.nav = make_plotter(self, self._center)
+        v.addWidget(self.plotter.interactor, 1)
+        self.actors, self.edges = [], []
+        for p in asm.parts:
+            mesh, edges = poly_and_edges(p.verts + np.array([p.x0, p.y0, 0.0]), p.tris)
+            self.actors.append(self.plotter.add_mesh(mesh, color=role_color(p), smooth_shading=False,
+                                                     specular=0.25, ambient=0.15))
+            self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5))
+
+        bar = QtWidgets.QHBoxLayout()
+        self.level = QtWidgets.QLabel()
+        bar.addWidget(self.level)
+        self.sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sl.setRange(0, 100)
+        bar.addWidget(self.sl, 1)
+        self.cb_edges = QtWidgets.QCheckBox(tr("Nét cạnh"))
+        self.cb_edges.setChecked(True)
+        self.cb_wire = QtWidgets.QCheckBox(tr("Khung dây (nhìn xuyên)"))
+        for cb in (self.cb_edges, self.cb_wire):
+            cb.toggled.connect(lambda _: self.restyle())
+            bar.addWidget(cb)
+        pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
+        pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
+        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100))
+        pdf.setEnabled(bool(asm.parts))
+        bar.addWidget(pdf)
+        v.addLayout(bar)
+
+        self.sl.valueChanged.connect(lambda _: self.place(refit=True))
+        saved = QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_explode", round(DEFAULT_EXPLODE * 100))
+        self.sl.setValue(int(saved))
+        self.place()
+        self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
+        self.plotter.reset_camera()
+
+    def _center(self):
+        if not self.asm.parts:
+            return 0.0, 0.0, 0.0
+        zs = [p.z0 for p in self.asm.parts] + [p.z1 for p in self.asm.parts]
+        b = np.array([p.plate.bounds for p in self.asm.parts])
+        return ((b[:, 0].min() + b[:, 2].max()) / 2, (b[:, 1].min() + b[:, 3].max()) / 2, (min(zs) + max(zs)) / 2)
+
+    def place(self, refit: bool = False):
+        """Đặt các linh kiện theo chiều cao lắp + mức tách đang chọn."""
+        self.level.setText(tr("Mức tách các chi tiết: {p}%", p=self.sl.value()))
+        offs = explode_offsets(self.asm, self.sl.value() / 100) if self.asm.parts else []
+        for p, a, e, dz in zip(self.asm.parts, self.actors, self.edges, offs):
+            a.SetPosition(0, 0, p.z0 + dz)
+            e.SetPosition(0, 0, p.z0 + dz)
+        if refit:
+            self.plotter.reset_camera()      # giữ góc nhìn, thu/phóng cho vừa các tấm đã tách xa
+        self.restyle()
+
+    def select(self, part):
+        self.selected = part
+        self.restyle()
+
+    def restyle(self):
+        wire = self.cb_wire.isChecked()
+        for p, a, e in zip(self.asm.parts, self.actors, self.edges):
+            hot = p is self.selected
+            color = "#ffe14d" if hot else role_color(p)
+            a.prop.color = color
+            a.prop.opacity = (0.35 if hot else 0.08) if wire else 1.0
+            e.prop.color = color if wire else EDGE_COLOR
+            e.SetVisibility(wire or self.cb_edges.isChecked())
+        self.plotter.render()
+
+    def close_plotter(self):
+        try:
+            self.plotter.close()
+        except Exception:
+            pass
+
+
+class AssemblyEditor(QtWidgets.QWidget):
+    """Cột bên phải: kích thước, khối lượng, bảng đổi vị trí, danh sách lỗi."""
+
+    def __init__(self, asm: Assembly, view: AssemblyView):
+        super().__init__()
+        self.asm, self.view = asm, view
+        v = QtWidgets.QVBoxLayout(self)
+        hint = QtWidgets.QLabel(tr("Đổi vị trí lắp ngay tại bảng này, không cần sửa bản vẽ. "
+                                   "Phần mềm tự nhớ cho file DXF này."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#9fb3c8;")
+        v.addWidget(hint)
+        self.size_lb = QtWidgets.QLabel()
+        self.size_lb.setWordWrap(True)
+        self.size_lb.setStyleSheet("font-weight:bold;")
+        v.addWidget(self.size_lb)
+        self.mass_lb = QtWidgets.QLabel()
+        self.mass_lb.setStyleSheet("font-weight:bold; color:#5ad17a;")
+        v.addWidget(self.mass_lb)
+        self.table = PartTable(asm)
+        self.table.changed.connect(self.refresh)
+        self.table.moved.connect(self._moved)
+        self.table.picked.connect(view.select)
+        v.addWidget(self.table, 3)
+        reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
+        reset.clicked.connect(self._reset)
+        v.addWidget(reset)
+        self.issues = QtWidgets.QListWidget()
+        self.issues.setWordWrap(True)
+        v.addWidget(self.issues, 1)
+        self.save_error = ""
+        self.refresh()
+
+    def refresh(self):
+        self.size_lb.setText(size_text(self.asm))
+        self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=fmt_mass(self.asm.mass_g)))
+        self.issues.clear()
+        if self.save_error:
+            self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
+        for i in self.asm.issues:
+            it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")
+            it.setForeground(QtGui.QColor("#ff6b6b" if i.level == "error" else "#ffc145"))
+            self.issues.addItem(it)
+        self.issues.setVisible(self.issues.count() > 0)
+
+    def _moved(self):
+        try:
+            save_positions(self.asm)
+            self.save_error = ""
+        except OSError as e:
+            traceback.print_exc()
+            self.save_error = str(e)
+        self.view.place(refit=True)
+        self.refresh()
+
+    def _reset(self):
+        reset_positions(self.asm)
+        self.table.sync()
+        self._moved()

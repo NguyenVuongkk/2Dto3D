@@ -14,8 +14,7 @@ from ..core.rules import KINDS, LayerRule, fmt
 from ..core.batch import find_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
-from .batch_dialog import (AsmJob, BatchDialog, BuildJob, ExportJob, render_assembly_thumb,
-                           render_thumbs)
+from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
@@ -408,7 +407,7 @@ class MainWindow(QtWidgets.QMainWindow):
             tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
         self._wait(job)
         items = job.result
-        asm = asm_img = None
+        asm = None
         if base.asm_inserts:
             dlg.setLabelText(tr("Đang dựng bộ lắp ghép..."))
             dlg.setRange(0, 0)
@@ -422,14 +421,12 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.processEvents()
         material = self.view3d.cb_mat.currentData()
         render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0)
-        if asm is not None and asm.parts:
-            asm_img = render_assembly_thumb(asm)
         dlg.close()
         stem = os.path.splitext(os.path.basename(base.path))[0]
 
         title = os.path.basename(base.path)
         while True:
-            box = BatchDialog(self, title, items, asm, asm_img, stem + "_lapghep")
+            box = BatchDialog(self, title, items, asm, stem + "_lapghep")
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             names = box.names()

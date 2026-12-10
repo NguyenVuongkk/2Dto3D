@@ -153,18 +153,25 @@ ZH = {
     "Đã xuất {ok}/{n} file STEP vào:\n{d}": "已导出 {ok}/{n} 个 STEP 文件到：\n{d}",
     "Lỗi:": "错误：",
     "Xuất hàng loạt – xem trước 3D": "批量导出 – 3D 预览",
-    "{file}: {n} linh kiện. Kiểm tra từng hình 3D. Hình nào có vấn đề (viền đỏ) thì bấm Huỷ, sửa lại bản vẽ rồi làm lại từ đầu.":
-        "{file}：共 {n} 个零件。请逐个检查 3D 图。若有问题（红框），请点击“取消”，修改图纸后从头再来。",
+    "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Linh kiện có vấn đề có viền đỏ.":
+        "{file}：共 {n} 个零件。点击小图可放大。有问题的零件显示红框。",
+    "Bấm để phóng to": "点击放大",
+    "Lắp ghép": "装配",
+    "Linh kiện ({n})": "零件（{n}）",
+    "Vị trí": "位置", "Cấp": "层级", "Khe (mm)": "间隙 (mm)",
+    "Tấm nền": "底板", "Lắp trên": "装在上方", "Lắp dưới": "装在下方", "Chốt": "销",
+    "Nét cạnh": "边线", "Khung dây (nhìn xuyên)": "线框（透视）",
+    "PDF xuất đúng mức tách đang chọn": "PDF 按当前分离程度导出",
+    "Đổi vị trí lắp ngay tại bảng này, không cần sửa bản vẽ. Phần mềm tự nhớ cho file DXF này.":
+        "直接在此表中修改装配位置，无需改图纸。软件会为此 DXF 文件记住设置。",
+    "Trả vị trí về như tên block": "按块名称恢复位置",
+    "Không lưu được vị trí lắp: {e}": "无法保存装配位置：{e}",
     "Có {n} linh kiện còn lỗi.": "有 {n} 个零件仍有错误。",
     "Không có linh kiện nào còn lỗi.": "没有零件存在错误。",
-    "Mặt trước": "正面", "Mặt sau": "背面",
     "Xuất STEP tất cả": "全部导出 STEP",
-    "(không vẽ được hình xem trước)": "（无法绘制预览图）",
     "Tên file STEP (không gồm .step)": "STEP 文件名（不含 .step）",
     "Không dựng được 3D: {e}": "无法生成 3D：{e}",
     "{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo": "{w} × {h} × {t} mm · {m} · {ne} 个错误，{nw} 个警告",
-    "tên lấy từ chữ dưới bản vẽ": "名称取自图纸下方文字",
-    "tên tự đặt (ngày + số thứ tự)": "自动命名（日期 + 序号）",
     # --- lắp ghép
     "Khung lắp ghép": "装配框",
     "Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
@@ -173,13 +180,6 @@ ZH = {
     "Đang dựng bộ lắp ghép...": "正在生成装配体...",
     "Không có gì để xuất.": "没有可导出的内容。",
     "File lắp ghép dùng cung tròn thật, không có phần vát V.": "装配文件使用真圆弧，不含 V 形倒角。",
-    "BỘ LẮP GHÉP": "装配体",
-    "{n} chi tiết · {m} · {ne} lỗi, {nw} cảnh báo · file: {f}.step":
-        "{n} 个零件 · {m} · {ne} 个错误，{nw} 个警告 · 文件：{f}.step",
-    "Xem 3D cả bộ (có chế độ nổ)": "查看整套 3D（含爆炸视图）",
-    "Bộ lắp ghép – xem 3D": "装配体 – 3D 视图",
-    "Mở hình 3D để chọn mức tách, rồi xuất PDF": "打开 3D 视图选择分离程度，然后导出 PDF",
-    "Kéo thanh chọn mức tách, xem hình, rồi bấm nút xuất PDF bên dưới.": "拖动滑块选择分离程度，查看效果后点击下面的导出 PDF 按钮。",
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
     "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Linh kiện": "零件", "Khối lượng": "重量",
@@ -223,11 +223,11 @@ ZH = {
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
     ("Mức tách các chi tiết: {p}%", "零件分离程度：{p}%"),
+    ("File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block.", "装配位置文件已损坏，按块名称确定位置。"),
     ("Khung 'lapghep' có {n} đối tượng không phải block, đã bỏ qua.", "'lapghep' 框内有 {n} 个非块对象，已忽略。"),
     ("Khung 'lapghep' trống: không có block nào.", "'lapghep' 框内为空：没有任何块。"),
-    ("Block '{b}': tên không đúng quy tắc (Mã_ViTri_KhoangCach, ví dụ 'A01_Tren1_0'; tấm nền 'A01_BASE'; "
-     "chốt 'A02_CHOT_5').",
-     "块 '{b}'：名称不符合规则（编号_位置_间距，如 'A01_Tren1_0'；底板 'A01_BASE'；销 'A02_CHOT_5'）。"),
+    ("Block '{b}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền (chọn lại trong bảng lắp ghép).",
+     "块 '{b}'：名称未注明装配位置，暂放在底板上方（请在装配表中重新选择）。"),
     ("Block '{b}': không có viền phôi (layer 'PHOI <dày>') nên không dựng được.",
      "块 '{b}'：没有毛坯轮廓（图层 'PHOI <厚度>'），无法生成。"),
     ("Block '{b}': có nhiều viền phôi, mỗi block chỉ được 1 linh kiện.", "块 '{b}'：有多个毛坯轮廓，每个块只能是 1 个零件。"),

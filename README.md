@@ -25,12 +25,13 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - Mở file bình thường: nếu đếm được **1 linh kiện** thì làm như cũ; **nhiều linh kiện** thì phần mềm hỏi có xuất hàng
   loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
   trên thanh công cụ rồi chọn file.
-- Chọn **Có** → hiện hộp thoại xem trước 3D (mặt trước | mặt sau) cho từng linh kiện, không hiện bản vẽ 2D. Thẻ
-  viền đỏ = còn lỗi, viền cam = có cảnh báo. Hình nào có vấn đề thì **Huỷ**, sửa bản vẽ rồi làm lại từ đầu.
+- Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + tên), bấm vào để phóng to; không hiện bản
+  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Hình nào có vấn đề thì **Huỷ**, sửa bản vẽ rồi làm lại từ đầu.
 - Ổn thì bấm **Xuất STEP tất cả**, chọn thư mục; mỗi linh kiện ra 1 file `.step`.
 - **Tên file** = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi (chữ thuộc viền phôi nằm ngay phía trên nó, cách tối
-  đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì đặt `năm tháng ngày_số thứ tự`, vd `20261210_02`. Số thứ tự
-  xếp từ trên xuống dưới, trái sang phải. Có thể sửa tên ngay trong ô ở hộp thoại; tên trùng tự thêm `_2`, `_3`.
+  đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy **tên block** (nếu linh kiện vẽ thành block), không phải
+  block thì đặt `năm tháng ngày_số thứ tự`, vd `20261210_02`. Số thứ tự xếp từ trên xuống dưới, trái sang phải. Sửa tên
+  được trong cửa sổ phóng to của linh kiện; tên trùng tự thêm `_2`, `_3`.
 - Chữ nằm trong viền phôi (vd chữ khắc laser) không dùng làm tên.
 
 ## Lắp ghép các linh kiện (khung `lapghep`)
@@ -56,14 +57,21 @@ Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo:
 dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
-Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Hộp thoại xem trước có thêm thẻ **BỘ LẮP GHÉP** (ảnh
-mặt trước | mặt sau, **kích thước tổng thể** dài × rộng × cao của cả bộ đã lắp, khối lượng cả bộ, bảng chọn **vật liệu
-từng linh kiện**, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **mức tách** (nổ) theo trục Z: khe hở giữa các lớp
-**bằng nhau**, chốt rút lên trên cùng. Lớp tách theo cấp trong tên, nhưng chi tiết chồng lên chi tiết khác mà nằm sâu hơn
-(vd `Duoi1_35` lắp lọt vào rãnh dưới của `Duoi1_0`) cũng được tách thành lớp riêng.
-Nút **Xuất bản vẽ lắp ráp PDF** mở hình 3D để bạn
-chọn mức tách (nhớ cho lần sau), bấm xuất trong cửa sổ đó sẽ tạo 1 trang A4 ngang: hình trục đo tách đúng mức đã chọn, mũi tên chỉ vào từng linh kiện kèm **tên
-block**, tiêu đề và kích thước tổng thể. Bấm
+Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
+phóng bằng chuột) với:
+
+- thanh **mức tách** (nổ) theo trục Z: khe hở giữa các lớp **bằng nhau**, chốt rút lên trên cùng; chi tiết chồng lên
+  chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
+- ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
+- nút **Xuất bản vẽ lắp ráp PDF**: 1 trang A4 ngang, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
+  kiện kèm **tên block**, tiêu đề và kích thước tổng thể;
+- tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở**, **vật liệu** từng linh
+  kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
+  lên trên tấm nền). Phần đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
+- tab **Linh kiện**: thẻ nhỏ gồm hình và tên từng linh kiện, **bấm vào để phóng to** (xoay 3D, đổi tên file, vật liệu,
+  xem lỗi). Tên lấy theo chữ ghi dưới bản vẽ; không có chữ thì lấy tên block; không phải block thì `ngày_số`.
+
+Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 

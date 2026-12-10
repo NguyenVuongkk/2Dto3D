@@ -9,11 +9,16 @@ Tên block:  <Mã bản vẽ>_<Vị trí>_<Khoảng cách>
     CHOT  : điểm cao nhất của chốt cao hơn điểm cao nhất của BASE đúng khoảng cách này.
 Nội dung block là bản vẽ linh kiện (úp/ngửa đã chỉnh sẵn trong block); layer PHOI <dày> là chiều dày
 (với chốt là chiều dài). Vị trí XY và góc xoay lấy thẳng từ hình học đặt trong khung.
+
+Vị trí/khoảng cách trong tên block chỉ là giá trị ban đầu: người dùng đổi được trên giao diện (set_position),
+phần đã đổi lưu ở file '<tên DXF>.lapghep.json' cạnh bản vẽ. Tên sai quy tắc thì tạm đặt Tren1 để chọn sau.
 """
 from __future__ import annotations
 
 import copy
 import dataclasses
+import json
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -83,6 +88,7 @@ class AsmPart:
     z0: float = 0.0
     z1: float = 0.0
     material: str = DEFAULT_MATERIAL     # 1 khoá của PART_DENSITY, người dùng chọn riêng từng linh kiện
+    named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
 
     @property
     def mass_g(self) -> float:
@@ -104,6 +110,8 @@ class AsmPart:
 class Assembly:
     parts: list[AsmPart] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
+    read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
+    source: str = ""                                          # đường dẫn DXF
 
     @property
     def errors(self):
@@ -219,9 +227,9 @@ def build_assembly(base: JigModel) -> Assembly:
         name = ins.dxf.name
         bn = parse_block_name(name)
         if bn is None:
-            add(Issue("error", f"Block '{name}': tên không đúng quy tắc (Mã_ViTri_KhoangCach, ví dụ "
-                               "'A01_Tren1_0'; tấm nền 'A01_BASE'; chốt 'A02_CHOT_5')."))
-            continue
+            add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
+                                 "(chọn lại trong bảng lắp ghép)."))
+            bn = BlockName(name, "TREN", 1, 0.0)
         key = _transform_key(ins)
         hit = cache.get(key)
         ix, iy = ins.dxf.insert.x, ins.dxf.insert.y
@@ -242,17 +250,30 @@ def build_assembly(base: JigModel) -> Assembly:
         m, v, t, lab, ix0, iy0, x0, y0 = hit
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
-        asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness)))
+        asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn))
+
+    asm.read_issues = list(asm.issues)
+    asm.source = base.path
+    load_positions(asm)
+    restack(asm)
+    return asm
+
+
+def restack(asm: Assembly):
+    """Xếp lại chiều cao Z theo vị trí hiện tại của từng linh kiện và kiểm tra lại lỗi lắp ghép."""
+    asm.issues = list(asm.read_issues)
+    add = asm.issues.append
+    for p in asm.parts:
+        p.z0, p.z1 = 0.0, p.T
 
     bases = [p for p in asm.parts if p.bn.pos == "BASE"]
     if not bases:
         add(Issue("error", "Thiếu tấm BASE trong khung lắp ghép."))
-        return asm
+        _sort_issues(asm)
+        return
     base_part = bases[0]
     if len(bases) > 1:
         add(Issue("error", f"Có {len(bases)} block BASE, chỉ cần đúng 1 (lấy '{base_part.block}')."))
-        asm.parts = [p for p in asm.parts if p.bn.pos != "BASE" or p is base_part]
-    base_part.z0, base_part.z1 = 0.0, base_part.T
 
     for side in ("TREN", "DUOI"):
         groups: dict[int, list[AsmPart]] = {}
@@ -283,7 +304,66 @@ def build_assembly(base: JigModel) -> Assembly:
             p.z1 = base_part.z1 + p.bn.gap
             p.z0 = p.z1 - p.T
     _check_interference(asm)
-    return asm
+
+
+def set_position(asm: Assembly, part: AsmPart, pos: str, level: int = 1, gap: float = 0.0):
+    """Đổi vị trí lắp của 1 linh kiện (pos: BASE | TREN | DUOI | CHOT) rồi xếp lại.
+    Chọn BASE mới thì tấm BASE cũ chuyển thành Tren1."""
+    if pos == "BASE":
+        for q in asm.parts:
+            if q is not part and q.bn.pos == "BASE":
+                q.bn = dataclasses.replace(q.bn, pos="TREN", level=1, gap=0.0)
+    level = max(1, int(level)) if pos in ("TREN", "DUOI") else 0
+    part.bn = dataclasses.replace(part.bn, pos=pos, level=level, gap=0.0 if pos == "BASE" else float(gap))
+    restack(asm)
+
+
+def reset_positions(asm: Assembly):
+    """Trả mọi linh kiện về vị trí ghi trong tên block."""
+    for p in asm.parts:
+        p.bn = p.named
+    restack(asm)
+
+
+def positions_path(asm: Assembly) -> str:
+    return os.path.splitext(asm.source)[0] + ".lapghep.json"
+
+
+def _part_keys(asm: Assembly):
+    """Khoá lưu của từng linh kiện: tên block + số thứ tự lần chèn."""
+    seen: dict[str, int] = {}
+    for p in asm.parts:
+        k = seen.get(p.block, 0)
+        seen[p.block] = k + 1
+        yield f"{p.block}#{k}", p
+
+
+def save_positions(asm: Assembly):
+    """Lưu những vị trí khác với tên block; không còn gì khác thì xoá file."""
+    data = {key: {"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap}
+            for key, p in _part_keys(asm) if p.bn != p.named}
+    path = positions_path(asm)
+    if data:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    elif os.path.exists(path):
+        os.remove(path)
+
+
+def load_positions(asm: Assembly):
+    path = positions_path(asm)
+    if not asm.source or not os.path.exists(path):
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for key, p in _part_keys(asm):
+            if key in data:
+                d = data[key]
+                if d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
+                    p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        asm.read_issues.append(Issue("warning", "File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block."))
 
 
 def _manifold(p: AsmPart):
@@ -314,6 +394,10 @@ def _check_interference(asm: Assembly):
             if v > MIN_INTERFERE:
                 asm.issues.append(Issue("error", f"'{a.block}' và '{b.block}' chạm nhau "
                                                  f"(thể tích chồng {v:.1f} mm³)."))
+    _sort_issues(asm)
+
+
+def _sort_issues(asm: Assembly):
     order = {"error": 0, "warning": 1, "info": 2}
     asm.issues.sort(key=lambda i: order[i.level])
 

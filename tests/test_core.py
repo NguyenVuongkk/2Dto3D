@@ -1,3 +1,4 @@
+import os
 import re
 import ezdxf
 import numpy as np
@@ -745,7 +746,7 @@ def test_assembly_rotation_reuse_and_errors(tmp_path):
     def extra(msp, ins):
         ins("A03_Tren1_2", 300, 600, rotation=90)       # cùng block chèn xoay 90°
         ins("A03_Tren1_2", 200, 545)                     # cùng block, không xoay: dùng lại lần dựng đầu
-        ins("Ten_sai", 350, 650)                         # tên block sai quy tắc
+        ins("Ten_sai", 350, 650)                         # tên block không ghi vị trí
         ins("A07_Tren3_0", 150, 650)                     # Tren3 không chồng lên linh kiện nào ở cấp dưới
         msp.add_circle((200, 600), 5, dxfattribs={"layer": "F2"})   # đối tượng không phải block trong khung
         doc = msp.doc
@@ -760,7 +761,8 @@ def test_assembly_rotation_reuse_and_errors(tmp_path):
     assert np.allclose(t1[2].plate.bounds, [200, 545, 230, 575])     # dời theo điểm chèn
     assert np.allclose(t1[1].plate.bounds, [270, 600, 300, 630])     # 30x30 xoay 90° quanh điểm chèn (300, 600)
     msgs = [i.message for i in a.issues]
-    assert any("Ten_sai" in x and "không đúng quy tắc" in x for x in msgs)
+    assert any("Ten_sai" in x and "không ghi vị trí" in x for x in msgs)
+    assert any(p.block == "Ten_sai" and p.bn.pos == "TREN" for p in a.parts)   # vẫn đưa vào để chọn vị trí sau
     assert any("lơ lửng" in x and "A07_Tren3_0" in x for x in msgs)
     assert any("không phải block" in x for x in msgs)
 
@@ -775,6 +777,38 @@ def test_assembly_missing_base(tmp_path):
     msp.add_blockref("A_Tren1_0", (20, 20))
     a = build_assembly(_asm(tmp_path, doc))
     assert any("Thiếu tấm BASE" in i.message for i in a.errors)
+
+
+def test_assembly_change_position_in_app_is_remembered(tmp_path):
+    """Đổi vị trí/khoảng cách trên giao diện: xếp lại ngay, lưu cạnh DXF, mở lại vẫn giữ; trả về thì xoá."""
+    from jig2d3d.core.assembly import (build_assembly, positions_path, reset_positions, save_positions,
+                                       set_position)
+    m = _asm(tmp_path, _asm_doc())
+    a = build_assembly(m)
+    part = {p.block: p for p in a.parts}
+    set_position(a, part["A06_Duoi2_0"], "TREN", 3, 1.5)
+    top = part["A04_Tren2_0"].z1
+    assert np.isclose(part["A06_Duoi2_0"].z0, top + 1.5)
+    save_positions(a)
+    b = build_assembly(m)
+    q = {p.block: p for p in b.parts}["A06_Duoi2_0"]
+    assert (q.bn.pos, q.bn.level, q.bn.gap) == ("TREN", 3, 1.5) and np.isclose(q.z0, top + 1.5)
+    set_position(b, q, "BASE")                                      # đổi tấm nền: tấm cũ thành Tren1
+    assert [p.block for p in b.parts if p.bn.pos == "BASE"] == ["A06_Duoi2_0"]
+    assert len(b.parts) == 7
+    reset_positions(b)
+    save_positions(b)
+    assert not os.path.exists(positions_path(b))
+    assert {p.block: p for p in b.parts}["A06_Duoi2_0"].z1 == -4
+
+
+def test_part_drawn_as_block_is_named_after_block(tmp_path):
+    from jig2d3d.core.batch import find_parts
+    doc = ezdxf.new()
+    b = doc.blocks.new("KTD-01_base")
+    b.add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True, dxfattribs={"layer": "PHOI 5"})
+    doc.modelspace().add_blockref("KTD-01_base", (100, 100))
+    assert [p.name for p in find_parts(_asm(tmp_path, doc))] == ["KTD-01_base"]
 
 
 def test_assembly_step_and_i18n(tmp_path):
