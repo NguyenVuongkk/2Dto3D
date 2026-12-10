@@ -24,6 +24,42 @@ def get_lang() -> str:
 
 # --------------------------------------------------------------------------- chuỗi cố định / mẫu
 ZH = {
+    # ---- báo giá pallet hàn sóng
+    "{f}: {n} linh kiện ({t} THT, {b} SMD mặt dưới)": "{f}：{n} 个元件（{t} 插件，{b} 底面贴片）",
+    "Giá vốn {v} – Đơn giá bán {d} {c}/pallet – Tổng {n} pallet: {t} {c} (máy ≈ {m} phút/pallet)":
+        "成本 {v} – 售价 {d} {c}/治具 – 共 {n} 个：{t} {c}（机加工 ≈ {m} 分钟/治具）",
+    "Lỗi tính giá: {e}": "报价计算错误：{e}",
+    "File đơn giá bị lỗi:\n{e}": "单价文件有误：\n{e}",
+    "Báo giá pallet": "过炉治具报价",
+    "Báo giá nhanh pallet hàn sóng từ kích thước PCB và file pick & place (chưa cần bản vẽ jig)":
+        "根据 PCB 尺寸和贴片坐标文件快速报价过炉治具（无需治具图纸）",
+    "Báo giá nhanh pallet hàn sóng": "过炉治具快速报价",
+    "Chưa chọn file (nhập tay số linh kiện)": "未选择文件（手动输入元件数量）",
+    "Chọn file pick & place…": "选择贴片坐标文件…",
+    "Chọn file pick & place": "选择贴片坐标文件",
+    "Bỏ file": "移除文件",
+    "Tọa độ linh kiện:": "元件坐标：",
+    "Dài": "长", "Rộng": "宽", "Dày": "厚",
+    "Kích thước PCB/panel:": "PCB/拼板尺寸：",
+    "Số board/pallet": "每治具板数", "Số lượng pallet": "治具数量", "Vật liệu": "材料",
+    "theo file": "按文件", "mặc định": "默认",
+    "Số linh kiện THT": "插件元件数", "Số SMD mặt dưới": "底面贴片数", "Cao SMD dưới": "底面贴片高度",
+    "Vát dòng thiếc mặt dưới": "底面导锡倒角", "Có nắp đè linh kiện": "带压盖",
+    "Hạng mục": "项目", "Số lượng": "数量", "Đơn vị": "单位", "Đơn giá": "单价", "Thành tiền": "金额",
+    "Sửa đơn giá…": "修改单价…",
+    "Mở file đơn giá (JSON) của công ty, sửa xong bấm 'Nạp lại đơn giá'": "打开公司单价文件（JSON），修改后点击“重新载入单价”",
+    "Nạp lại đơn giá": "重新载入单价", "Xuất CSV (Excel)…": "导出 CSV（Excel）…", "Đóng": "关闭",
+    "Giả định / cảnh báo:": "假设 / 警告：", "Lưu báo giá": "保存报价",
+    "kg": "kg", "phút": "分钟", "cái": "个",
+    "Phay thô (hốc board, cửa sổ, hốc SMD, viền)": "粗铣（放板槽、开窗、避让槽、外形）",
+    "Phay tinh biên dạng": "精铣轮廓", "Vát dòng thiếc mặt dưới (dao V)": "底面导锡倒角（V 刀）",
+    "Kẹp giữ board": "压板扣", "Lắp ráp, QC, đóng gói": "装配、质检、包装",
+    "Có nắp đè": "带压盖", "Không có nắp đè": "无压盖",
+    "Cửa sổ chiếm >60 % diện tích board – pallet yếu, cân nhắc gân tăng cứng": "开窗占板面积 >60% – 治具强度弱，考虑加强筋",
+    "File pick & place không có linh kiện THT (thường chỉ xuất SMD) – nhập tay số THT":
+        "贴片坐标文件中没有插件元件（通常只导出贴片）– 请手动输入插件数量",
+    "Tọa độ linh kiện vượt ngoài kích thước PCB – kiểm tra lại gốc tọa độ / đơn vị": "元件坐标超出 PCB 尺寸 – 请检查坐标原点 / 单位",
+    "Không tìm thấy dòng tiêu đề có cột X, Y trong file pick & place": "贴片坐标文件中找不到含 X、Y 列的表头",
     # --- thanh công cụ
     "Mở DXF": "打开 DXF",
     "Tải lại": "重新加载",
@@ -222,6 +258,15 @@ ZH = {
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    # ---- báo giá pallet hàn sóng
+    ("Phôi {m} {s} mm", "毛坯 {m} {s} mm"),
+    ("Gá phôi ({n} mặt)", "装夹（{n} 面）"),
+    ("Lập trình CAM (chia cho {n} pallet)", "CAM 编程（分摊到 {n} 个治具）"),
+    ("{n} cửa sổ hở chân THT (tổng {a} cm²)", "{n} 个插件引脚开窗（合计 {a} cm²）"),
+    ("{n} hốc tránh SMD mặt dưới sâu {d} mm", "{n} 个底面贴片避让槽，深 {d} mm"),
+    ("{n} board/pallet, phôi dày {t} mm, {k} kẹp", "每治具 {n} 板，毛坯厚 {t} mm，{k} 个压扣"),
+    ("Rủi ro +{r} %, lợi nhuận +{p} %, hệ số lô ×{k}", "风险 +{r}%，利润 +{p}%，批量系数 ×{k}"),
+    ("Linh kiện mặt dưới cao, cần phôi dày ≥ {t} mm", "底面元件较高，毛坯厚度需 ≥ {t} mm"),
     ("Mức tách các chi tiết: {p}%", "零件分离程度：{p}%"),
     ("File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block.", "装配位置文件已损坏，按块名称确定位置。"),
     ("Khung 'lapghep' có {n} đối tượng không phải block, đã bỏ qua.", "'lapghep' 框内有 {n} 个非块对象，已忽略。"),

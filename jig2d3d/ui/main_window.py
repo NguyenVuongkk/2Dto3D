@@ -72,6 +72,11 @@ class MainWindow(QtWidgets.QMainWindow):
                     "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động "
                     "xuất STEP từng linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo "
                     "ngày + số thứ tự.")
+        self.act_quote = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogInfoView), "",
+                                      self.quote_open)
+        self.tx.add(self.act_quote.setText, "Báo giá pallet")
+        self.tx.add(self.act_quote.setToolTip,
+                    "Báo giá nhanh pallet hàn sóng từ kích thước PCB và file pick & place (chưa cần bản vẽ jig)")
         tb.addSeparator()
         old = float(self.settings.value("min_wall", 0.6))     # bản cũ dùng 1 giá trị chung
         self.sp_wall = self._spin(tb, " Thành ngang tối thiểu: ", "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi",
@@ -337,6 +342,10 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._clear_state()
             self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
+
+    def quote_open(self):
+        from .quote_dialog import QuoteDialog
+        QuoteDialog(self, self.settings).exec()
 
     def batch_open(self):
         """Nút 'Xuất hàng loạt': chọn file DXF nhiều linh kiện và làm thẳng quy trình hàng loạt."""
