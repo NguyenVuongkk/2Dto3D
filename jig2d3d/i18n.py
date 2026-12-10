@@ -165,6 +165,22 @@ ZH = {
     "{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo": "{w} × {h} × {t} mm · {m} · {ne} 个错误，{nw} 个警告",
     "tên lấy từ chữ dưới bản vẽ": "名称取自图纸下方文字",
     "tên tự đặt (ngày + số thứ tự)": "自动命名（日期 + 序号）",
+    # --- lắp ghép
+    "Khung lắp ghép": "装配框",
+    "Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
+    "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?":
+        "图纸中有 {n} 个零件和 1 套装配（'lapghep' 框内有 {k} 个块）。\n是否要批量导出 3D（包含装配）？",
+    "Đang dựng bộ lắp ghép...": "正在生成装配体...",
+    "Không có gì để xuất.": "没有可导出的内容。",
+    "File lắp ghép dùng cung tròn thật, không có phần vát V.": "装配文件使用真圆弧，不含 V 形倒角。",
+    "BỘ LẮP GHÉP": "装配体",
+    "{n} chi tiết · {m} · {ne} lỗi, {nw} cảnh báo · file: {f}.step":
+        "{n} 个零件 · {m} · {ne} 个错误，{nw} 个警告 · 文件：{f}.step",
+    "Xem 3D cả bộ (có chế độ nổ)": "查看整套 3D（含爆炸视图）",
+    "Bộ lắp ghép – xem 3D": "装配体 – 3D 视图",
+    "Nổ (kéo các tấm rời nhau theo trục Z):": "爆炸（沿 Z 轴拉开各板）：",
+    "Khối lượng cả bộ: {m}": "整套重量：{m}",
+    "Đóng": "关闭",
     # --- khung 3D
     "Trên": "俯视", "Dưới": "仰视", "Trước": "前视", "Phải": "右视",
     "Mặt cắt": "剖面", "Cạnh": "边线", "Laser": "激光", "Đo": "测量",
@@ -197,6 +213,23 @@ ZH = {
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    ("Khung 'lapghep' có {n} đối tượng không phải block, đã bỏ qua.", "'lapghep' 框内有 {n} 个非块对象，已忽略。"),
+    ("Khung 'lapghep' trống: không có block nào.", "'lapghep' 框内为空：没有任何块。"),
+    ("Block '{b}': tên không đúng quy tắc (Mã_ViTri_KhoangCach, ví dụ 'A01_Tren1_0'; tấm nền 'A01_BASE'; "
+     "chốt 'A02_CHOT_5').",
+     "块 '{b}'：名称不符合规则（编号_位置_间距，如 'A01_Tren1_0'；底板 'A01_BASE'；销 'A02_CHOT_5'）。"),
+    ("Block '{b}': không có viền phôi (layer 'PHOI <dày>') nên không dựng được.",
+     "块 '{b}'：没有毛坯轮廓（图层 'PHOI <厚度>'），无法生成。"),
+    ("Block '{b}': có nhiều viền phôi, mỗi block chỉ được 1 linh kiện.", "块 '{b}'：有多个毛坯轮廓，每个块只能是 1 个零件。"),
+    ("Block '{b}': bản vẽ còn {n} lỗi (xem khi xuất hàng loạt linh kiện), các nét lỗi bị bỏ qua.",
+     "块 '{b}'：图纸仍有 {n} 个错误（可在批量导出零件时查看），有错误的线条已忽略。"),
+    ("Thiếu tấm BASE trong khung lắp ghép.", "装配框内缺少 BASE 底板。"),
+    ("Có {n} block BASE, chỉ cần đúng 1 (lấy '{b}').", "有 {n} 个 BASE 块，只需 1 个（取 '{b}'）。"),
+    ("Có {a} nhưng thiếu {c}: xếp tạm lên cấp thấp nhất hiện có.",
+     "有 {a} 但缺少 {c}：暂时放在现有最低一级上。"),
+    ("'{b}' ({a}) không chồng lên linh kiện nào ở cấp dưới -> lơ lửng, xếp tạm lên cấp đó.",
+     "'{b}'（{a}）与下一级的任何零件都不重叠 -> 悬空，暂时放在该级上。"),
+    ("'{a}' và '{b}' chạm nhau (thể tích chồng {v} mm³).", "'{a}' 与 '{b}' 相互干涉（重叠体积 {v} mm³）。"),
     ("Đơn vị bản vẽ không phải mm ($INSUNITS={u}). Phần mềm vẫn hiểu là mm.",
      "图纸单位不是毫米 ($INSUNITS={u})。软件仍按毫米处理。"),
     ("Layer '{n}': {t} = {s}, nhưng ghi {d}", "图层 '{n}'：{t} = {s}，但标注为 {d}"),

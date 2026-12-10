@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.assembly import Assembly, build_assembly, save_assembly_step
 from ..core.batch import Part, export_part_step, part_model, safe_name, unique_names
 from ..core.model import JigModel
 from ..core.solid import build_solid, mesh_volume
@@ -64,9 +65,11 @@ class ExportJob(QtCore.QThread):
     """Xuất STEP từng linh kiện ở luồng nền."""
     progress = QtCore.Signal(int, str)
 
-    def __init__(self, jobs: list[tuple[Built, str, str]], mode: str):
+    def __init__(self, jobs: list[tuple[Built, str, str]], mode: str, asm: Assembly | None = None,
+                 asm_path: str = ""):
         super().__init__()
         self.jobs, self.mode = jobs, mode
+        self.asm, self.asm_path = asm, asm_path
         self.ok: list[tuple[str, float]] = []
         self.fail: list[tuple[str, str]] = []
 
@@ -79,6 +82,74 @@ class ExportJob(QtCore.QThread):
             except Exception as e:
                 traceback.print_exc()
                 self.fail.append((name, str(e)))
+        if self.asm is not None:
+            name = os.path.splitext(os.path.basename(self.asm_path))[0]
+            self.progress.emit(len(self.jobs), name)
+            try:
+                self.ok.append((self.asm_path, save_assembly_step(self.asm, self.asm_path, name)))
+            except Exception as e:
+                traceback.print_exc()
+                self.fail.append((name, str(e)))
+
+
+class AsmJob(QtCore.QThread):
+    """Dựng bộ lắp ghép (các block trong khung 'lapghep') ở luồng nền."""
+
+    def __init__(self, base: JigModel):
+        super().__init__()
+        self.base = base
+        self.result: Assembly | None = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = build_assembly(self.base)
+        except Exception as e:
+            traceback.print_exc()
+            self.error = str(e)
+
+
+ROLE_COLORS = {
+    "BASE": "#c3c8cf",
+    "TREN": ["#6fa8dc", "#8fbc8f", "#b4a7d6", "#76c7c0"],
+    "DUOI": ["#e0a060", "#e6b8a2", "#d9c27a", "#c98f8f"],
+    "CHOT": "#e06666",
+}
+
+
+def role_color(p) -> str:
+    c = ROLE_COLORS[p.bn.pos]
+    return c if isinstance(c, str) else c[(p.bn.level - 1) % len(c)]
+
+
+def render_assembly_thumb(asm: Assembly):
+    """Ảnh xem trước cả bộ lắp ghép (2 góc nhìn, mỗi vai trò 1 màu); lỗi thì trả về None."""
+    import pyvista as pv
+    try:
+        pl = pv.Plotter(off_screen=True, window_size=list(THUMB))
+    except Exception:
+        traceback.print_exc()
+        return None
+    try:
+        pl.set_background("#1b2027", top="#39424f")
+        for p in asm.parts:
+            faces = np.hstack([np.full((len(p.tris), 1), 3), p.tris]).ravel()
+            pl.add_mesh(pv.PolyData(p.world_verts(), faces), color=role_color(p), smooth_shading=False,
+                        specular=0.25, ambient=0.15, show_edges=False)
+        shots = []
+        for vec in ((0.45, -1.0, 1.1), (0.45, -1.0, -1.1)):
+            pl.view_vector(vec, viewup=(0, 0, 1))
+            pl.reset_camera()
+            pl.camera.zoom(1.25)
+            shots.append(pl.screenshot(return_img=True))
+        img = np.ascontiguousarray(np.hstack(shots))
+        h, w = img.shape[:2]
+        return QtGui.QImage(img.data, w, h, 3 * w, QtGui.QImage.Format_RGB888).copy()
+    except Exception:
+        traceback.print_exc()
+        return None
+    finally:
+        pl.close()
 
 
 def render_thumbs(items: list[Built], material: str, by_depth: bool):
@@ -136,13 +207,16 @@ def _own(m: JigModel):
 class BatchDialog(QtWidgets.QDialog):
     """Lưới ảnh 3D xem trước; bấm 'Xuất STEP' để xuất tất cả, 'Huỷ' để làm lại từ đầu."""
 
-    def __init__(self, parent, title: str, items: list[Built], material: str):
+    def __init__(self, parent, title: str, items: list[Built], material: str,
+                 asm: Assembly | None = None, asm_image: QtGui.QImage | None = None, asm_name: str = "lapghep"):
         super().__init__(parent)
         self.items = items
+        self.asm, self.material, self.asm_name = asm, material, asm_name
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
         self.resize(1400, 900)
         lay = QtWidgets.QVBoxLayout(self)
         n_err = sum(1 for b in items if b.error or (b.model and b.model.errors))
+        n_err += 1 if (asm is not None and asm.errors) else 0
         head = QtWidgets.QLabel(tr(
             "{file}: {n} linh kiện. Kiểm tra từng hình 3D. Hình nào có vấn đề (viền đỏ) thì bấm Huỷ, "
             "sửa lại bản vẽ rồi làm lại từ đầu.", file=title, n=len(items)))
@@ -156,9 +230,13 @@ class BatchDialog(QtWidgets.QDialog):
         grid = QtWidgets.QGridLayout(host)
         grid.setSpacing(10)
         self.edits: list[QtWidgets.QLineEdit] = []
+        r0 = 0
+        if asm is not None:
+            grid.addWidget(self._asm_card(asm, asm_image), 0, 0, 1, COLS)
+            r0 = 1
         for k, b in enumerate(items):
-            grid.addWidget(self._card(b, material), k // COLS, k % COLS)
-        grid.setRowStretch(len(items) // COLS + 1, 1)
+            grid.addWidget(self._card(b, material), r0 + k // COLS, k % COLS)
+        grid.setRowStretch(r0 + len(items) // COLS + 1, 1)
         area.setWidget(host)
         lay.addWidget(area, 1)
 
@@ -178,6 +256,46 @@ class BatchDialog(QtWidgets.QDialog):
         row.addWidget(ok)
         row.addWidget(cancel)
         lay.addLayout(row)
+
+    def _asm_card(self, asm: Assembly, image):
+        bad = bool(asm.errors)
+        warn = any(i.level == "warning" for i in asm.issues)
+        col = "#ff4d4d" if bad else ("#ffb020" if warn else "#3b4552")
+        fr = QtWidgets.QFrame()
+        fr.setObjectName("card")
+        fr.setStyleSheet(f"QFrame#card {{ border:2px solid {col}; border-radius:6px; }}")
+        h = QtWidgets.QHBoxLayout(fr)
+        img = QtWidgets.QLabel()
+        img.setFixedSize(THUMB[0] * 2, THUMB[1])
+        img.setAlignment(QtCore.Qt.AlignCenter)
+        if image is not None:
+            img.setPixmap(QtGui.QPixmap.fromImage(image))
+        else:
+            img.setText(tr("(không vẽ được hình xem trước)"))
+        h.addWidget(img)
+        v = QtWidgets.QVBoxLayout()
+        t = QtWidgets.QLabel(tr("BỘ LẮP GHÉP"))
+        t.setStyleSheet("font-weight:bold; font-size:14px;")
+        v.addWidget(t)
+        lb = QtWidgets.QLabel(tr("{n} chi tiết · {m} · {ne} lỗi, {nw} cảnh báo · file: {f}.step",
+                                 n=len(asm.parts), m=mass_str(asm.volume, self.material),
+                                 ne=len(asm.errors), nw=sum(i.level == "warning" for i in asm.issues),
+                                 f=self.asm_name))
+        lb.setWordWrap(True)
+        lb.setStyleSheet("color:%s;" % ("#ff6b6b" if bad else "#9fb3c8"))
+        v.addWidget(lb)
+        for i in asm.issues[:6]:
+            m = QtWidgets.QLabel(f"{i.icon} {tr(i.message)}")
+            m.setWordWrap(True)
+            m.setStyleSheet("color:%s; font-size:11px;" % ("#ff6b6b" if i.level == "error" else "#ffc145"))
+            v.addWidget(m)
+        v.addStretch(1)
+        btn = QtWidgets.QPushButton(tr("Xem 3D cả bộ (có chế độ nổ)"))
+        btn.clicked.connect(lambda: AssemblyDialog(self, asm, self.material).exec())
+        btn.setEnabled(bool(asm.parts))
+        v.addWidget(btn)
+        h.addLayout(v, 1)
+        return fr
 
     def _card(self, b: Built, material: str):
         bad = bool(b.error or (b.model and b.model.errors))
@@ -227,3 +345,80 @@ class BatchDialog(QtWidgets.QDialog):
         """Tên file cuối cùng (đã làm sạch, không trùng), theo thứ tự linh kiện."""
         raw = [safe_name(e.text()) or b.part.default for e, b in zip(self.edits, self.items)]
         return unique_names(raw)
+
+
+class AssemblyDialog(QtWidgets.QDialog):
+    """Xem 3D cả bộ lắp ghép, kéo thanh để nổ các tấm theo trục Z."""
+
+    def __init__(self, parent, asm: Assembly, material: str):
+        super().__init__(parent)
+        import pyvista as pv
+        from pyvistaqt import QtInteractor
+        from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
+        from .nav3d import SWNavigator
+        self.asm = asm
+        self.setWindowTitle(tr("Bộ lắp ghép – xem 3D"))
+        self.resize(1300, 800)
+        row = QtWidgets.QHBoxLayout(self)
+        self.plotter = QtInteractor(self)
+        self.plotter.set_background("#1b2027", top="#39424f")
+        self.plotter.add_axes(line_width=2)
+        row.addWidget(self.plotter.interactor, 1)
+        self.actors = []
+        for p in asm.parts:
+            faces = np.hstack([np.full((len(p.tris), 1), 3), p.tris]).ravel()
+            self.actors.append(self.plotter.add_mesh(
+                pv.PolyData(p.world_verts(), faces), color=role_color(p), smooth_shading=False,
+                specular=0.25, ambient=0.15))
+        self.plotter.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
+        self.nav = SWNavigator(self.plotter, self.plotter.interactor, self._center, lambda: False)
+        self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
+        self.plotter.reset_camera()
+
+        side = QtWidgets.QVBoxLayout()
+        side.addWidget(QtWidgets.QLabel(tr("Nổ (kéo các tấm rời nhau theo trục Z):")))
+        self.sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sl.setRange(0, 100)
+        self.sl.valueChanged.connect(self._explode)
+        side.addWidget(self.sl)
+        lb = QtWidgets.QLabel(tr("Khối lượng cả bộ: {m}", m=mass_str(asm.volume, material)))
+        lb.setStyleSheet("font-weight:bold; color:#5ad17a;")
+        side.addWidget(lb)
+        lst = QtWidgets.QListWidget()
+        for p in sorted(asm.parts, key=lambda q: -q.z1):
+            it = QtWidgets.QListWidgetItem(f"{p.name}   z {p.z0:g} → {p.z1:g}  (dày {p.T:g})")
+            it.setForeground(QtGui.QColor(role_color(p)))
+            lst.addItem(it)
+        side.addWidget(lst, 1)
+        for i in asm.issues:
+            m = QtWidgets.QLabel(f"{i.icon} {tr(i.message)}")
+            m.setWordWrap(True)
+            m.setStyleSheet("color:%s; font-size:11px;" % ("#ff6b6b" if i.level == "error" else "#ffc145"))
+            side.addWidget(m)
+        close = QtWidgets.QPushButton(tr("Đóng"))
+        close.clicked.connect(self.accept)
+        side.addWidget(close)
+        w = QtWidgets.QWidget()
+        w.setLayout(side)
+        w.setFixedWidth(340)
+        row.addWidget(w)
+
+    def _center(self):
+        zs = [p.z0 for p in self.asm.parts] + [p.z1 for p in self.asm.parts]
+        b = np.array([p.plate.bounds for p in self.asm.parts])
+        return ((b[:, 0].min() + b[:, 2].max()) / 2, (b[:, 1].min() + b[:, 3].max()) / 2, (min(zs) + max(zs)) / 2)
+
+    def _explode(self, v):
+        H = max(p.z1 for p in self.asm.parts) - min(p.z0 for p in self.asm.parts)
+        step = v / 100 * (H + 20) * 0.35
+        for p, a in zip(self.asm.parts, self.actors):
+            dz = {"TREN": p.bn.level * step, "DUOI": -p.bn.level * step, "CHOT": step * 0.5}.get(p.bn.pos, 0.0)
+            a.SetPosition(0, 0, dz)
+        self.plotter.render()
+
+    def done(self, r):
+        try:
+            self.plotter.close()
+        except Exception:
+            pass
+        super().done(r)

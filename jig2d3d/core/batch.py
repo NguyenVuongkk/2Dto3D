@@ -103,16 +103,21 @@ def _texts(doc):
     return out
 
 
-def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part]:
-    """Các linh kiện trong bản vẽ (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
-    today = today or datetime.date.today()
+def outer_plates(model: JigModel) -> list[tuple[Polygon, str]]:
+    """Viền phôi ngoài cùng: [(polygon, layer)]. Viền nằm trong / trùng viền lớn hơn không phải linh kiện riêng."""
     cands = sorted(model._plate_cands(), key=lambda c: -c[0].area)
     kept: list[tuple[Polygon, str]] = []
     for p, lay, _ in cands:
-        # viền nằm trong / trùng viền lớn hơn không phải linh kiện riêng
         if any(k.intersection(p).area > 0.9 * p.area for k, _ in kept):
             continue
         kept.append((p, lay))
+    return kept
+
+
+def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part]:
+    """Các linh kiện trong bản vẽ (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
+    today = today or datetime.date.today()
+    kept = outer_plates(model)
     order = _order([p for p, _ in kept])
     parts = [Part(n + 1, kept[i][0], kept[i][1]) for n, i in enumerate(order)]
     stamp = f"{today:%Y%m%d}"

@@ -13,7 +13,9 @@ from ..core.model import JigModel, issue_points_3d
 from ..core.rules import KINDS, LayerRule, fmt
 from ..core.batch import find_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
-from .batch_dialog import BatchDialog, BuildJob, ExportJob, render_thumbs
+from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
+from .batch_dialog import (AsmJob, BatchDialog, BuildJob, ExportJob, render_assembly_thumb,
+                           render_thumbs)
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
@@ -298,7 +300,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 m.overrides = {k: v for k, v in overrides.items() if k in m.layers}
             m.analyze()
             parts = find_parts(m)
-            if len(parts) > 1:
+            if len(parts) > 1 or m.asm_inserts:
                 multi = (m, parts)      # nhiều linh kiện: hỏi xuất hàng loạt, không nạp bản vẽ 2D
                 raise _MultiPart
             self.model = m
@@ -325,8 +327,13 @@ class MainWindow(QtWidgets.QMainWindow):
     # ======================================================== xuất hàng loạt
     def _offer_batch(self, base, parts):
         """File có nhiều viền phôi: hỏi có xuất hàng loạt không. Không -> về trạng thái ban đầu."""
-        if self._ask(tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
-                        "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))):
+        if base.asm_inserts:
+            q = tr("Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
+                   "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?", n=len(parts), k=len(base.asm_inserts))
+        else:
+            q = tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
+                   "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))
+        if self._ask(q):
             self._run_batch(base, parts)
         else:
             self._clear_state()
@@ -356,7 +363,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        if not parts:
+        if not parts and not base.asm_inserts:
             QtWidgets.QMessageBox.warning(self, APP, tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>')."))
             return
         self._run_batch(base, parts)
@@ -401,26 +408,38 @@ class MainWindow(QtWidgets.QMainWindow):
             tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
         self._wait(job)
         items = job.result
+        asm = asm_img = None
+        if base.asm_inserts:
+            dlg.setLabelText(tr("Đang dựng bộ lắp ghép..."))
+            dlg.setRange(0, 0)
+            aj = AsmJob(base)
+            self._wait(aj)
+            if aj.error:
+                raise RuntimeError(aj.error)
+            asm = aj.result
         dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
         dlg.setRange(0, 0)
         QtWidgets.QApplication.processEvents()
         material = self.view3d.cb_mat.currentData()
         render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0)
+        if asm is not None and asm.parts:
+            asm_img = render_assembly_thumb(asm)
         dlg.close()
+        stem = os.path.splitext(os.path.basename(base.path))[0]
 
         title = os.path.basename(base.path)
         while True:
-            box = BatchDialog(self, title, items, material)
+            box = BatchDialog(self, title, items, material, asm, asm_img, stem + "_lapghep")
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             names = box.names()
             todo = [(b, nm) for b, nm in zip(items, names) if b.model is not None and not b.error]
-            bad = sum(1 for b in items if b.error or b.model.errors)
+            bad = sum(1 for b in items if b.error or b.model.errors) + (1 if asm is not None and asm.errors else 0)
             if bad and not self._ask(tr("Có {n} linh kiện còn lỗi (viền đỏ). Vẫn xuất? "
                                         "(các nét lỗi sẽ bị bỏ qua, linh kiện không dựng được sẽ bị bỏ)", n=bad)):
                 continue
             mode = "exact"
-            if any(b.model.layers_of("VTOOL") for b, _ in todo):
+            if any(b.model.layers_of("VTOOL") for b, _ in todo) and todo:
                 mode = self._ask_step_mode()
                 if mode is None:
                     continue
@@ -431,18 +450,24 @@ class MainWindow(QtWidgets.QMainWindow):
                 continue
             self.settings.setValue("last_out_dir", d)
             jobs = [(b, os.path.join(d, nm + ".step"), nm) for b, nm in todo]
-            exist = [j for j in jobs if os.path.exists(j[1])]
+            asm_path = os.path.join(d, stem + "_lapghep.step") if (asm is not None and asm.parts) else ""
+            exist = [j for j in jobs if os.path.exists(j[1])] + ([1] if asm_path and os.path.exists(asm_path) else [])
             if exist and not self._ask(tr("Có {n} file đã tồn tại trong thư mục. Ghi đè?", n=len(exist))):
                 continue
             break
 
-        dlg = self._progress(tr("Đang xuất STEP..."), len(jobs))
-        job = ExportJob(jobs, mode)
+        total = len(jobs) + (1 if asm_path else 0)
+        if not total:
+            return tr("Không có gì để xuất.")
+        dlg = self._progress(tr("Đang xuất STEP..."), total)
+        job = ExportJob(jobs, mode, asm if asm_path else None, asm_path)
         job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
-            tr("Đang xuất STEP: {i}/{n}  {name}", i=i + 1, n=len(jobs), name=name))))
+            tr("Đang xuất STEP: {i}/{n}  {name}", i=i + 1, n=total, name=name))))
         self._wait(job)
         dlg.close()
-        msg = tr("Đã xuất {ok}/{n} file STEP vào:\n{d}", ok=len(job.ok), n=len(jobs), d=d)
+        msg = tr("Đã xuất {ok}/{n} file STEP vào:\n{d}", ok=len(job.ok), n=total, d=d)
+        if asm_path and mode == "mesh":
+            msg += "\n\n" + tr("File lắp ghép dùng cung tròn thật, không có phần vát V.")
         if job.fail:
             msg += "\n\n" + tr("Lỗi:") + "\n" + "\n".join(f"• {nm}: {tr(e)}" for nm, e in job.fail)
         (QtWidgets.QMessageBox.warning if job.fail else QtWidgets.QMessageBox.information)(self, APP, msg)

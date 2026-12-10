@@ -65,7 +65,11 @@ def _to_xy(vs) -> np.ndarray:
 def _entity_shapes(e, layer_override: str | None = None):
     t = e.dxftype()
     if t == "INSERT":
-        for ve in e.virtual_entities():
+        try:
+            ves = list(e.virtual_entities())
+        except Exception:        # block tham chiếu thiếu định nghĩa / không biến đổi được: bỏ qua
+            return
+        for ve in ves:
             lay = ve.dxf.layer
             yield from _entity_shapes(ve, e.dxf.layer if lay == "0" else lay)
         return
@@ -203,9 +207,34 @@ class JigModel:
     def _read(self):
         doc = self.doc
         totals: dict[str, int] = {}
-        for e in doc.modelspace():
+        per = [(e, list(_entity_shapes(e))) for e in doc.modelspace()]
+        # khung lắp ghép: nét kín (không phải block) trên layer 'lapghep'
+        self.asm_frames: list[Polygon] = []
+        self.asm_inserts: list = []     # block nằm trong khung -> bộ lắp ghép, không đọc như linh kiện thường
+        self.asm_loose = 0              # đối tượng không phải block nằm trong khung (bị bỏ qua)
+        for e, ss in per:
+            if e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP":
+                for s in ss:
+                    if s.closed and len(s.pts) >= 4:
+                        p = Polygon(s.pts)
+                        if p.is_valid and p.area > 1.0:
+                            self.asm_frames.append(p)
+        for e, ss in per:
             totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
-            for s in _entity_shapes(e):
+            is_ins = e.dxftype() == "INSERT"
+            if self.asm_frames and (is_ins or parse_layer(e.dxf.layer).kind != "LAPGHEP") and (is_ins or ss):
+                if ss:
+                    a = np.vstack([s.pts for s in ss])
+                    c = Point((a[:, 0].min() + a[:, 0].max()) / 2, (a[:, 1].min() + a[:, 1].max()) / 2)
+                else:
+                    c = Point(e.dxf.insert.x, e.dxf.insert.y)
+                if any(f.contains(c) for f in self.asm_frames):
+                    if is_ins:
+                        self.asm_inserts.append(e)
+                    else:
+                        self.asm_loose += 1
+                    continue
+            for s in ss:
                 self.shapes.setdefault(s.layer, []).append(s)
         for lay in doc.layers:
             name = lay.dxf.name

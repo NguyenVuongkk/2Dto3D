@@ -1,0 +1,306 @@
+"""Lắp ghép: các block nằm trong khung chữ nhật layer 'lapghep' của file DXF.
+
+Tên block:  <Mã bản vẽ>_<Vị trí>_<Khoảng cách>
+  Vị trí : BASE (tấm nền, không cần khoảng cách) | Tren1, Tren2… (lắp lên trên) | Duoi1, Duoi2… (lắp xuống dưới)
+           | CHOT (linh kiện dạng trục)
+  Khoảng cách (mm), đo từ điểm cao nhất của mặt trước (mặt phôi chưa phay):
+    TrenN : khe hở giữa đáy nó và điểm cao nhất của linh kiện cấp N-1 ngay dưới (N=1: tấm BASE).
+    DuoiN : khe hở giữa điểm cao nhất của nó và mặt đáy linh kiện cấp N-1 ngay trên (N=1: tấm BASE).
+    CHOT  : điểm cao nhất của chốt cao hơn điểm cao nhất của BASE đúng khoảng cách này.
+Nội dung block là bản vẽ linh kiện (úp/ngửa đã chỉnh sẵn trong block); layer PHOI <dày> là chiều dày
+(với chốt là chiều dài). Vị trí XY và góc xoay lấy thẳng từ hình học đặt trong khung.
+"""
+from __future__ import annotations
+
+import copy
+import dataclasses
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+from shapely import affinity
+from shapely.geometry import Polygon
+
+from .batch import outer_plates
+from .model import Issue, JigModel, LayerInfo, _entity_shapes
+from .rules import normalize, parse_layer
+from .solid import build_solid, mesh_volume
+
+MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
+MIN_INTERFERE = 2.0       # mm³ – thể tích chạm nhau tối thiểu mới báo (bỏ sai số tạo lưới)
+
+_POS = re.compile(r"(BASE|CHOT|TREN(\d+)|DUOI(\d+))")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?|\.\d+")
+
+
+@dataclass
+class BlockName:
+    code: str
+    pos: str          # BASE | TREN | DUOI | CHOT
+    level: int
+    gap: float
+
+    @property
+    def label(self) -> str:
+        return {"BASE": "BASE", "CHOT": "CHOT"}.get(self.pos, f"{self.pos.title()}{self.level}")
+
+
+def parse_block_name(name: str) -> BlockName | None:
+    """Đọc từ phải sang trái nên mã bản vẽ có dấu '_' bên trong vẫn đúng. Sai quy tắc -> None."""
+    toks = name.split("_")
+
+    def pos_of(t):
+        m = _POS.fullmatch(normalize(t).replace(" ", ""))
+        if not m:
+            return None
+        if m.group(2):
+            return "TREN", int(m.group(2))
+        if m.group(3):
+            return "DUOI", int(m.group(3))
+        return m.group(1), 0
+
+    if len(toks) >= 2 and (r := pos_of(toks[-1])) and r[0] == "BASE":
+        return BlockName("_".join(toks[:-1]), "BASE", 0, 0.0)
+    if len(toks) >= 3 and _NUMBER.fullmatch(toks[-1].strip().replace(",", ".")):
+        r = pos_of(toks[-2])
+        if r and r[0] != "BASE" and (r[0] == "CHOT" or r[1] >= 1):
+            return BlockName("_".join(toks[:-2]), r[0], r[1], float(toks[-1].strip().replace(",", ".")))
+    return None
+
+
+@dataclass
+class AsmPart:
+    block: str
+    bn: BlockName
+    model: JigModel                # dùng chung giữa các lần chèn giống nhau
+    verts: np.ndarray              # gốc tại góc phôi (dùng chung)
+    tris: np.ndarray
+    labels: list
+    x0: float                      # góc phôi (thế giới) của lần chèn này
+    y0: float
+    plate: Polygon                 # viền phôi trong toạ độ thế giới
+    T: float
+    z0: float = 0.0
+    z1: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return f"{self.bn.code}_{self.bn.label}" if self.bn.pos != "BASE" else self.bn.code
+
+    @property
+    def volume(self) -> float:
+        return mesh_volume(self.verts, self.tris)
+
+    def world_verts(self) -> np.ndarray:
+        return self.verts + np.array([self.x0, self.y0, self.z0])
+
+
+@dataclass
+class Assembly:
+    parts: list[AsmPart] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
+
+    @property
+    def errors(self):
+        return [i for i in self.issues if i.level == "error"]
+
+    @property
+    def volume(self) -> float:
+        return sum(p.volume for p in self.parts)
+
+
+def block_model(base: JigModel, insert) -> JigModel:
+    """Mô hình riêng cho nội dung 1 block (toạ độ thế giới tại chỗ đã chèn)."""
+    m = copy.copy(base)
+    m.layers = {k: dataclasses.replace(v) for k, v in base.layers.items()}
+    m.overrides = dict(base.overrides)
+    m.plate_hint = None
+    m.shapes = {}
+    for ve in insert.virtual_entities():
+        for s in _entity_shapes(ve, insert.dxf.layer if ve.dxf.layer == "0" else None):
+            m.shapes.setdefault(s.layer, []).append(s)
+    for n in m.shapes:
+        if n not in m.layers:
+            m.layers[n] = LayerInfo(n, 7, parse_layer(n))
+    m.analyze()
+    return m
+
+
+def _transform_key(ins):
+    d = ins.dxf
+    return (d.name, round(d.get("rotation", 0.0), 6), round(d.get("xscale", 1.0), 6),
+            round(d.get("yscale", 1.0), 6), round(d.get("zscale", 1.0), 6))
+
+
+def build_assembly(base: JigModel) -> Assembly:
+    """Đọc các block trong khung 'lapghep', xếp chiều cao Z theo quy tắc, kiểm tra lỗi lắp ghép."""
+    asm = Assembly()
+    add = asm.issues.append
+    if base.asm_loose:
+        add(Issue("warning", f"Khung 'lapghep' có {base.asm_loose} đối tượng không phải block, đã bỏ qua."))
+    if not base.asm_inserts:
+        add(Issue("error", "Khung 'lapghep' trống: không có block nào."))
+        return asm
+
+    cache: dict = {}
+    for ins in base.asm_inserts:
+        name = ins.dxf.name
+        bn = parse_block_name(name)
+        if bn is None:
+            add(Issue("error", f"Block '{name}': tên không đúng quy tắc (Mã_ViTri_KhoangCach, ví dụ "
+                               "'A01_Tren1_0'; tấm nền 'A01_BASE'; chốt 'A02_CHOT_5')."))
+            continue
+        key = _transform_key(ins)
+        hit = cache.get(key)
+        ix, iy = ins.dxf.insert.x, ins.dxf.insert.y
+        if hit is None:
+            m = block_model(base, ins)
+            if m.plate is None:
+                add(Issue("error", f"Block '{name}': không có viền phôi (layer 'PHOI <dày>') nên không dựng được."))
+                continue
+            if len(outer_plates(m)) > 1:
+                add(Issue("error", f"Block '{name}': có nhiều viền phôi, mỗi block chỉ được 1 linh kiện."))
+                continue
+            if m.errors:
+                add(Issue("warning", f"Block '{name}': bản vẽ còn {len(m.errors)} lỗi "
+                                     "(xem khi xuất hàng loạt linh kiện), các nét lỗi bị bỏ qua."))
+            v, t, lab = build_solid(m)
+            x0, y0, _, _ = m.plate.bounds
+            hit = cache[key] = (m, v, t, lab, ix, iy, x0, y0)
+        m, v, t, lab, ix0, iy0, x0, y0 = hit
+        dx, dy = ix - ix0, iy - iy0
+        plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
+        asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness)))
+
+    bases = [p for p in asm.parts if p.bn.pos == "BASE"]
+    if not bases:
+        add(Issue("error", "Thiếu tấm BASE trong khung lắp ghép."))
+        return asm
+    base_part = bases[0]
+    if len(bases) > 1:
+        add(Issue("error", f"Có {len(bases)} block BASE, chỉ cần đúng 1 (lấy '{base_part.block}')."))
+        asm.parts = [p for p in asm.parts if p.bn.pos != "BASE" or p is base_part]
+    base_part.z0, base_part.z1 = 0.0, base_part.T
+
+    for side in ("TREN", "DUOI"):
+        groups: dict[int, list[AsmPart]] = {}
+        for p in asm.parts:
+            if p.bn.pos == side:
+                groups.setdefault(p.bn.level, []).append(p)
+        placed: dict[int, list[AsmPart]] = {0: [base_part]}
+        for lv in sorted(groups):
+            below = max((k for k in placed if k < lv), default=0)
+            if below != lv - 1:
+                add(Issue("warning", f"Có {side.title()}{lv} nhưng thiếu {side.title()}{lv - 1}: "
+                                     "xếp tạm lên cấp thấp nhất hiện có."))
+            for p in groups[lv]:
+                sup = [q for q in placed[below] if q.plate.intersection(p.plate).area > MIN_OVERLAP]
+                if not sup:
+                    add(Issue("error", f"'{p.block}' ({side.title()}{lv}) không chồng lên linh kiện nào "
+                                       "ở cấp dưới -> lơ lửng, xếp tạm lên cấp đó."))
+                    sup = placed[below]
+                if side == "TREN":
+                    p.z0 = max(q.z1 for q in sup) + p.bn.gap
+                    p.z1 = p.z0 + p.T
+                else:
+                    p.z1 = min(q.z0 for q in sup) - p.bn.gap
+                    p.z0 = p.z1 - p.T
+            placed[lv] = groups[lv]
+    for p in asm.parts:
+        if p.bn.pos == "CHOT":
+            p.z1 = base_part.z1 + p.bn.gap
+            p.z0 = p.z1 - p.T
+    _check_interference(asm)
+    return asm
+
+
+def _manifold(p: AsmPart):
+    from manifold3d import Manifold, Mesh
+    return Manifold(Mesh(vert_properties=p.world_verts().astype(np.float32),
+                         tri_verts=np.asarray(p.tris, dtype=np.uint32)))
+
+
+def _check_interference(asm: Assembly):
+    boxes = []
+    for p in asm.parts:
+        x0, y0, x1, y1 = p.plate.bounds
+        boxes.append((x0, y0, p.z0, x1, y1, p.z1))
+    man: dict[int, object] = {}
+    for i, a in enumerate(asm.parts):
+        for j in range(i + 1, len(asm.parts)):
+            b = asm.parts[j]
+            A, B = boxes[i], boxes[j]
+            if any(A[k] >= B[k + 3] - 1e-6 or B[k] >= A[k + 3] - 1e-6 for k in range(3)):
+                continue
+            try:
+                for k, p in ((i, a), (j, b)):
+                    if k not in man:
+                        man[k] = _manifold(p)
+                v = (man[i] ^ man[j]).volume()
+            except Exception:
+                continue
+            if v > MIN_INTERFERE:
+                asm.issues.append(Issue("error", f"'{a.block}' và '{b.block}' chạm nhau "
+                                                 f"(thể tích chồng {v:.1f} mm³)."))
+    order = {"error": 0, "warning": 1, "info": 2}
+    asm.issues.sort(key=lambda i: order[i.level])
+
+
+# ------------------------------------------------------------------------------ STEP
+def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
+    """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí. Trả về thể tích (mm³)."""
+    from .step import _fn, _occ, build_step_shape, save_step, shape_volume
+    o = _occ()
+    gp, BB = o["gp"], o["BRepBuilderAPI"]
+    cache: dict[int, object] = {}
+    items = []
+    for p in asm.parts:
+        if id(p.model) not in cache:
+            cache[id(p.model)] = build_step_shape(p.model)
+        tr = gp.gp_Trsf()
+        tr.SetTranslation(gp.gp_Vec(float(p.x0), float(p.y0), float(p.z0)))
+        items.append((BB.BRepBuilderAPI_Transform(cache[id(p.model)], tr, True).Shape(), p.name))
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+    comp = TopoDS_Compound()
+    bb = BRep_Builder()
+    bb.MakeCompound(comp)
+    for sh, _ in items:
+        bb.Add(comp, sh)
+    vol = shape_volume(comp)
+    try:
+        _write_named(path, items, name, _fn)
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        save_step(path, comp, name)      # không có tên từng chi tiết nhưng vẫn đúng vị trí
+    return vol
+
+
+def _write_named(path, items, name, _fn):
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.Interface import Interface_Static
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.STEPControl import STEPControl_AsIs
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFApp import XCAFApp_Application
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+    _fn(Interface_Static, "SetCVal")("write.step.unit", "MM")
+    app = _fn(XCAFApp_Application, "GetApplication")()
+    doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
+    app.InitDocument(doc)
+    st = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main())
+    top = st.NewShape()
+    _fn(TDataStd_Name, "Set")(top, TCollection_ExtendedString(name))
+    for sh, nm in items:
+        lab = st.AddShape(sh, False)
+        _fn(TDataStd_Name, "Set")(lab, TCollection_ExtendedString(nm))
+        st.AddComponent(top, lab, TopLoc_Location())
+    st.UpdateAssemblies()
+    w = STEPCAFControl_Writer()
+    w.Transfer(doc, STEPControl_AsIs)
+    if w.Write(path) != IFSelect_RetDone:
+        raise RuntimeError("Ghi file STEP thất bại")

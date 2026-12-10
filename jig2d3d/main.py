@@ -53,6 +53,22 @@ def selftest() -> int:
     for pt in parts:
         export_part_step(part_model(mb, pt), os.path.join(os.path.dirname(fn), pt.name + ".step"), pt.name)
     print("BATCH OK", [pt.name for pt in parts])
+    # lắp ghép: 2 block trong khung 'lapghep'
+    from jig2d3d.core.assembly import build_assembly, save_assembly_step
+    d2 = ezdxf.new()
+    for nm, th in (("T_BASE", 10), ("T_Tren1_0", 5)):
+        b = d2.blocks.new(nm)
+        b.add_lwpolyline([(0, 0), (50, 0), (50, 50), (0, 50)], close=True, dxfattribs={"layer": f"PHOI {th}"})
+    m2 = d2.modelspace()
+    m2.add_lwpolyline([(0, 0), (200, 0), (200, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m2.add_blockref("T_BASE", (10, 10))
+    m2.add_blockref("T_Tren1_0", (20, 20))
+    fn3 = os.path.join(os.path.dirname(fn), "asm.dxf")
+    d2.saveas(fn3)
+    asm = build_assembly(JigModel(fn3))
+    assert len(asm.parts) == 2 and not asm.errors and abs(asm.parts[1].z0 - 10) < 1e-9, asm.issues
+    save_assembly_step(asm, os.path.join(os.path.dirname(fn), "asm.step"))
+    print("ASSEMBLY OK")
     import pyvista  # noqa: F401  (kiểm tra VTK đóng gói đủ)
     import pyvistaqt  # noqa: F401
     ok = len(t) > 0 and m.thickness == 6

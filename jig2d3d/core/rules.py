@@ -13,6 +13,7 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   V90 sau 1.0       : như trên, dao 90°, mặt trước
   DAO VAT C0.2      : đảo/chốt giữ lại (đỉnh = mặt phôi), vát đỉnh C0.2
   LASER / 刻字       : khắc laser (chỉ hiển thị)
+  lapghep           : khung chữ nhật chứa các block lắp ghép (xem core/assembly.py)
   Còn lại           : bỏ qua (khung, kích thước, ghi chú...)
 """
 from __future__ import annotations
@@ -32,6 +33,7 @@ KINDS = {
     "VTOOL": "Dao vát (đường dao)",
     "DAO": "Đảo / chốt",
     "LASER": "Khắc laser",
+    "LAPGHEP": "Khung lắp ghép",
     "IGNORE": "Bỏ qua",
 }
 CUT_KINDS = ("F", "B", "THR")
@@ -99,6 +101,8 @@ def parse_layer(name: str) -> LayerRule:
     n = normalize(name)
     if "刻字" in name or re.match(r"^(LASER|KHAC)", n):
         return LayerRule("LASER")
+    if re.match(r"^LAP\s*GHEP\b", n):
+        return LayerRule("LAPGHEP")
     m = re.match(rf"^PHOI\b\s*({_NUM})?", n)
     if m:
         return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)

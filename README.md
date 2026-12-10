@@ -33,6 +33,34 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   xếp từ trên xuống dưới, trái sang phải. Có thể sửa tên ngay trong ô ở hộp thoại; tên trùng tự thêm `_2`, `_3`.
 - Chữ nằm trong viền phôi (vd chữ khắc laser) không dùng làm tên.
 
+## Lắp ghép các linh kiện (khung `lapghep`)
+Gộp thêm vào cùng file DXF một **khung chữ nhật** vẽ trên layer `lapghep` (không phân biệt hoa/thường, dấu). Trong
+khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = bản vẽ linh kiện, có layer `PHOI <dày>` và
+các layer gia công như bình thường). Úp/ngửa linh kiện thì bạn chỉnh ngay trong nội dung block. Vị trí XY và góc xoay lấy
+từ chỗ block được đặt trong khung (không cần quy ước điểm gốc). Phần trong khung không bị đếm là linh kiện riêng khi xuất hàng loạt.
+
+**Tên block**: `MãBảnVẽ_ViTri_KhoảngCách` (đọc từ phải sang trái nên mã có dấu `_` vẫn được; dùng dấu chấm cho số thập phân)
+
+| Vị trí | Ý nghĩa | Khoảng cách (mm) |
+|---|---|---|
+| `BASE` | tấm nền, đáy ở z = 0 | không cần ghi (`A01_BASE`) |
+| `Tren1`, `Tren2`… | lắp lên trên; số càng lớn càng xa tấm nền | khe hở từ đáy nó đến **điểm cao nhất mặt trước** của linh kiện cấp dưới (hốc đã phay không tính). `0` = sát |
+| `Duoi1`, `Duoi2`… | lắp xuống dưới | khe hở từ điểm cao nhất của nó đến mặt đáy linh kiện cấp trên (cấp 1: đáy tấm nền) |
+| `CHOT` | linh kiện dạng trục, thẳng đứng; `PHOI <dài>` là chiều dài, viền ngoài là tiết diện (vd hình tròn) | đầu chốt cao hơn điểm cao nhất của tấm nền đúng khoảng cách này (`P1_CHOT_5`) |
+
+Ví dụ: base dày 10; `Tren1_0` dày 5 nằm ở z 10→15, `Tren1_2` ở 12→17; `Tren2_0` dày 3 ngồi lên Tren1 chồng lên nó: 15→18;
+`Duoi1_0` dày 4: -4→0; `Duoi2_0` dày 2: -6→-4.
+
+Linh kiện cấp N ngồi lên các linh kiện cấp N-1 **chồng lên nó trên mặt phẳng XY**; không chồng lên cái nào thì báo lỗi "lơ lửng".
+Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc, thiếu cấp
+dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
+> 2 mm³; chốt qua lỗ thông `THR` thì không tính).
+
+Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Hộp thoại xem trước có thêm thẻ **BỘ LẮP GHÉP** (ảnh
+mặt trước | mặt sau, khối lượng cả bộ, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **nổ** theo trục Z. Bấm
+Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
+tròn thật, không có phần vát V).
+
 ## Xem lỗi trên 3D, khối lượng
 - Bản vẽ 2D giữ nguyên như file DXF, không vẽ thêm gì.
 - Bấm một dòng cảnh báo → chuyển sang tab 3D, **mũi tên đỏ** gắn cố định trên mô hình chỉ vào vị trí lỗi

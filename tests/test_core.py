@@ -587,3 +587,133 @@ def test_batch_name_helpers():
     assert safe_name('  a<b>:c/d\\e|f?g*h"  ') == "a b c d e f g h"
     assert safe_name("") == "" and safe_name("...") == ""
     assert unique_names(["A", "a", "B", "A"]) == ["A", "a_2", "B", "A_3"]
+
+
+def _asm_doc(pin_hole_in_tren1=True, extra=None):
+    """Khung lắp ghép: base dày 10; Tren1 dày 5 (khe 0) + Tren1 khe 2; Tren2 dày 3; Duoi1 dày 4; Duoi2 dày 2; chốt dài 10."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+
+    def blk(name, T, w, h, holes=()):
+        b = doc.blocks.new(name)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True, dxfattribs={"layer": f"PHOI {T}"})
+        for x, y in holes:
+            b.add_circle((x, y), 3, dxfattribs={"layer": "THR"})
+
+    blk("A01_BASE", 10, 100, 80, holes=[(20, 30)])         # lỗ ở (30, 550)
+    blk("A02_Tren1_0", 5, 60, 60, holes=[(10, 10)] if pin_hole_in_tren1 else [])
+    blk("A03_Tren1_2", 5, 30, 30)
+    blk("A04_Tren2_0", 3, 40, 40)
+    blk("A05_Duoi1_0", 4, 50, 50)
+    blk("A06_Duoi2_0", 2, 40, 40)
+    b = doc.blocks.new("P1_CHOT_5")
+    b.add_circle((0, 0), 2.5, dxfattribs={"layer": "PHOI 10"})
+    msp.add_lwpolyline([(0, 500), (400, 500), (400, 700), (0, 700)], close=True, dxfattribs={"layer": "lapghep"})
+    ins = lambda n, x, y, **k: msp.add_blockref(n, (x, y), dxfattribs=k)  # noqa: E731
+    ins("A01_BASE", 10, 520)
+    ins("A02_Tren1_0", 20, 540)          # lỗ Tren1 cũng ở (30, 550)
+    ins("A03_Tren1_2", 80, 540)
+    ins("A04_Tren2_0", 30, 550)
+    ins("A05_Duoi1_0", 20, 530)
+    ins("A06_Duoi2_0", 25, 535)
+    ins("P1_CHOT_5", 30, 550)            # chốt đi qua lỗ base và lỗ Tren1
+    if extra:
+        extra(msp, ins)
+    return doc
+
+
+def _asm(tmp_path, doc):
+    p = tmp_path / "asm.dxf"
+    doc.saveas(p)
+    return JigModel(str(p))
+
+
+def test_parse_block_name():
+    from jig2d3d.core.assembly import parse_block_name as pb
+    r = pb("A_B_Tren1_0")
+    assert (r.code, r.pos, r.level, r.gap) == ("A_B", "TREN", 1, 0.0)       # mã có dấu '_' vẫn đúng
+    r = pb("X_Trên2_1.5")
+    assert (r.pos, r.level, r.gap) == ("TREN", 2, 1.5)
+    assert pb("Y_DUOI1_0").pos == "DUOI" and pb("P_chot_5").gap == 5.0
+    assert pb("A01_BASE").pos == "BASE" and pb("A01_BASE").gap == 0
+    assert pb("bad") is None and pb("A_Tren1") is None and pb("Z_Tren0_1") is None
+
+
+def test_assembly_stacking_heights(tmp_path):
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.batch import find_parts
+    m = _asm(tmp_path, _asm_doc())
+    assert len(m.asm_inserts) == 7 and len(find_parts(m)) == 0      # trong khung -> không phải linh kiện thường
+    a = build_assembly(m)
+    z = {p.block: (round(p.z0, 3), round(p.z1, 3)) for p in a.parts}
+    assert z["A01_BASE"] == (0, 10)
+    assert z["A02_Tren1_0"] == (10, 15)
+    assert z["A03_Tren1_2"] == (12, 17)             # khe 2 từ điểm cao nhất của base
+    assert z["A04_Tren2_0"] == (15, 18)             # ngồi lên Tren1 chồng lên nó
+    assert z["A05_Duoi1_0"] == (-4, 0)
+    assert z["A06_Duoi2_0"] == (-6, -4)
+    assert z["P1_CHOT_5"] == (5, 15)                # chốt dài 10, đầu chốt cao hơn base 5
+    assert not a.errors, [i.message for i in a.issues]
+    assert np.isclose(a.volume, sum(p.volume for p in a.parts))
+
+
+def test_assembly_pin_hits_plate_without_hole(tmp_path):
+    from jig2d3d.core.assembly import build_assembly
+    a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))
+    hit = [i.message for i in a.errors if "chạm nhau" in i.message]
+    assert len(hit) == 1 and "P1_CHOT_5" in hit[0] and "A02_Tren1_0" in hit[0]
+
+
+def test_assembly_rotation_reuse_and_errors(tmp_path):
+    from jig2d3d.core.assembly import build_assembly
+
+    def extra(msp, ins):
+        ins("A03_Tren1_2", 300, 600, rotation=90)       # cùng block chèn xoay 90°
+        ins("A03_Tren1_2", 200, 545)                     # cùng block, không xoay: dùng lại lần dựng đầu
+        ins("Ten_sai", 350, 650)                         # tên block sai quy tắc
+        ins("A07_Tren3_0", 150, 650)                     # Tren3 không chồng lên linh kiện nào ở cấp dưới
+        msp.add_circle((200, 600), 5, dxfattribs={"layer": "F2"})   # đối tượng không phải block trong khung
+        doc = msp.doc
+        for nm in ("A07_Tren3_0", "Ten_sai"):
+            b = doc.blocks.new(nm)
+            b.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True, dxfattribs={"layer": "PHOI 2"})
+    m = _asm(tmp_path, _asm_doc(extra=extra))
+    assert m.asm_loose == 1
+    a = build_assembly(m)
+    t1 = [p for p in a.parts if p.block == "A03_Tren1_2"]
+    assert len(t1) == 3 and t1[0].model is t1[2].model and t1[0].model is not t1[1].model
+    assert np.allclose(t1[2].plate.bounds, [200, 545, 230, 575])     # dời theo điểm chèn
+    assert np.allclose(t1[1].plate.bounds, [270, 600, 300, 630])     # 30x30 xoay 90° quanh điểm chèn (300, 600)
+    msgs = [i.message for i in a.issues]
+    assert any("Ten_sai" in x and "không đúng quy tắc" in x for x in msgs)
+    assert any("lơ lửng" in x and "A07_Tren3_0" in x for x in msgs)
+    assert any("không phải block" in x for x in msgs)
+
+
+def test_assembly_missing_base(tmp_path):
+    from jig2d3d.core.assembly import build_assembly
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    b = doc.blocks.new("A_Tren1_0")
+    b.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True, dxfattribs={"layer": "PHOI 2"})
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 100), (0, 100)], close=True, dxfattribs={"layer": "LAPGHEP"})
+    msp.add_blockref("A_Tren1_0", (20, 20))
+    a = build_assembly(_asm(tmp_path, doc))
+    assert any("Thiếu tấm BASE" in i.message for i in a.errors)
+
+
+def test_assembly_step_and_i18n(tmp_path):
+    from jig2d3d.core.assembly import build_assembly, save_assembly_step
+    from jig2d3d import i18n
+    a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))
+    out = tmp_path / "asm.step"
+    vol = save_assembly_step(a, str(out), "BO")
+    txt = out.read_text(errors="ignore")
+    assert np.isclose(vol, a.volume, rtol=2e-3)                      # STEP chính xác ≈ lưới
+    assert all(f"PRODUCT('{n}'" in txt for n in ("A01", "A02_Tren1", "A05_Duoi1", "P1_CHOT"))
+    i18n.set_lang("zh")
+    try:
+        assert all(not re.search("[ạảấầẩậắằẳặẹẻẽếềểễệịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ]", i18n.tr(i.message))
+                   for i in a.issues)
+    finally:
+        i18n.set_lang("vi")
