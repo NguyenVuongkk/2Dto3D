@@ -52,6 +52,25 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float)
             continue
         cloud = [(*(p + n * s), z) for p in (a, b) for s, z in prof]
         out.append(Manifold.hull_points(np.array(cloud)))
+    # lấp khe hình nêm giữa 2 đoạn liền nhau (cung tròn chia đoạn, C lớn so với bán kính
+    # thì khe lớn, để lại các nêm vật liệu chưa vát): quạt pháp tuyến quanh đỉnh chung
+    closed = len(pts) > 2 and np.allclose(pts[0], pts[-1])
+    nseg = len(normals)
+    for i in range(nseg if closed else nseg - 1):
+        n1, n2 = normals[i], normals[(i + 1) % nseg]
+        if n1 is None or n2 is None:
+            continue
+        ang = np.arctan2(n1[0] * n2[1] - n1[1] * n2[0], float(n1 @ n2))
+        if abs(ang) < 1e-6:
+            continue
+        p = pts[i + 1]
+        k = max(1, int(np.ceil(abs(ang) / np.radians(10))))
+        cloud = []
+        for t in np.linspace(0, ang, k + 1):
+            c_, s_ = np.cos(t), np.sin(t)
+            nn = np.array([c_ * n1[0] - s_ * n1[1], s_ * n1[0] + c_ * n1[1]])
+            cloud += [(*(p + nn * s), z) for s, z in prof]
+        out.append(Manifold.hull_points(np.array(cloud)))
     return out
 
 

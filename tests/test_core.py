@@ -405,3 +405,23 @@ def test_step_to_back_chamfer_thickness(tmp_path):
                    for i in m.issues if "vát" in i.message)
     finally:
         i18n.set_lang("vi")
+
+
+@pytest.mark.parametrize("side,vat", [("F", "VAT 2.3+C1"), ("B", "VAT 2.3+C1 BOT")])
+def test_chamfer_in_step_on_small_hole(tmp_path, side, vat):
+    """Vát C1 trên lỗ R2 nằm trong bậc: không còn nêm vật liệu sót giữa các đoạn cung."""
+    def make(with_vat):
+        doc = ezdxf.new()
+        doc.header["$INSUNITS"] = 4
+        msp = doc.modelspace()
+        rect(msp, "PHOI 5", 0, 0, 100, 100)
+        rect(msp, f"{side}2.3", 20, 20, 40, 40)
+        msp.add_circle((40, 40), 2, dxfattribs={"layer": f"{side}4.4"})
+        if with_vat:
+            msp.add_circle((40, 40), 2, dxfattribs={"layer": vat})
+        p = tmp_path / f"v{int(with_vat)}.dxf"
+        doc.saveas(p)
+        v, t, _ = build_solid(JigModel(str(p)))
+        return _vol(v, t)
+    expect = 0.5 * 2 * np.pi * (2 + 1 / 3)      # tam giác C1 quay quanh tâm lỗ
+    assert abs((make(False) - make(True)) - expect) / expect < 0.01
