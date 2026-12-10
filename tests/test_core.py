@@ -425,3 +425,28 @@ def test_chamfer_in_step_on_small_hole(tmp_path, side, vat):
         return _vol(v, t)
     expect = 0.5 * 2 * np.pi * (2 + 1 / 3)      # tam giác C1 quay quanh tâm lỗ
     assert abs((make(False) - make(True)) - expect) / expect < 0.01
+
+
+def test_vat_layer_bot_first_and_auto_edge_depth(tmp_path):
+    """'BOT vat C1' cũng là vát mặt sau; nét vát nằm trong hốc B2 không ghi độ sâu -> tự lấy mép ở 2."""
+    r = parse_layer("BOT vat C2.8")
+    assert (r.kind, r.chamfer, r.side) == ("VAT", 2.8, "B")
+
+    def make(with_vat):
+        doc = ezdxf.new()
+        doc.header["$INSUNITS"] = 4
+        msp = doc.modelspace()
+        rect(msp, "PHOI 7", 0, 0, 100, 100)
+        rect(msp, "B2.0", 20, 20, 40, 40)
+        for c in ((40, 40), (80, 80)):              # 1 lỗ trong hốc B2, 1 lỗ ở mặt phôi
+            msp.add_circle(c, 3, dxfattribs={"layer": "THR"})
+            if with_vat:
+                msp.add_circle(c, 3, dxfattribs={"layer": "BOT vat C1"})
+        p = tmp_path / f"a{int(with_vat)}.dxf"
+        doc.saveas(p)
+        m = JigModel(str(p))
+        assert not any("không nằm trên mép" in i.message for i in m.issues)
+        v, t, _ = build_solid(m)
+        return _vol(v, t)
+    expect = 2 * 0.5 * 2 * np.pi * (3 + 1 / 3)
+    assert abs((make(False) - make(True)) - expect) / expect < 0.01

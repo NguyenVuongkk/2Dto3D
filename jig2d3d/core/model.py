@@ -1,7 +1,7 @@
 """Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import ezdxf
 import numpy as np
@@ -624,9 +624,15 @@ class JigModel:
                 out.append((n, r.side, np.radians(r.angle / 2), r.depth, MultiLineString(ls)))
         for n in self.layers_of("VAT"):
             r = self.rule(n)
-            ls = [pts for pts in self.open_paths.get(n, []) if len(pts) > 1]
-            if r.chamfer and ls:
-                out.append((n, r.side, np.pi / 4, r.offset + r.chamfer, MultiLineString(ls)))
+            if not r.chamfer:
+                continue
+            by_off: dict[float, list] = {}     # nhóm nét theo độ sâu mép (tự nhận theo từng nét)
+            for pts in self.open_paths.get(n, []):
+                if len(pts) > 1:
+                    pr = path_rule(self, pts, r) or r
+                    by_off.setdefault(pr.offset, []).append(pts)
+            for off, ls in by_off.items():
+                out.append((n, r.side, np.pi / 4, off + r.chamfer, MultiLineString(ls)))
         return out
 
     def _check_step_chamfer(self, T):
@@ -688,7 +694,7 @@ class JigModel:
                 self.issues.append(Issue("error", f"Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", n))
                 continue
             for pts in self.open_paths.get(n, []):
-                if chamfer_sides(self, pts, r) is None:
+                if path_rule(self, pts, r) is None:
                     self.issues.append(Issue("warning", f"Layer '{n}': nét vát không nằm trên mép phay nào "
                                                         "-> bỏ qua khi dựng 3D.", n, tuple(pts[0]), [pts]))
 
@@ -770,6 +776,35 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
         else:
             normals.append(None)
     return normals if ok else None
+
+
+def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | None:
+    """Quy tắc vát áp cho 1 nét. Tên layer không ghi độ sâu mép (vd 'VAT C2.8 BOT') mà nét nằm
+    trong hốc cùng mặt (mép thấp hơn mặt phôi) -> tự lấy độ sâu mép từ phía vật liệu.
+    Trả về None nếu nét không nằm trên mép phay nào."""
+    if chamfer_sides(model, pts, rule) is not None:
+        return rule
+    if rule.offset:
+        return None          # đã ghi rõ độ sâu mép -> không đoán
+    eps = 0.05
+    count: dict[float, int] = {}
+    for a, b in zip(pts[:-1], pts[1:]):
+        d = b - a
+        L = np.linalg.norm(d)
+        if L < 1e-9:
+            continue
+        nrm = np.array([-d[1], d[0]]) / L
+        m = (a + b) / 2
+        dl = model.depth_at(*(m + nrm * eps), rule.side)
+        dr = model.depth_at(*(m - nrm * eps), rule.side)
+        lo = min(dl, dr)
+        if abs(dl - dr) > 1e-6 and 1e-6 < lo < float("inf"):
+            k = round(lo, 4)
+            count[k] = count.get(k, 0) + 1
+    if not count:
+        return None
+    r2 = replace(rule, offset=max(count, key=count.get), notes=[])
+    return r2 if chamfer_sides(model, pts, r2) is not None else None
 
 
 def nested_region(polys: list[Polygon]):

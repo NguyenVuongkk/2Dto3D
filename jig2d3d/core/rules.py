@@ -113,7 +113,7 @@ def parse_layer(name: str) -> LayerRule:
         c = _C.search(n)
         return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,
                          side="B" if "BOT" in n else "F")
-    if re.match(r"^VAT\b", n):
+    if re.match(r"^VAT\b", n) or (re.match(r"^(BOT|TOP)\b", n) and re.search(r"\bVAT\b", n)):
         side = "B" if "BOT" in n else "F"
         m2 = _OFF_C.search(n)
         if m2:

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .model import JigModel, nest_groups
+from .model import JigModel, nest_groups, path_rule
+from .rules import LayerRule
 
 TOL_EDGE = 0.02
 
@@ -195,16 +196,18 @@ def _chamfers(o, model: JigModel, shape):
         r = model.rule(n)
         if not r.chamfer:
             continue
-        z0 = T - r.offset if r.side == "F" else r.offset
         for pts in model.open_paths.get(n, []):
-            specs.append((pts, z0, r.chamfer))
+            pr = path_rule(model, pts, r) or r
+            specs.append((pts, T - pr.offset if r.side == "F" else pr.offset, r.chamfer))
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
             continue
-        z0 = T if r.side == "F" else 0.0
+        rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
-            specs.append((np.array(p.exterior.coords), z0, r.chamfer))
+            pts = np.array(p.exterior.coords)
+            pr = path_rule(model, pts, rr) or rr
+            specs.append((pts, T - pr.offset if r.side == "F" else pr.offset, r.chamfer))
     if not specs:
         return shape, 0, 0
 

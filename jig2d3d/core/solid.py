@@ -5,7 +5,7 @@ import numpy as np
 from manifold3d import CrossSection, Manifold, OpType
 from shapely.geometry.polygon import orient
 
-from .model import JigModel, _polys, chamfer_sides
+from .model import JigModel, _polys, chamfer_sides, path_rule
 from .rules import LayerRule
 
 EPS = 0.02
@@ -35,6 +35,9 @@ def _prism(geom, z0, z1) -> Manifold:
 def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float):
     c = rule.chamfer or 0
     if c <= 0:
+        return []
+    rule = path_rule(model, pts, rule)
+    if rule is None:
         return []
     normals = chamfer_sides(model, pts, rule)
     if normals is None:

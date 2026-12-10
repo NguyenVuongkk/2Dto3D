@@ -30,7 +30,7 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 | `THR` | Phay thủng |
 | `VAT C1` | Vát C1 mặt trước, phía trong phần phay thủng / hạ bậc |
 | `VAT 0.5+C1` | Vát C1, mép vát thấp hơn mặt phôi 0.5 |
-| `VAT C1 BOT` | Vát mặt sau |
+| `VAT C1 BOT` | Vát mặt sau (`BOT VAT C1` cũng được). Nét vát nằm trong hốc cùng mặt mà không ghi độ sâu mép thì tự lấy độ sâu hốc làm mép vát |
 | `BOT V120 sau 3.0` | Đường **tâm dao vát** 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau. Dao chạy theo đường, không cần trùng mép lỗ. `V90`, `VAT120` cũng được; không ghi `BOT` = mặt trước |
 | `DAO VAT C0.2` | Đảo / chốt giữ lại, đỉnh vát C0.2 |
 | `LASER`, `刻字` | Khắc laser (chỉ hiển thị) |
