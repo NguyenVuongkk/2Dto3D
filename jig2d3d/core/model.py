@@ -62,6 +62,11 @@ def _to_xy(vs) -> np.ndarray:
     return np.array([(v.x, v.y) for v in vs], dtype=float)
 
 
+def _is_frame_insert(e) -> bool:
+    """INSERT của block có tên 'lapghep' (người dùng đặt cả khung thành 1 block)."""
+    return e.dxftype() == "INSERT" and parse_layer(e.dxf.name).kind == "LAPGHEP"
+
+
 def _entity_shapes(e, layer_override: str | None = None):
     t = e.dxftype()
     if t == "INSERT":
@@ -212,8 +217,9 @@ class JigModel:
         self.asm_frames: list[Polygon] = []
         self.asm_inserts: list = []     # block nằm trong khung -> bộ lắp ghép, không đọc như linh kiện thường
         self.asm_loose = 0              # đối tượng không phải block nằm trong khung (bị bỏ qua)
+        frame_ins = [e for e, _ in per if _is_frame_insert(e)]     # block đặt tên 'lapghep' chứa khung
         for e, ss in per:
-            if e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP":
+            if (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP") or e in frame_ins:
                 for s in ss:
                     if s.closed and len(s.pts) >= 4:
                         p = Polygon(s.pts)
@@ -221,6 +227,8 @@ class JigModel:
                             self.asm_frames.append(p)
         for e, ss in per:
             totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
+            if e in frame_ins:
+                continue                # chính khối khung: không đọc như linh kiện
             is_ins = e.dxftype() == "INSERT"
             if self.asm_frames and (is_ins or parse_layer(e.dxf.layer).kind != "LAPGHEP") and (is_ins or ss):
                 if ss:

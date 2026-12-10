@@ -628,6 +628,21 @@ def _asm(tmp_path, doc):
     return JigModel(str(p))
 
 
+def test_frame_as_block_named_lapghep(tmp_path):
+    """Khung đặt thành 1 block tên 'lapghep' (nét bên trong layer bất kỳ) vẫn được nhận."""
+    doc = _asm_doc()
+    msp = doc.modelspace()
+    for e in list(msp):
+        if e.dxftype() == "LWPOLYLINE":
+            msp.delete_entity(e)
+    fb = doc.blocks.new("lapghep")
+    fb.add_lwpolyline([(0, 500), (400, 500), (400, 700), (0, 700)], close=True, dxfattribs={"layer": "3"})
+    msp.add_blockref("lapghep", (0, 0), dxfattribs={"layer": "3"})
+    m = _asm(tmp_path, doc)
+    assert len(m.asm_frames) == 1
+    assert len(m.asm_inserts) == 7      # khối khung không bị đếm là linh kiện
+
+
 def test_parse_block_name():
     from jig2d3d.core.assembly import parse_block_name as pb
     r = pb("A_B_Tren1_0")
