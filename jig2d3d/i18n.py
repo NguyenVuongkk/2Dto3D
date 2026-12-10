@@ -27,6 +27,12 @@ ZH = {
     # --- thanh công cụ
     "Mở DXF": "打开 DXF",
     "Tải lại": "重新加载",
+    "Làm mới": "重置",
+    "Đưa phần mềm về trạng thái ban đầu như khi vừa mở (xoá bản vẽ, chỉnh sửa layer, mô hình 3D)":
+        "将软件恢复到刚打开时的初始状态（清除图纸、图层修改和 3D 模型）",
+    "Đưa phần mềm về trạng thái ban đầu?\nBản vẽ, các chỉnh sửa layer và mô hình 3D hiện tại sẽ bị xoá.":
+        "将软件恢复到初始状态？\n当前图纸、图层修改和 3D 模型将被清除。",
+    "Đang dựng 3D / xuất STEP, chờ xong rồi thử lại.": "正在生成 3D / 导出 STEP，请等待完成后再试。",
     "XUẤT 3D": "生成 3D",
     "Lưu STEP": "保存 STEP",
     "Lưu STL": "保存 STL",

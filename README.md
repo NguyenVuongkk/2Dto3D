@@ -57,7 +57,7 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 - Nét vát không nằm trên mép phay nào.
 
 ## Sử dụng
-1. **Mở DXF** (Ctrl+O hoặc kéo thả). Bảng layer bên trái hiện loại và độ sâu đã nhận dạng. Có thể đổi loại hoặc sửa giá trị trực tiếp.
+1. **Mở DXF** (Ctrl+O hoặc kéo thả). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái hiện loại và độ sâu đã nhận dạng. Có thể đổi loại hoặc sửa giá trị trực tiếp.
 2. Xem danh sách lỗi; click vào một dòng để phóng tới vị trí lỗi trên bản vẽ.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau và độ dày còn lại tại điểm đó.

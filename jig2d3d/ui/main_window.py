@@ -45,6 +45,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_reload = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_BrowserReload), "", self.reload)
         self.tx.add(self.act_reload.setText, "Tải lại")
         self.act_reload.setShortcut("F5")
+        self.act_reset = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogResetButton), "", self.reset)
+        self.tx.add(self.act_reset.setText, "Làm mới")
+        self.tx.add(self.act_reset.setToolTip,
+                    "Đưa phần mềm về trạng thái ban đầu như khi vừa mở (xoá bản vẽ, chỉnh sửa layer, mô hình 3D)")
+        self.act_reset.setShortcut("Ctrl+R")
         tb.addSeparator()
         self.act_3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_MediaPlay), "", self.make_3d)
         self.tx.add(self.act_3d.setText, "XUẤT 3D")
@@ -225,7 +230,48 @@ class MainWindow(QtWidgets.QMainWindow):
             ov = self.model.overrides
             self.open_file(self.model.path, overrides=ov)
 
+    def _busy(self) -> bool:
+        """Đang dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
+        if self._step_job is not None or getattr(self, "_solid_job", None) is not None:
+            self.statusBar().showMessage(tr("Đang dựng 3D / xuất STEP, chờ xong rồi thử lại."))
+            return True
+        return False
+
+    def reset(self):
+        """Nút Làm mới: về trạng thái như khi vừa mở phần mềm."""
+        if self._busy():
+            return
+        if self.model and not self._ask(tr("Đưa phần mềm về trạng thái ban đầu?\n"
+                                            "Bản vẽ, các chỉnh sửa layer và mô hình 3D hiện tại sẽ bị xoá.")):
+            return
+        self._clear_state()
+
+    def _clear_state(self):
+        """Xoá sạch file đang mở (bảng layer, cảnh báo, 2D, 3D) -> như lúc vừa khởi động."""
+        self.model = None
+        self.solid = None
+        self._spot = (-1, 0)
+        self._spot_skip = False
+        self._filling = True
+        self.table.clearSelection()
+        self.table.setRowCount(0)
+        self._filling = False
+        self.issues.blockSignals(True)
+        self.issues.clear()
+        self.issues.blockSignals(False)
+        self.view2d.reset()
+        self.view3d.clear()
+        self.tabs.setCurrentIndex(0)
+        for a in (self.act_reload, self.act_3d, self.act_stl, self.act_step):
+            a.setEnabled(False)
+        self.setWindowTitle(APP)
+        self.tx.apply()      # trả lại chữ mặc định ("Chưa mở file", "Kiểm tra bản vẽ")
+        self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+
     def open_file(self, fn, overrides=None):
+        if self._busy():
+            return
+        self._clear_state()      # mở đè lên file cũ: dọn sạch trạng thái cũ trước
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             m = JigModel(fn)
@@ -248,6 +294,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
         except Exception as e:
             traceback.print_exc()
+            self._clear_state()  # không để lại trạng thái nửa cũ nửa mới
             QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -494,6 +541,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg.close()
         job.wait()
         self._solid_job = None
+        if m is not self.model:      # file đã đổi / đã làm mới trong lúc dựng
+            return
         if not ok:
             QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi dựng 3D:\n{r}", r=tr(str(res))))
             return

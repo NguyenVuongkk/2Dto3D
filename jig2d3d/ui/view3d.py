@@ -160,9 +160,24 @@ class View3D(QtWidgets.QWidget):
         self.redraw(keep_camera=False)
 
     def clear(self):
-        self.plotter.clear()
+        """Xoá mô hình và các công cụ đang bám vào nó (mặt cắt, đo)."""
+        for a in (self.act_measure, self.act_section):
+            a.blockSignals(True)
+            a.setChecked(False)
+            a.blockSignals(False)
+        p = self.plotter
+        for fn in ("clear_measure_widgets", "clear_plane_widgets"):
+            try:
+                getattr(p, fn)()
+            except Exception:
+                pass
+        p.clear()
+        p.add_axes(line_width=2)
         self.mesh = None
         self.model = None
+        self.labels = []
+        self.laser = []
+        self.info.emit("")
 
     def _face_colors(self):
         mat = np.array(QtGui.QColor(MATERIALS[self.cb_mat.currentData()]).getRgb()[:3], float)

@@ -49,6 +49,18 @@ class View2D(QtWidgets.QGraphicsView):
         t.setFont(f)
         t.setTransform(QtGui.QTransform.fromScale(1, -1))
 
+    def reset(self):
+        """Về trạng thái ban đầu: xoá bản vẽ, hiện dòng hướng dẫn."""
+        self.scene().clear()
+        self._has_doc = False
+        self._marks.clear()
+        self._focus_items = []
+        self._layer_items.clear()
+        self.resetTransform()
+        self.scale(1, -1)
+        self._empty_hint()
+        self.scene().setSceneRect(self.scene().itemsBoundingRect())
+
     # ------------------------------------------------------------ nạp file
     def load(self, doc):
         sc = self.scene()
