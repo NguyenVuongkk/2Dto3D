@@ -58,7 +58,9 @@ dưới, block không có viền phôi, đối tượng không phải block tron
 
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Hộp thoại xem trước có thêm thẻ **BỘ LẮP GHÉP** (ảnh
 mặt trước | mặt sau, **kích thước tổng thể** dài × rộng × cao của cả bộ đã lắp, khối lượng cả bộ, bảng chọn **vật liệu
-từng linh kiện**, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **nổ** theo trục Z. Bấm
+từng linh kiện**, danh sách lỗi) và nút **Xem 3D cả bộ** có thanh kéo **nổ** theo trục Z (các cấp tách xa nhau, chốt rút lên trên cùng).
+Nút **Xuất bản vẽ lắp ráp PDF** tạo 1 trang A4 ngang: hình trục đo đã nổ, mũi tên chỉ vào từng linh kiện kèm **tên
+block**, tiêu đề và kích thước tổng thể (xuất từ cửa sổ 3D thì độ nổ lấy theo thanh kéo). Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 

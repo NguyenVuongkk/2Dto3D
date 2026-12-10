@@ -686,6 +686,30 @@ def test_assembly_material_per_part_and_size(tmp_path):
     assert np.allclose(a.size, (100, 80, 24), atol=1e-3)
 
 
+def test_assembly_explode_separates_levels(tmp_path):
+    """Chế độ nổ: BASE đứng yên, các cấp tách xa nhau hơn chiều cao cả bộ, chốt rút lên trên cùng."""
+    from jig2d3d.core.assembly import build_assembly, explode_offsets
+    a = build_assembly(_asm(tmp_path, _asm_doc()))
+    assert not any(explode_offsets(a, 0))
+    dz = {p.block: d for p, d in zip(a.parts, explode_offsets(a, 1.0))}
+    step = dz["A02_Tren1_0"]
+    assert dz["A01_BASE"] == 0 and step > a.size[2]
+    assert np.isclose(dz["A04_Tren2_0"], 2 * step) and np.isclose(dz["A06_Duoi2_0"], -2 * step)
+    assert np.isclose(dz["P1_CHOT_5"], 3 * step)
+
+
+def test_pdf_label_layout():
+    """Nhãn chia 2 cột theo vị trí linh kiện, cùng cột không đè nhau và không tràn trang."""
+    from jig2d3d.ui.asm_pdf import layout_labels
+    anchors = [(100, 500), (110, 500), (120, 505), (900, 990), (910, 995), (920, 1000)]
+    out = layout_labels(anchors, 0, 1000, 80)
+    assert [left for left, _ in out] == [True, True, True, False, False, False]
+    for side in (True, False):
+        ys = sorted(y for left, y in out if left == side)
+        assert ys[0] >= 0 and ys[-1] <= 1000
+        assert all(b - a >= 80 - 1e-6 for a, b in zip(ys, ys[1:]))
+
+
 def test_assembly_pin_hits_plate_without_hole(tmp_path):
     from jig2d3d.core.assembly import build_assembly
     a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))

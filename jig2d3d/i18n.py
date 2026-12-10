@@ -182,6 +182,10 @@ ZH = {
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
     "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Linh kiện": "零件", "Khối lượng": "重量",
+    "Xuất bản vẽ lắp ráp PDF": "导出装配图 PDF",
+    "BẢN VẼ LẮP RÁP – {name}": "装配图 – {name}",
+    "Lỗi xuất PDF:\n{e}": "导出 PDF 出错：\n{e}",
+    "Không ghi được file PDF (file đang mở ở chương trình khác?).": "无法写入 PDF 文件（文件是否已在其他程序中打开？）",
     "{name}: z {a} → {b} mm, dày {t} mm": "{name}：z {a} → {b} mm，厚 {t} mm",
     "Đóng": "关闭",
     # --- khung 3D

@@ -8,11 +8,12 @@ from dataclasses import dataclass
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.assembly import Assembly, build_assembly, save_assembly_step
+from ..core.assembly import Assembly, build_assembly, explode_offsets, save_assembly_step
 from ..core.batch import Part, export_part_step, part_model, safe_name, unique_names
 from ..core.model import JigModel
 from ..core.solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mesh_volume
 from ..i18n import tr
+from .asm_pdf import export_assembly_pdf
 from .view3d import face_colors, fmt_mass, mass_str
 
 THUMB = (320, 240)      # mỗi góc nhìn; mỗi thẻ có 2 ảnh (mặt trước | mặt sau)
@@ -259,6 +260,29 @@ class PartTable(QtWidgets.QTableWidget):
         self.setFixedHeight(h)
 
 
+def ask_export_pdf(parent, asm: Assembly, name: str, explode: float = 0.0):
+    """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
+    settings = QtCore.QSettings("jig2d3d", "jig2d3d")
+    start = os.path.join(str(settings.value("pdf_dir", "")), name + ".pdf")
+    path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất bản vẽ lắp ráp PDF"), start, "PDF (*.pdf)")
+    if not path:
+        return
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+    error = ""
+    try:
+        export_assembly_pdf(asm, path, name, [role_color(p) for p in asm.parts], explode)
+    except Exception as e:
+        traceback.print_exc()
+        error = str(e)
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
+    if error:
+        QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
+    else:
+        settings.setValue("pdf_dir", os.path.dirname(path))
+        QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
+
+
 def size_text(asm: Assembly) -> str:
     x, y, z = (f"{round(v, 2):g}" for v in asm.size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
@@ -370,12 +394,16 @@ class BatchDialog(QtWidgets.QDialog):
         btn = QtWidgets.QPushButton(tr("Xem 3D cả bộ (có chế độ nổ)"))
 
         def view_3d():
-            AssemblyDialog(self, asm).exec()
+            AssemblyDialog(self, asm, self.asm_name).exec()
             table.sync()
             refresh()
         btn.clicked.connect(view_3d)
         btn.setEnabled(bool(asm.parts))
         v.addWidget(btn)
+        pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
+        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, self.asm_name))
+        pdf.setEnabled(bool(asm.parts))
+        v.addWidget(pdf)
         h.addLayout(v, 1)
         return fr
 
@@ -447,7 +475,7 @@ class BatchDialog(QtWidgets.QDialog):
 class AssemblyDialog(QtWidgets.QDialog):
     """Xem 3D cả bộ lắp ghép, kéo thanh để nổ các tấm theo trục Z."""
 
-    def __init__(self, parent, asm: Assembly):
+    def __init__(self, parent, asm: Assembly, name: str = "lapghep"):
         super().__init__(parent)
         import pyvista as pv
         from pyvistaqt import QtInteractor
@@ -497,6 +525,9 @@ class AssemblyDialog(QtWidgets.QDialog):
             m.setWordWrap(True)
             m.setStyleSheet("color:%s; font-size:11px;" % ("#ff6b6b" if i.level == "error" else "#ffc145"))
             side.addWidget(m)
+        pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
+        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100))
+        side.addWidget(pdf)
         close = QtWidgets.QPushButton(tr("Đóng"))
         close.clicked.connect(self.accept)
         side.addWidget(close)
@@ -511,11 +542,9 @@ class AssemblyDialog(QtWidgets.QDialog):
         return ((b[:, 0].min() + b[:, 2].max()) / 2, (b[:, 1].min() + b[:, 3].max()) / 2, (min(zs) + max(zs)) / 2)
 
     def _explode(self, v):
-        H = max(p.z1 for p in self.asm.parts) - min(p.z0 for p in self.asm.parts)
-        step = v / 100 * (H + 20) * 0.35
-        for p, a in zip(self.asm.parts, self.actors):
-            dz = {"TREN": p.bn.level * step, "DUOI": -p.bn.level * step, "CHOT": step * 0.5}.get(p.bn.pos, 0.0)
+        for a, dz in zip(self.actors, explode_offsets(self.asm, v / 100)):
             a.SetPosition(0, 0, dz)
+        self.plotter.reset_camera()      # giữ góc nhìn, thu/phóng cho vừa các tấm đã tách xa
         self.plotter.render()
 
     def done(self, r):

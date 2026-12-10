@@ -129,6 +129,16 @@ class Assembly:
         return x, y, z
 
 
+def explode_offsets(asm: Assembly, amount: float) -> list[float]:
+    """Độ dời Z của từng linh kiện ở chế độ nổ (amount 0..1). BASE đứng yên, mỗi cấp tách thêm 1 bước,
+    chốt được rút lên trên cả cấp Tren cao nhất."""
+    x, y, z = asm.size
+    step = amount * max(z + 20, 0.45 * max(x, y))       # tấm rộng mà mỏng vẫn tách rõ
+    top = max((p.bn.level for p in asm.parts if p.bn.pos == "TREN"), default=0)
+    level = {"TREN": lambda p: p.bn.level, "DUOI": lambda p: -p.bn.level, "CHOT": lambda p: top + 1}
+    return [level[p.bn.pos](p) * step if p.bn.pos in level else 0.0 for p in asm.parts]
+
+
 def block_model(base: JigModel, insert) -> JigModel:
     """Mô hình riêng cho nội dung 1 block (toạ độ thế giới tại chỗ đã chèn)."""
     m = copy.copy(base)
