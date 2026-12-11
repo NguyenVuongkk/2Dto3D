@@ -298,7 +298,7 @@ class BatchDialog(QtWidgets.QDialog):
     """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' để xuất tất cả."""
 
     def __init__(self, parent, title: str, items: list[Built],
-                 asm: Assembly | None = None, asm_name: str = "lapghep"):
+                 asm: Assembly | None = None, asm_name: str = "lapghep", note: str = ""):
         super().__init__(parent)
         self.items = items
         self.view = None
@@ -312,6 +312,11 @@ class BatchDialog(QtWidgets.QDialog):
             file=title, n=len(items)))
         head.setStyleSheet("font-weight:bold;")
         lay.addWidget(head)
+        if note:                         # khung 'xuatbanve' đã chọn / bỏ những gì
+            info = QtWidgets.QLabel(note)
+            info.setWordWrap(True)
+            info.setStyleSheet("color:%s; font-weight:bold;" % ("#ffb84d" if "⚠" in note else "#8ab4f8"))
+            lay.addWidget(info)
 
         self.cards = [PartCard(b) for b in items]
         for card in self.cards:

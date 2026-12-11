@@ -62,9 +62,9 @@ def _to_xy(vs) -> np.ndarray:
     return np.array([(v.x, v.y) for v in vs], dtype=float)
 
 
-def _is_frame_insert(e) -> bool:
-    """INSERT của block có tên 'lapghep' (người dùng đặt cả khung thành 1 block)."""
-    return e.dxftype() == "INSERT" and parse_layer(e.dxf.name).kind == "LAPGHEP"
+def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
+    """INSERT của block có tên 'lapghep' / 'xuatbanve' (người dùng đặt cả khung thành 1 block)."""
+    return e.dxftype() == "INSERT" and parse_layer(e.dxf.name).kind == kind
 
 
 def _entity_shapes(e, layer_override: str | None = None):
@@ -213,10 +213,21 @@ class JigModel:
         doc = self.doc
         totals: dict[str, int] = {}
         per = [(e, list(_entity_shapes(e))) for e in doc.modelspace()]
+        # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)
+        export_ins = [e for e, _ in per if _is_frame_insert(e, "XUAT")]
+        marks = [s for e, ss in per
+                 if e in export_ins or (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "XUAT")
+                 for s in ss]
+        self.export_marked = bool(marks)     # bản vẽ có dùng khung xuất (kể cả khung vẽ hở)
+        rings = [s.pts for s in marks if s.closed] + _chain([s for s in marks if not s.closed], JOIN_TOL)[0]
+        frames = [Polygon(r) for r in rings if len(r) >= 4]
+        self.export_frames = [p for p in frames if p.is_valid and p.area > 1.0]
+        self._export_area = unary_union(self.export_frames)
         # khung lắp ghép: nét kín (không phải block) trên layer 'lapghep'
         self.asm_frames: list[Polygon] = []
         self.asm_inserts: list = []     # block nằm trong khung -> bộ lắp ghép, không đọc như linh kiện thường
         self.asm_loose = 0              # đối tượng không phải block nằm trong khung (bị bỏ qua)
+        asm_at: list = []               # tâm của từng block trong asm_inserts
         frame_ins = [e for e, _ in per if _is_frame_insert(e)]     # block đặt tên 'lapghep' chứa khung
         for e, ss in per:
             if (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP") or e in frame_ins:
@@ -227,10 +238,11 @@ class JigModel:
                             self.asm_frames.append(p)
         for e, ss in per:
             totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
-            if e in frame_ins:
+            if e in frame_ins or e in export_ins:
                 continue                # chính khối khung: không đọc như linh kiện
             is_ins = e.dxftype() == "INSERT"
-            if self.asm_frames and (is_ins or parse_layer(e.dxf.layer).kind != "LAPGHEP") and (is_ins or ss):
+            kind = None if is_ins else parse_layer(e.dxf.layer).kind
+            if self.asm_frames and kind not in ("LAPGHEP", "XUAT") and (is_ins or ss):
                 if ss:
                     a = np.vstack([s.pts for s in ss])
                     c = Point((a[:, 0].min() + a[:, 0].max()) / 2, (a[:, 1].min() + a[:, 1].max()) / 2)
@@ -239,11 +251,18 @@ class JigModel:
                 if any(f.contains(c) for f in self.asm_frames):
                     if is_ins:
                         self.asm_inserts.append(e)
+                        asm_at.append(c)
                     else:
                         self.asm_loose += 1
                     continue
             for s in ss:
                 self.shapes.setdefault(s.layer, []).append(s)
+        self.asm_skipped = 0            # khung lắp ghép có block nhưng không nằm hẳn trong khung xuất
+        if self.export_marked:
+            chosen = [f for f in self.asm_frames if self.in_export(f)]
+            self.asm_skipped = sum(1 for f in self.asm_frames
+                                   if f not in chosen and any(f.contains(c) for c in asm_at))
+            self.asm_inserts = [e for e, c in zip(self.asm_inserts, asm_at) if any(f.contains(c) for f in chosen)]
         for lay in doc.layers:
             name = lay.dxf.name
             self.layers[name] = LayerInfo(name, abs(lay.color), parse_layer(name),
@@ -254,6 +273,14 @@ class JigModel:
         units = doc.header.get("$INSUNITS", 0)
         self.units_ok = units in (0, 4)
         self.units = units
+
+    def in_export(self, poly) -> bool:
+        """Hình nằm hẳn trong khung 'xuatbanve'."""
+        return self._export_area.buffer(0.01).contains(poly)
+
+    def crosses_export(self, poly) -> bool:
+        """Hình vắt ngang mép khung 'xuatbanve' (một phần trong, một phần ngoài)."""
+        return not self.in_export(poly) and self._export_area.intersection(poly).area > 1.0
 
     def rule(self, layer: str) -> LayerRule:
         return self.overrides.get(layer) or self.layers[layer].rule

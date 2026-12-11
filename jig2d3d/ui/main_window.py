@@ -11,7 +11,7 @@ from .. import i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
 from ..core.rules import KINDS, LayerRule, fmt
-from ..core.batch import find_parts
+from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
@@ -303,9 +303,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if overrides:
                 m.overrides = {k: v for k, v in overrides.items() if k in m.layers}
             m.analyze()
-            parts = find_parts(m)
-            if len(parts) > 1 or m.asm_inserts:
-                multi = (m, parts)      # nhiều linh kiện: hỏi xuất hàng loạt, không nạp bản vẽ 2D
+            sel = select_parts(m)
+            if m.export_marked or len(sel.parts) > 1 or m.asm_inserts:
+                multi = (m, sel)      # nhiều linh kiện / có khung xuất: hỏi xuất hàng loạt, không nạp bản vẽ 2D
                 raise _MultiPart
             self.model = m
             self.solid = None
@@ -329,16 +329,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self._offer_batch(*multi)
 
     # ======================================================== xuất hàng loạt
-    def _offer_batch(self, base, parts):
-        """File có nhiều viền phôi: hỏi có xuất hàng loạt không. Không -> về trạng thái ban đầu."""
-        if base.asm_inserts:
+    def _offer_batch(self, base, sel):
+        """Nhiều viền phôi hoặc có khung 'xuatbanve': hỏi có xuất không. Không -> về trạng thái ban đầu."""
+        parts = sel.parts
+        note = "\n".join(export_notes(base, sel))
+        if base.export_marked:
+            if not parts and not base.asm_inserts:
+                self._clear_state()
+                QtWidgets.QMessageBox.warning(self, APP, note)
+                return
+            q = note + "\n\n" + tr("Bạn có muốn xuất 3D không?")
+        elif base.asm_inserts:
             q = tr("Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
                    "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?", n=len(parts), k=len(base.asm_inserts))
         else:
             q = tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
                    "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))
         if self._ask(q):
-            self._run_batch(base, parts)
+            self._run_batch(base, parts, note)
         else:
             self._clear_state()
             self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
@@ -364,17 +372,19 @@ class MainWindow(QtWidgets.QMainWindow):
             base.min_floor = self.sp_floor.value()
             base.min_step_chamfer = self.sp_vat.value()
             base.analyze()
-            parts = find_parts(base)
+            sel = select_parts(base)
         except Exception as e:
             traceback.print_exc()
             QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        if not parts and not base.asm_inserts:
-            QtWidgets.QMessageBox.warning(self, APP, tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>')."))
+        note = "\n".join(export_notes(base, sel))
+        if not sel.parts and not base.asm_inserts:
+            QtWidgets.QMessageBox.warning(
+                self, APP, note or tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>')."))
             return
-        self._run_batch(base, parts)
+        self._run_batch(base, sel.parts, note)
 
     def _wait(self, job):
         """Chạy luồng nền và chờ xong (giao diện vẫn phản hồi nhờ vòng lặp sự kiện cục bộ)."""
@@ -394,11 +404,11 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.processEvents()
         return dlg
 
-    def _run_batch(self, base, parts):
+    def _run_batch(self, base, parts, note=""):
         self._batch_busy = True
         status = ""
         try:
-            status = self._run_batch_inner(base, parts) or ""
+            status = self._run_batch_inner(base, parts, note) or ""
         except Exception as e:
             traceback.print_exc()
             QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất hàng loạt:\n{e}", e=e))
@@ -408,7 +418,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if status:
             self.statusBar().showMessage(status)
 
-    def _run_batch_inner(self, base, parts):
+    def _run_batch_inner(self, base, parts, note=""):
         n = len(parts)
         dlg = self._progress(tr("Đang dựng 3D từng linh kiện..."), n)
         job = BuildJob(base, parts)
@@ -435,7 +445,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         title = os.path.basename(base.path)
         while True:
-            box = BatchDialog(self, title, items, asm, stem + "_lapghep")
+            box = BatchDialog(self, title, items, asm, stem + "_lapghep", note)
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             names = box.names()

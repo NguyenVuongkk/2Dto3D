@@ -210,6 +210,19 @@ ZH = {
     "{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo": "{w} × {h} × {t} mm · {m} · {ne} 个错误，{nw} 个警告",
     # --- lắp ghép
     "Khung lắp ghép": "装配框",
+    # ---- khung xuất bản vẽ
+    "Khung xuất bản vẽ": "导出图纸框",
+    "Bạn có muốn xuất 3D không?": "是否要导出 3D？",
+    "Khung 'xuatbanve' chưa khép kín nên không biết cần xuất bản vẽ nào.":
+        "'xuatbanve' 框未闭合，无法确定要导出哪些图纸。",
+    "Khung 'xuatbanve' chưa có bản vẽ nào.": "'xuatbanve' 框内还没有任何图纸。",
+    "Trong khung 'xuatbanve' có {n} linh kiện, bỏ qua {k} linh kiện ngoài khung.":
+        "'xuatbanve' 框内有 {n} 个零件，忽略框外的 {k} 个零件。",
+    "Có bộ lắp ghép trong khung ({k} block).": "框内有一套装配（{k} 个块）。",
+    "⚠ {n} linh kiện nằm vắt ngang mép khung nên KHÔNG xuất: {names}. Kéo hẳn vào trong khung.":
+        "⚠ {n} 个零件跨在框边上，不会导出：{names}。请将其完全移入框内。",
+    "⚠ Khung 'lapghep' không nằm hẳn trong khung 'xuatbanve' nên không dựng lắp ghép.":
+        "⚠ 'lapghep' 框未完全位于 'xuatbanve' 框内，因此不生成装配。",
     "Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
     "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?":
         "图纸中有 {n} 个零件和 1 套装配（'lapghep' 框内有 {k} 个块）。\n是否要批量导出 3D（包含装配）？",

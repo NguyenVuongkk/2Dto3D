@@ -19,6 +19,23 @@ Chuột giữa kéo = xoay quanh tâm mô hình · Ctrl + chuột giữa = dịc
 con lăn = phóng/thu tại vị trí con trỏ (lăn ra trước = thu nhỏ; nút "Đảo chiều lăn" để đổi) ·
 nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xoay 15° (Shift 90°) · chuột trái = chọn điểm/đo.
 
+## Chỉ xuất những bản vẽ cần (khung `xuatbanve`)
+Giữ một bản vẽ tổng, không cần tách file: vẽ một **hình chữ nhật** trên layer `xuatbanve` (không phân biệt hoa/thường,
+dấu; đặt cả khung thành block tên `xuatbanve` cũng được) rồi kéo các bản vẽ cần xuất vào trong.
+
+| Trường hợp | Phần mềm xử lý |
+|---|---|
+| File **có** khung | Chỉ xử lý những gì nằm trong khung; bên ngoài bỏ qua hoàn toàn, kể cả lỗi bản vẽ |
+| File **không có** khung | Xử lý cả bản vẽ như bình thường |
+| Linh kiện **vắt ngang** mép khung | Không xuất, có cảnh báo ghi tên để kéo vào hẳn |
+| Khung trống / khung vẽ hở | Báo cho biết, không xuất gì |
+| Nhiều khung `xuatbanve` | Gộp tất cả |
+| Bộ lắp ghép | Kéo cả khung `lapghep` vào trong `xuatbanve`; nằm ngoài thì không dựng (có cảnh báo) |
+
+Trước khi xuất, phần mềm ghi rõ trong khung có bao nhiêu linh kiện và bỏ qua bao nhiêu cái bên ngoài. Có khung thì dù
+chỉ 1 linh kiện cũng vào cửa sổ xem trước của xuất hàng loạt. Tên file vẫn lấy theo chữ dưới bản vẽ, kể cả khi dòng
+chữ còn nằm ngoài mép khung.
+
 ## Xuất hàng loạt (nhiều linh kiện trong 1 file DXF)
 Gộp các linh kiện vào 1 file DXF, **mỗi viền phôi (layer `PHOI <dày>`) là 1 linh kiện** (viền nằm trong viền khác
 hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, vát, laser… nằm trong viền của nó.
@@ -118,6 +135,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
 | | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90`… đều được | |
 | Khắc laser | `LASER`, `KHAC…`, `刻字` | Chỉ hiển thị, kiểm tra chữ nằm trên vùng phay | Chữ / nét |
+| Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
 
 Lưu ý khi đặt tên vát:

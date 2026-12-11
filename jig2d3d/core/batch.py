@@ -2,6 +2,8 @@
 
 Tên linh kiện = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi; không có chữ thì đặt theo
 "năm tháng ngày + số thứ tự" (vd 20261210_01).
+
+Bản vẽ có khung layer 'xuatbanve' thì chỉ lấy linh kiện nằm hẳn trong khung.
 """
 from __future__ import annotations
 
@@ -9,11 +11,13 @@ import copy
 import dataclasses
 import datetime
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from ezdxf import bbox as dxfbbox
 from shapely.geometry import Polygon, box
+
+from ..i18n import tr
 
 from .model import JigModel
 from .rules import parse_layer
@@ -34,6 +38,14 @@ class Part:
     @property
     def name(self) -> str:
         return self.label or self.default
+
+
+@dataclass
+class Selection:
+    """Linh kiện sẽ xuất, và những gì bị khung 'xuatbanve' loại ra."""
+    parts: list[Part]
+    outside: int = 0                                    # số linh kiện nằm ngoài khung
+    crossing: list[str] = field(default_factory=list)   # tên các linh kiện vắt ngang mép khung
 
 
 def safe_name(s: str, limit: int = 80) -> str:
@@ -134,7 +146,16 @@ def _block_plates(doc) -> list[tuple[tuple[float, float, float, float], str]]:
 
 
 def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part]:
-    """Các linh kiện trong bản vẽ (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
+    """Các linh kiện cần xuất (mỗi viền phôi ngoài cùng là 1 linh kiện), đã đặt tên."""
+    return select_parts(model, today).parts
+
+
+def select_parts(model: JigModel, today: datetime.date | None = None) -> Selection:
+    """Đặt tên mọi linh kiện rồi lọc theo khung 'xuatbanve' (không có khung thì lấy hết).
+
+    Đặt tên trước khi lọc: chữ còn nằm ngoài mép khung vẫn thuộc đúng linh kiện của nó, và chữ của
+    linh kiện bên ngoài không bị linh kiện trong khung lấy nhầm.
+    """
     today = today or datetime.date.today()
     kept = outer_plates(model)
     order = _order([p for p, _ in kept])
@@ -173,7 +194,44 @@ def find_parts(model: JigModel, today: datetime.date | None = None) -> list[Part
             best[owner] = (gap, text)
     for i, (_, text) in best.items():
         parts[i].label = safe_name(text)
-    return parts
+    if not model.export_marked:
+        return Selection(parts)
+
+    sel = Selection([])
+    for pt in parts:
+        dated = pt.default == f"{stamp}_{pt.index:02d}"      # không có tên block
+        if model.in_export(pt.plate):
+            pt.index = len(sel.parts) + 1                    # đánh số lại trong số được xuất
+            if dated:
+                pt.default = f"{stamp}_{pt.index:02d}"
+            sel.parts.append(pt)
+        elif model.crosses_export(pt.plate):
+            c = pt.plate.centroid
+            sel.crossing.append(pt.label or (f"({c.x:.0f}, {c.y:.0f})" if dated else pt.default))
+        else:
+            sel.outside += 1
+    return sel
+
+
+def export_notes(model: JigModel, sel: Selection) -> list[str]:
+    """Các dòng báo cho người dùng khung 'xuatbanve' chọn / bỏ những gì (rỗng nếu bản vẽ không có khung)."""
+    if not model.export_marked:
+        return []
+    if not model.export_frames:
+        return [tr("Khung 'xuatbanve' chưa khép kín nên không biết cần xuất bản vẽ nào.")]
+    if not sel.parts and not model.asm_inserts:
+        out = [tr("Khung 'xuatbanve' chưa có bản vẽ nào.")]
+    else:
+        out = [tr("Trong khung 'xuatbanve' có {n} linh kiện, bỏ qua {k} linh kiện ngoài khung.",
+                  n=len(sel.parts), k=sel.outside)]
+    if model.asm_inserts:
+        out.append(tr("Có bộ lắp ghép trong khung ({k} block).", k=len(model.asm_inserts)))
+    if sel.crossing:
+        out.append(tr("⚠ {n} linh kiện nằm vắt ngang mép khung nên KHÔNG xuất: {names}. "
+                      "Kéo hẳn vào trong khung.", n=len(sel.crossing), names=", ".join(sel.crossing)))
+    if model.asm_skipped:
+        out.append(tr("⚠ Khung 'lapghep' không nằm hẳn trong khung 'xuatbanve' nên không dựng lắp ghép."))
+    return out
 
 
 def part_model(base: JigModel, part: Part) -> JigModel:
