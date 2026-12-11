@@ -15,7 +15,7 @@ BG = theme.VIEW2D_BG
 MIN_RATIO = 3.0          # tương phản tối thiểu của nét với nền
 HL_RATIO = 7.0           # nét layer đang chọn / rê chuột
 HL_WIDTH = 2.5           # hệ số dày nét khi nổi bật
-DIM_OPACITY = 0.2        # độ đậm của layer khác khi có layer nổi bật
+DIM_OPACITY = 0.35       # độ đậm của layer khác khi có layer nổi bật
 
 
 class View2D(QtWidgets.QGraphicsView):

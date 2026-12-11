@@ -17,6 +17,7 @@ from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
 from . import theme
+from .icons import load_icon
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
@@ -150,6 +151,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings = QtCore.QSettings("jig2d3d", "jig2d3d")
         self.model: JigModel | None = None
         self.solid = None
+        self._status3d = None
         self._filling = False
 
         # ---------------- thanh công cụ (2 hàng gọn để không tràn màn hình 1366px)
@@ -159,50 +161,55 @@ class MainWindow(QtWidgets.QMainWindow):
         tb.setMovable(False)
         tb.setIconSize(QtCore.QSize(16, 16))
         tb.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        st = self.style()
-        self.act_open = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogOpenButton), "", self.open_dialog)
+        self.act_open = tb.addAction(load_icon("open"), "", self.open_dialog)
         self.tx.add(self.act_open.setText, "Mở DXF")
         self.act_open.setShortcut("Ctrl+O")
+        self.tx.add(self.act_open.setToolTip, "Mở file bản vẽ DXF (Ctrl+O)")
 
         self.recent_menu = QtWidgets.QMenu(self)
         self.btn_recent = QtWidgets.QToolButton()
         self.btn_recent.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.btn_recent.setMenu(self.recent_menu)
+        self.btn_recent.setIcon(load_icon("recent"))
+        self.btn_recent.setIconSize(QtCore.QSize(16, 16))
+        self.btn_recent.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.tx.add(self.btn_recent.setText, "Gần đây")
+        self.tx.add(self.btn_recent.setToolTip, "Mở lại một file DXF đã dùng gần đây")
         tb.addWidget(self.btn_recent)
         self._rebuild_recent_menu()
 
-        self.act_reload = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_BrowserReload), "", self.reload)
+        self.act_reload = tb.addAction(load_icon("reload"), "", self.reload)
         self.tx.add(self.act_reload.setText, "Tải lại")
         self.act_reload.setShortcut("F5")
-        self.act_reset = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogResetButton), "", self.reset)
+        self.tx.add(self.act_reload.setToolTip, "Nạp lại file DXF hiện tại từ đĩa (F5)")
+        self.act_reset = tb.addAction(load_icon("reset"), "", self.reset)
         self.tx.add(self.act_reset.setText, "Làm mới")
         self.tx.add(self.act_reset.setToolTip,
                     "Đưa phần mềm về trạng thái ban đầu như khi vừa mở (xoá bản vẽ, chỉnh sửa layer, mô hình 3D)")
         self.act_reset.setShortcut("Ctrl+R")
         tb.addSeparator()
-        self.act_3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_MediaPlay), "", self.make_3d)
+        self.act_3d = tb.addAction(load_icon("make3d", "#ffffff"), "", self.make_3d)
         self.tx.add(self.act_3d.setText, "XUẤT 3D")
         self.act_3d.setShortcut("F6")
-        f = self.act_3d.font()
-        f.setBold(True)
-        self.act_3d.setFont(f)
-        self.act_step = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogSaveButton), "", self.export_step)
+        self.tx.add(self.act_3d.setToolTip, "Dựng mô hình 3D sau gia công từ bản vẽ hiện tại (F6)")
+        theme.set_prop(tb.widgetForAction(self.act_3d), primary="true")       # nút chính nền màu nhấn
+        self.act_step = tb.addAction(load_icon("step"), "", self.export_step)
         self.tx.add(self.act_step.setText, "Lưu STEP")
         self.tx.add(self.act_step.setToolTip,
                     "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
-        self.act_batch = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogDetailedView), "",
+        self.act_batch = tb.addAction(load_icon("batch"), "",
                                       self.batch_open)
         self.tx.add(self.act_batch.setText, "Xuất hàng loạt")
         self.tx.add(self.act_batch.setToolTip,
                     "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động "
                     "xuất STEP từng linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo "
                     "ngày + số thứ tự.")
-        self.act_import3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_ArrowDown), "", self.import_3d)
+        tb.addSeparator()
+        self.act_import3d = tb.addAction(load_icon("import3d"), "", self.import_3d)
         self.tx.add(self.act_import3d.setText, "Nhập 3D → block 2D")
         self.tx.add(self.act_import3d.setToolTip,
                     "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc")
-        self.act_drawing = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_ArrowBack), "", self.step_to_2d)
+        self.act_drawing = tb.addAction(load_icon("drawing"), "", self.step_to_2d)
         self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
@@ -298,9 +305,9 @@ class MainWindow(QtWidgets.QMainWindow):
                         (COL_N, h.ResizeMode.Fixed)]:
             h.setSectionResizeMode(c, mode)
         self.table.setColumnWidth(COL_ON, 34)
-        self.table.setColumnWidth(COL_COLOR, 28)
+        self.table.setColumnWidth(COL_COLOR, 42)
         self.table.setColumnWidth(COL_NAME, 82)
-        self.table.setColumnWidth(COL_KIND, 144)
+        self.table.setColumnWidth(COL_KIND, 136)
         self.table.setColumnWidth(COL_VAL, 44)
         self.table.setColumnWidth(COL_N, 34)
         self.table.itemChanged.connect(self._item_changed)
@@ -415,6 +422,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh()
         else:
             self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+        if self.model is not None and self.solid is not None and getattr(self, "_status3d", None) is not None:
+            self.statusBar().showMessage(          # dòng "Đã dựng 3D" đổi ngôn ngữ theo
+                tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=self._status3d))
 
     def _ask(self, text) -> bool:
         box = QtWidgets.QMessageBox(self)
@@ -555,6 +565,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._watch_file(None)
         self.model = None
         self.solid = None
+        self._status3d = None
         self._spot = (-1, 0)
         self._spot_skip = False
         self._pending_marks = False
@@ -1161,7 +1172,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solid = (verts, tris)
         self.tabs.setCurrentIndex(1)
         self.view3d.set_solid(m, verts, tris, labels, laser, colors)
-        self.statusBar().showMessage(tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=len(tris)))
+        self._status3d = len(tris)
+        self.statusBar().showMessage(tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=self._status3d))
         if getattr(self, "_pending_marks", False):
             self._pending_marks = False
             self._show_marks()

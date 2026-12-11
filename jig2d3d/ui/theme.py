@@ -97,7 +97,14 @@ QToolButton:disabled {{
     border-color: transparent;
 }}
 QToolButton[popupMode="2"] {{
-    padding-right: 14px;
+    padding-right: 18px;
+}}
+QToolButton::menu-indicator {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 5px;
+    width: 8px;
+    height: 8px;
 }}
 QToolButton[primary="true"] {{
     background-color: {ACCENT};
@@ -214,22 +221,22 @@ QComboBox::down-arrow:disabled {{
     image: url("{{ARROW_DOWN_DIS}}");
 }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
-    subcontrol-origin: border;
+    subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 20px;
+    width: 18px;
     border: none;
     border-left: 1px solid {BORDER_SUBTLE};
     border-bottom: 1px solid {BORDER_SUBTLE};
-    border-top-right-radius: 6px;
+    border-top-right-radius: 5px;
     background-color: {SURFACE};
 }}
 QSpinBox::down-button, QDoubleSpinBox::down-button {{
-    subcontrol-origin: border;
+    subcontrol-origin: padding;
     subcontrol-position: bottom right;
-    width: 20px;
+    width: 18px;
     border: none;
     border-left: 1px solid {BORDER_SUBTLE};
-    border-bottom-right-radius: 6px;
+    border-bottom-right-radius: 5px;
     background-color: {SURFACE};
 }}
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,

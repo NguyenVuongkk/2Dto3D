@@ -29,7 +29,7 @@ jobs:
       - name: Đóng gói exe
         run: >
           pyinstaller --noconfirm --clean --windowed --name Jig2D3D
-          --icon run_windows.ico --add-data "run_windows.ico;."
+          --icon run_windows.ico --add-data "run_windows.ico;." --add-data "jig2d3d/ui/icons;jig2d3d/ui/icons"
           --collect-all vtkmodules --collect-all pyvista --collect-all pyvistaqt
           --collect-all manifold3d --collect-all ezdxf --collect-all shapely
           --collect-all OCP

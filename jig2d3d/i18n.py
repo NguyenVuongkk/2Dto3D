@@ -26,6 +26,10 @@ def get_lang() -> str:
 ZH = {
     # --- thanh công cụ
     "Mở DXF": "打开 DXF",
+    "Mở file bản vẽ DXF (Ctrl+O)": "打开 DXF 图纸文件 (Ctrl+O)",
+    "Mở lại một file DXF đã dùng gần đây": "重新打开最近使用过的 DXF 文件",
+    "Nạp lại file DXF hiện tại từ đĩa (F5)": "从磁盘重新加载当前 DXF 文件 (F5)",
+    "Dựng mô hình 3D sau gia công từ bản vẽ hiện tại (F6)": "根据当前图纸生成加工后的 3D 模型 (F6)",
     "Gần đây": "最近打开",
     "(Chưa có file gần đây)": "（暂无最近文件）",
     "Xoá danh sách gần đây": "清除最近列表",
