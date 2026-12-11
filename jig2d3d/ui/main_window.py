@@ -304,6 +304,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.setColumnWidth(COL_VAL, 44)
         self.table.setColumnWidth(COL_N, 34)
         self.table.itemChanged.connect(self._item_changed)
+        # rê chuột / chọn dòng layer -> nét layer đó dày + sáng trên bản vẽ 2D, layer khác mờ
+        self.table.setMouseTracking(True)
+        self.table.viewport().setMouseTracking(True)
+        self.table.cellEntered.connect(lambda r, _c: self.view2d.set_highlight(self._layer_of_row(r)))
+        self.table.itemSelectionChanged.connect(self._sync_highlight)
+        self.table.viewport().installEventFilter(self)
+        QtGui.QShortcut(QtGui.QKeySequence("Esc"), self.table, self.table.clearSelection,
+                        context=QtCore.Qt.WidgetShortcut)
         lv.addWidget(self.table, 3)
 
         row = QtWidgets.QHBoxLayout()
@@ -366,6 +374,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.lbl_copy.setText, COPYRIGHT)
         self.statusBar().addPermanentWidget(self.lbl_copy)      # góc dưới bên phải
         self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+
+    def _layer_of_row(self, r: int):
+        it = self.table.item(r, COL_ON) if 0 <= r < self.table.rowCount() else None
+        return it.data(QtCore.Qt.UserRole) if it is not None else None
+
+    def _sync_highlight(self):
+        """Nét nổi bật theo dòng đang chọn (không chọn dòng nào -> bình thường)."""
+        sm = self.table.selectionModel()
+        rows = sm.selectedRows() if sm else []
+        self.view2d.set_highlight(self._layer_of_row(rows[0].row()) if rows else None)
+
+    def eventFilter(self, obj, ev):
+        if (hasattr(self, "table") and obj is self.table.viewport()
+                and ev.type() == QtCore.QEvent.Leave):
+            vp = self.table.viewport()
+            if not vp.rect().contains(vp.mapFromGlobal(QtGui.QCursor.pos())):
+                self._sync_highlight()       # rời bảng -> về dòng đang chọn (hoặc bình thường)
+        return super().eventFilter(obj, ev)
 
     def _lang_changed(self):
         code = self.cb_lang.currentData()

@@ -9,8 +9,13 @@ from ezdxf.addons.drawing.pyqt import (CorrespondingDXFEntity, CorrespondingDXFP
 
 from ..i18n import tr
 from . import theme
+from .contrast import display_rgb, hex_to_rgb
 
 BG = theme.VIEW2D_BG
+MIN_RATIO = 3.0          # tương phản tối thiểu của nét với nền
+HL_RATIO = 7.0           # nét layer đang chọn / rê chuột
+HL_WIDTH = 2.5           # hệ số dày nét khi nổi bật
+DIM_OPACITY = 0.2        # độ đậm của layer khác khi có layer nổi bật
 
 
 class View2D(QtWidgets.QGraphicsView):
@@ -31,6 +36,10 @@ class View2D(QtWidgets.QGraphicsView):
         self.setMouseTracking(True)
         self.scale(1, -1)
         self._layer_items: dict[str, list[QtWidgets.QGraphicsItem]] = {}
+        self._base: dict = {}              # item -> (pen, brush) gốc từ DXF
+        self._hl: str | None = None        # layer đang nổi bật
+        self._bg_rgb = hex_to_rgb(BG)
+        self._color_cache: dict = {}
         self._has_doc = False
         self._empty_hint()
 
@@ -53,6 +62,8 @@ class View2D(QtWidgets.QGraphicsView):
         self.scene().clear()
         self._has_doc = False
         self._layer_items.clear()
+        self._base.clear()
+        self._hl = None
         self.resetTransform()
         self.scale(1, -1)
         self._empty_hint()
@@ -76,12 +87,56 @@ class View2D(QtWidgets.QGraphicsView):
             if lay == "0" and stack:
                 lay = stack[0].dxf.get("layer", "0")
             self._layer_items.setdefault(lay, []).append(it)
-        # bỏ hình nền do ezdxf vẽ (nếu có) để dùng nền của view
+            self._base[it] = (it.pen() if hasattr(it, "pen") else None,
+                              it.brush() if hasattr(it, "brush") else None)
+        self._hl = None
+        self._restyle(None, force=True)      # chỉ đổi màu lúc vẽ, dữ liệu DXF giữ nguyên
         self.fit()
 
     def set_layer_visible(self, layer: str, on: bool):
         for it in self._layer_items.get(layer, []):
             it.setVisible(on)
+
+    # ------------------------------------------------------------ màu hiển thị / nổi bật
+    def _map_color(self, c: QtGui.QColor, ratio: float) -> QtGui.QColor:
+        key = (c.rgb(), ratio)
+        out = self._color_cache.get(key)
+        if out is None:
+            r, g, b = display_rgb((c.red(), c.green(), c.blue()), self._bg_rgb, ratio)
+            out = QtGui.QColor(r, g, b, c.alpha())
+            self._color_cache[key] = out
+        return QtGui.QColor(out)
+
+    def _restyle(self, layer: str | None, force: bool = False):
+        """Vẽ lại màu nét: mọi nét tương phản >= 3:1; layer `layer` dày + sáng, layer khác mờ."""
+        if layer is not None and layer not in self._layer_items:
+            layer = None
+        if not force and layer == self._hl:
+            return
+        self._hl = layer
+        for lay, items in self._layer_items.items():
+            on = layer is not None and lay == layer
+            ratio = HL_RATIO if on else MIN_RATIO
+            k = HL_WIDTH if on else 1.0
+            opacity = DIM_OPACITY if (layer is not None and not on) else 1.0
+            for it in items:
+                pen0, brush0 = self._base.get(it, (None, None))
+                if pen0 is not None:
+                    p = QtGui.QPen(pen0)
+                    p.setColor(self._map_color(pen0.color(), ratio))
+                    if k != 1.0:
+                        p.setWidthF(max(pen0.widthF(), 1.0) * k)
+                    it.setPen(p)
+                if brush0 is not None and brush0.style() != QtCore.Qt.NoBrush:
+                    b = QtGui.QBrush(brush0)
+                    b.setColor(self._map_color(brush0.color(), ratio))
+                    it.setBrush(b)
+                if it.opacity() != opacity:
+                    it.setOpacity(opacity)
+
+    def set_highlight(self, layer: str | None):
+        """Làm nổi bật 1 layer (None = trở lại bình thường)."""
+        self._restyle(layer)
 
     # ------------------------------------------------------------ thao tác
     def fit(self):
