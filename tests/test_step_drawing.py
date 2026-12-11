@@ -7,7 +7,7 @@ import pytest
 
 from jig2d3d.core.model import JigModel
 from jig2d3d.core.step import build_step_shape, save_step, shape_volume
-from jig2d3d.core.step_drawing import simplify_loop, step_to_drawing
+from jig2d3d.core.step_drawing import fit_loop, simplify_loop, step_to_drawing
 
 
 def rect(msp, x0, y0, x1, y1, layer):
@@ -151,3 +151,22 @@ def test_shallow_rectangle_corner_is_restored(tmp_path):
     [r] = entities(b, "F2")
     pts = r.get_points("xyb")
     assert len(pts) == 4 and all(abs(p[2]) < 1e-9 for p in pts)
+
+
+def test_fitted_arc_must_not_cross_its_neighbour():
+    """Góc bo chia đoạn, đoạn thẳng đi quá tiếp điểm một chút: cung nội suy không được phình qua nó."""
+    corner = [(36 + math.cos(math.radians(a)), 19 + math.sin(math.radians(a))) for a in (67, 45, 23, 0)]
+    pts = [(0, 0), (37, 0)] + corner[::-1] + [(35.866, 20), (0, 20)]
+    loop = fit_loop([("L", p, q) for p, q in zip(pts, pts[1:] + pts[:1])])
+    assert loop.valid()
+    assert loop.polygon().area == pytest.approx(37 * 20, abs=0.5)
+    assert any(s[0] == "A" for s in loop.segs)
+
+
+def test_long_straight_edge_is_not_bent_into_the_corner_arc():
+    """Cạnh thẳng dài nối với góc bo chia đoạn: không được gộp cạnh vào cung (viền sẽ phình ra)."""
+    corner = [(2 - 2 * math.sin(math.radians(a)), 2 - 2 * math.cos(math.radians(a))) for a in range(0, 91, 15)]
+    pts = [(40, 0), (12, 0), (11.8, 0)] + corner + [(0, 20), (40, 20)]
+    loop = fit_loop([("L", p, q) for p, q in zip(pts, pts[1:] + pts[:1])])
+    assert loop.points()[:, 1].min() == pytest.approx(0, abs=0.01)
+    assert any(s[0] == "A" and s[2] == pytest.approx(2, abs=0.02) for s in loop.segs)

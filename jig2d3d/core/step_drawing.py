@@ -5,7 +5,7 @@ lỗ thủng 'THR', vát 45° 'VAT C…'. Các vị trí cùng độ sâu nằm 
 cung/tròn là cung/tròn thật (kể cả khi file 3D chia chúng thành nhiều đoạn thẳng).
 
 Cách lấy hình:
-  - viền phôi + lỗ thủng: gộp các lát cắt ngang ở giữa mọi khoảng cao độ;
+  - viền phôi + lỗ thủng: chỗ trống ở mọi lát cắt ngang (giữa từng cặp cao độ);
   - hốc: các mặt phẳng ngang nằm giữa 2 mặt phôi. Lỗ nằm trong đáy hốc được lấp kín, trừ khi bên trong còn
     phần cao bằng mặt phôi (đảo). Biên bị hốc sâu hơn cắt ngang được vẽ lại trọn vẹn (complete_loop);
   - vát: mặt nghiêng 45°, nét vẽ là cạnh phía thành đứng.
@@ -19,16 +19,18 @@ from dataclasses import dataclass, field
 
 import ezdxf
 import numpy as np
+from shapely import make_valid
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from .batch import safe_name, unique_names
 from .rules import fmt
-from .step import _bool, _fn, _occ, _unify
+from .step import _bool, _fn, _occ
 from .step_part import load_step_part
 
 FIT_TOL = 0.02              # sai lệch cho phép khi gộp đoạn thẳng vụn thành cung (mm)
 MAX_STEP = math.radians(31)  # 1 đoạn thẳng chắn góc lớn hơn thế này thì là cạnh thật, không phải cung
+MAX_SAG = 0.05              # cung được phình xa đoạn thẳng nó thay thế tối đa bấy nhiêu (mm)
 TEXT_H = 5.0
 
 
@@ -37,14 +39,14 @@ class Loop:
     """Một nét kín: danh sách ('L', p0, p1) / ('A', tâm, r, góc đầu, góc quét) hoặc [('C', tâm, r)]."""
     segs: list
 
-    def points(self) -> np.ndarray:
+    def points(self, deg: float = 3.0) -> np.ndarray:
         out = []
         for s in self.segs:
             if s[0] == "L":
                 out.append(s[1])
             elif s[0] == "A":
                 _, c, r, a0, sweep = s
-                n = max(2, int(abs(sweep) / math.radians(3)) + 1)
+                n = max(2, int(abs(sweep) / math.radians(deg)) + 1)
                 out += [(c[0] + r * math.cos(a), c[1] + r * math.sin(a))
                         for a in a0 + sweep * np.arange(n) / n]
             else:
@@ -53,8 +55,18 @@ class Loop:
                         for a in np.linspace(0, 2 * math.pi, 120, endpoint=False)]
         return np.array(out, float)
 
+    def valid(self) -> bool:
+        pts = self.points(0.25)         # chia mịn: cung lấn qua đoạn bên cạnh vài phần trăm mm cũng phải thấy
+        return len(pts) >= 3 and Polygon(pts).is_valid
+
     def polygon(self) -> Polygon:
-        return Polygon(self.points())
+        """Luôn trả về đa giác hợp lệ (nét tự chạm rất nhỏ làm phép gộp hình của shapely báo lỗi)."""
+        p = Polygon(self.points())
+        if p.is_valid:
+            return p
+        parts = [g for g in getattr(make_valid(p), "geoms", [make_valid(p)]) if g.geom_type.endswith("Polygon")]
+        parts = [q for g in parts for q in getattr(g, "geoms", [g])]
+        return max(parts, key=lambda q: q.area) if parts else Polygon()
 
 
 @dataclass
@@ -104,20 +116,23 @@ def _circle3(p, q, r):
     return (p[0] + ux, p[1] + uy), math.hypot(ux, uy)
 
 
-def _fit(pts):
+def _fit(pts, tol):
     """Các điểm liên tiếp có nằm trên 1 cung không -> ('A', tâm, r, góc đầu, góc quét) hoặc None."""
     got = _circle3(pts[0], pts[len(pts) // 2], pts[-1] if math.dist(pts[0], pts[-1]) > FIT_TOL
                    else pts[2 * len(pts) // 3])
     if got is None:
         return None
     c, r = got
-    if r > 1e4 or any(abs(math.dist(c, p) - r) > FIT_TOL for p in pts):
+    if r > 1e4 or any(abs(math.dist(c, p) - r) > tol for p in pts):
         return None
     angles = [math.atan2(p[1] - c[1], p[0] - c[0]) for p in pts]
     steps = [(b - a + math.pi) % (2 * math.pi) - math.pi for a, b in zip(angles, angles[1:])]
     if not (all(s > 0 for s in steps) or all(s < 0 for s in steps)):
         return None
     if max(abs(s) for s in steps) > MAX_STEP or abs(sum(steps)) > 2 * math.pi + 1e-6:
+        return None
+    # đầu mút nằm trên cung chưa đủ: cạnh thẳng dài cạnh góc bo sẽ bị uốn cong theo cung rất lớn
+    if r * (1 - math.cos(max(abs(s) for s in steps) / 2)) > MAX_SAG:
         return None
     return ("A", c, r, angles[0], sum(steps))
 
@@ -126,7 +141,7 @@ def _same_circle(a, b) -> bool:
     return math.dist(a[1], b[1]) < FIT_TOL and abs(a[2] - b[2]) < FIT_TOL
 
 
-def simplify_loop(segs: list, closed: bool = True) -> list:
+def simplify_loop(segs: list, closed: bool = True, tol: float = FIT_TOL) -> list:
     """Gộp đoạn thẳng vụn thành cung, nối các cung cùng tâm, nối đoạn thẳng hàng; đủ 360° -> đường tròn."""
     if len(segs) == 1 and segs[0][0] == "C":
         return segs
@@ -152,7 +167,7 @@ def simplify_loop(segs: list, closed: bool = True) -> list:
             continue
         best, j = None, i + 3                       # cần ít nhất 3 đoạn liên tiếp mới coi là cung
         while j <= len(segs) and all(s[0] == "L" for s in segs[i:j]):
-            arc = _fit([segs[i][1]] + [s[2] for s in segs[i:j]])
+            arc = _fit([segs[i][1]] + [s[2] for s in segs[i:j]], tol)
             if arc is None:
                 break
             best, j = (arc, j), j + 1
@@ -177,6 +192,16 @@ def simplify_loop(segs: list, closed: bool = True) -> list:
     if closed and len(merged) == 1 and merged[0][0] == "A" and abs(abs(merged[0][4]) - 2 * math.pi) < 0.01:
         return [("C", merged[0][1], merged[0][2])]
     return merged
+
+
+def fit_loop(segs: list) -> Loop:
+    """Gộp cung nhưng không để nét tự cắt: cung nội suy phình qua đoạn bên cạnh thì nội suy chặt hơn,
+    vẫn không được thì giữ nguyên các đoạn gốc."""
+    for tol in (FIT_TOL, FIT_TOL / 4):
+        loop = Loop(simplify_loop(segs, tol=tol))
+        if loop.valid():
+            return loop
+    return Loop(list(segs))
 
 
 def _merge(a, b):
@@ -265,7 +290,7 @@ def complete_loop(loop: Loop, deeper) -> list:
                 j = i + len(new)
                 break
         i = j
-    return [Loop(simplify_loop(segs))]
+    return [fit_loop(segs)]
 
 
 # ------------------------------------------------------------------ đọc khối OCC
@@ -320,7 +345,7 @@ def _wire_loop(wire, face) -> Loop | None:
         ex.Next()
     if not segs:
         return None
-    loop = Loop(simplify_loop(segs))
+    loop = fit_loop(segs)
     return loop if len(loop.points()) >= 3 else None
 
 
@@ -355,24 +380,45 @@ def _z_range(face) -> tuple[float, float]:
     return (min(zs), max(zs)) if zs else (0.0, 0.0)
 
 
-def _silhouette_faces(solid, levels, bbox):
-    """Gộp các lát cắt ngang giữa từng cặp cao độ liên tiếp -> hình chiếu chính xác của khối."""
+def _silhouette(solid, levels, bbox) -> tuple[list, list]:
+    """(viền phôi, lỗ thủng) theo hình chiếu chính xác của khối.
+
+    Lấy một tấm phẳng trừ đi lát cắt ngang ở giữa từng cặp cao độ: phần còn trống là chỗ không có vật liệu ở
+    mọi độ cao. Mảnh trống chạm mép tấm là phía ngoài (lỗ bên trong nó = viền phôi), các mảnh khác là lỗ thủng.
+    Phải trừ LẦN LƯỢT từng lát: các lát chồng lên nhau, đưa vào OpenCascade một lượt (hợp hoặc trừ) thì
+    file thật cho kết quả sai, hốc thành ra lỗ thủng.
+    """
     o = _occ()
     gp, BB = o["gp"], o["BRepBuilderAPI"]
     x0, y0, x1, y1 = bbox
+
+    def sheet(z):
+        pln = gp.gp_Pln(gp.gp_Pnt(0, 0, z), gp.gp_Dir(0, 0, 1))
+        return BB.BRepBuilderAPI_MakeFace(pln, x0 - 1, x1 + 1, y0 - 1, y1 + 1).Face()
+
     slices = []
     for a, b in zip(levels, levels[1:]):
         if b - a < 0.005:
             continue
-        pln = gp.gp_Pln(gp.gp_Pnt(0, 0, (a + b) / 2), gp.gp_Dir(0, 0, 1))
-        sheet = BB.BRepBuilderAPI_MakeFace(pln, x0 - 1, x1 + 1, y0 - 1, y1 + 1).Face()
-        cut = _bool(o, "BRepAlgoAPI_Common", [solid], [sheet])
+        cut = _bool(o, "BRepAlgoAPI_Common", [solid], [sheet((a + b) / 2)])
         t = gp.gp_Trsf()
         t.SetTranslation(gp.gp_Vec(0, 0, -(a + b) / 2))
         slices += _faces(BB.BRepBuilderAPI_Transform(cut, t, True).Shape())
-    if len(slices) < 2:
-        return slices
-    return _faces(_unify(_bool(o, "BRepAlgoAPI_Fuse", slices[:1], slices[1:])))
+    if not slices:
+        return [], []
+    outline, holes = [], []
+    empty = sheet(0.0)
+    for s in slices:
+        empty = _bool(o, "BRepAlgoAPI_Cut", [empty], [s])
+    for face in _faces(empty):
+        outer, inner = _face_loops(face)
+        if outer is None:
+            continue
+        if outer.points()[:, 0].min() < x0 - 0.5:
+            outline += inner
+        elif outer.polygon().area > 0.05:               # bỏ khe li ti giữa các lát
+            holes.append(outer)
+    return outline, holes
 
 
 def _chamfer_edges(face, z) -> list:
@@ -467,12 +513,7 @@ def read_drawing(solid, name: str) -> PartDrawing:
     _fn(BRepBndLib, "Add")(solid, box)
     lo_p, hi_p = box.CornerMin(), box.CornerMax()
     bbox = (lo_p.X(), lo_p.Y(), hi_p.X(), hi_p.Y())
-    outline, thr = [], []
-    for face in _silhouette_faces(solid, sorted(levels), bbox):
-        outer, inner = _face_loops(face)
-        if outer:
-            outline.append(outer)
-            thr += inner
+    outline, thr = _silhouette(solid, sorted(levels), bbox)
     if not outline:
         raise ValueError("File 3D không có khối nào.")
 
@@ -509,9 +550,11 @@ def read_drawing(solid, name: str) -> PartDrawing:
 # ------------------------------------------------------------------ ghi DXF
 def _add_path(msp, segs, closed, layer, dx, dy):
     attr = {"layer": layer}
+    # làm tròn: 2 cạnh trùng nhau mà lệch cỡ 0.000001 mm làm OpenCascade không cắt được khối
+    R = lambda v: round(float(v), 4)  # noqa: E731
     if len(segs) == 1 and segs[0][0] == "C":
         _, c, r = segs[0]
-        msp.add_circle((c[0] + dx, c[1] + dy), r, dxfattribs=attr)
+        msp.add_circle((R(c[0] + dx), R(c[1] + dy)), R(r), dxfattribs=attr)
         return
     pts = []
     for s in segs:
@@ -527,7 +570,7 @@ def _add_path(msp, segs, closed, layer, dx, dy):
     if not closed:
         e = _end(segs[-1])
         pts.append((e[0] + dx, e[1] + dy, 0.0))
-    msp.add_lwpolyline(pts, format="xyb", close=closed, dxfattribs=attr)
+    msp.add_lwpolyline([(R(x), R(y), b) for x, y, b in pts], format="xyb", close=closed, dxfattribs=attr)
 
 
 def _needs_inside(part: PartDrawing, loops) -> bool:
