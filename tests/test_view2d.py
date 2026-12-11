@@ -1,4 +1,4 @@
-"""Kiểm thử màu hiển thị và làm nổi layer trên khung 2D (GD2)."""
+"""Kiểm thử màu hiển thị 2D (GD2) và tự thu vừa khung (GD11)."""
 from __future__ import annotations
 
 import colorsys
@@ -36,7 +36,7 @@ def test_display_color_keeps_hue_and_bright_colors_unchanged():
     assert gray[0] == gray[1] == gray[2] and contrast_ratio(gray, BG) >= 3.0
 
 
-def test_view2d_recolor_and_highlight(tmp_path):
+def test_view2d_recolor_highlight_and_autofit(tmp_path):
     from PySide6 import QtWidgets
     from jig2d3d.ui.view2d import View2D
 
@@ -63,4 +63,19 @@ def test_view2d_recolor_and_highlight(tmp_path):
     v.set_highlight(None)
     assert b2.pen().widthF() == pytest.approx(w0) and f1.opacity() == 1.0
 
+    # GD11: đổi cỡ -> tự thu vừa; người dùng đã phóng thì giữ nguyên
+    v.resize(900, 500)
+    app.processEvents()
+    s_fit = v.transform().m11()
+    v.resize(450, 300)
+    app.processEvents()
+    assert v.transform().m11() < s_fit
+    v.scale(2, 2)
+    v._user_view = True
+    s_user = v.transform().m11()
+    v.resize(800, 500)
+    app.processEvents()
+    assert v.transform().m11() == pytest.approx(s_user)
+    v.fit()
+    assert v._user_view is False
     v.close()

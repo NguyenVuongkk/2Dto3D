@@ -38,6 +38,8 @@ class View2D(QtWidgets.QGraphicsView):
         self._layer_items: dict[str, list[QtWidgets.QGraphicsItem]] = {}
         self._base: dict = {}              # item -> (pen, brush) gốc từ DXF
         self._hl: str | None = None        # layer đang nổi bật
+        self._user_view = False            # người dùng đã tự phóng / dịch
+        self._press_scroll = None
         self._bg_rgb = hex_to_rgb(BG)
         self._color_cache: dict = {}
         self._has_doc = False
@@ -64,6 +66,7 @@ class View2D(QtWidgets.QGraphicsView):
         self._layer_items.clear()
         self._base.clear()
         self._hl = None
+        self._user_view = False
         self.resetTransform()
         self.scale(1, -1)
         self._empty_hint()
@@ -91,6 +94,7 @@ class View2D(QtWidgets.QGraphicsView):
                               it.brush() if hasattr(it, "brush") else None)
         self._hl = None
         self._restyle(None, force=True)      # chỉ đổi màu lúc vẽ, dữ liệu DXF giữ nguyên
+        self._user_view = False
         self.fit()
 
     def set_layer_visible(self, layer: str, on: bool):
@@ -146,11 +150,28 @@ class View2D(QtWidgets.QGraphicsView):
             rect = rect.united(it.sceneBoundingRect())
         if rect.isNull():
             rect = self.scene().itemsBoundingRect()
+        vp = self.viewport().size()
+        if vp.width() < 20 or vp.height() < 20:
+            return          # khung chưa hiện / quá nhỏ: sẽ vừa lại khi hiện (showEvent)
         self.fitInView(rect.adjusted(-5, -5, 5, 5), QtCore.Qt.KeepAspectRatio)
+        self._user_view = False
+
+    def _autofit(self):
+        if self._has_doc and not self._user_view:
+            self.fit()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._autofit()                    # đổi cỡ cửa sổ / kéo thanh chia -> tự thu vừa
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._autofit()                    # chuyển sang tab 2D -> tự thu vừa
 
     def wheelEvent(self, ev: QtGui.QWheelEvent):
         k = 1.2 if ev.angleDelta().y() > 0 else 1 / 1.2
         self.scale(k, k)
+        self._user_view = True
 
     def mouseMoveEvent(self, ev):
         p = self.mapToScene(ev.position().toPoint())
@@ -161,7 +182,16 @@ class View2D(QtWidgets.QGraphicsView):
         if ev.button() == QtCore.Qt.MiddleButton or ev.button() == QtCore.Qt.LeftButton:
             self.fit()
 
+    def mouseReleaseEvent(self, ev):
+        super().mouseReleaseEvent(ev)
+        if self._press_scroll is not None:
+            now = (self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+            if now != self._press_scroll:
+                self._user_view = True     # người dùng đã kéo (dịch) bản vẽ
+            self._press_scroll = None
+
     def mousePressEvent(self, ev):
+        self._press_scroll = (self.horizontalScrollBar().value(), self.verticalScrollBar().value())
         if ev.button() == QtCore.Qt.LeftButton:
             p = self.mapToScene(ev.position().toPoint())
             tol = 4 / max(self.transform().m11(), 1e-9)
