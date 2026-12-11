@@ -1,4 +1,4 @@
-"""Kiểm thử hồi quy cho các sửa lỗi P0 và tính năng nâng cấp (CAD/STEP/DFM/Lắp ghép/Báo giá/i18n)."""
+"""Kiểm thử hồi quy cho các sửa lỗi P0 và tính năng nâng cấp (CAD/STEP/DFM/Lắp ghép/i18n)."""
 from __future__ import annotations
 
 import ast
@@ -15,8 +15,6 @@ from jig2d3d import i18n
 from jig2d3d.core.assembly import (build_assembly, parse_block_name, save_assembly_step,
                                    save_positions)
 from jig2d3d.core.model import JigModel, v_gap
-from jig2d3d.core.quote import (QuoteInput, estimate_features, export_csv, load_params,
-                                quote_from_model, read_pnp)
 from jig2d3d.core.rules import LayerRule, parse_layer
 from jig2d3d.core.solid import build_solid, mesh_volume
 from jig2d3d.core.step import build_step_shape, shape_volume
@@ -243,52 +241,6 @@ def test_solid_thread_safety_and_invalid_depth_guard(tmp_path):
     out = tmp_path / "mesh_ok.step"
     nf = save_step_mesh(str(out), v, t, "TEST")
     assert nf > 0 and out.stat().st_size > 1000
-
-
-# ------------------------------------------------------------------ 8. Báo giá: gốc lệch, inch/mil, phut_ga, DXF quote, CSV zh
-def test_quote_offset_origin_units_legacy_key_and_dxf_mode(tmp_path):
-    # gốc tọa độ ở tâm board (-30..+20) + đơn vị mil trong tiêu đề file
-    pnp_mil = """Altium Pick and Place
-Units used in this file : mil
-Designator,Layer,Footprint,Center-X,Center-Y,Rotation
-R1,BottomLayer,0603,-500,-400,0
-R2,BottomLayer,0603,-450,-400,0
-J1,TopLayer,HDR-1X4,500,400,0
-"""
-    comps = read_pnp(pnp_mil)
-    assert len(comps) == 3 and comps[0].x == pytest.approx(-500 * 0.0254)
-    feat = estimate_features(QuoteInput(pcb_w=100, pcb_h=80, comps=comps))
-    assert feat.so_cua_so == 1 and feat.so_hoc == 1
-    assert any("dời gốc tọa độ" in w for w in feat.canh_bao)
-
-    # tương thích ngược khóa 'phut_gá' cũ
-    cfg = tmp_path / "bg.json"
-    cfg.write_text('{"phut_gá": 15}', encoding="utf-8")
-    assert load_params(str(cfg))["phut_ga"] == 15
-
-    # báo giá trực tiếp từ DXF
-    doc = ezdxf.new()
-    doc.header["$INSUNITS"] = 4
-    msp = doc.modelspace()
-    _rect(msp, "PHOI 8", 0, 0, 200, 150)
-    _rect(msp, "F2", 10, 10, 100, 80)
-    _rect(msp, "B3", 20, 20, 40, 40)
-    _rect(msp, "THR", 130, 30, 30, 30)
-    fn = str(tmp_path / "q.dxf")
-    doc.saveas(fn)
-    q = quote_from_model(JigModel(fn), vat_lieu="Durostone", so_luong=2, so_kep=4)
-    assert q.don_gia > 0 and q.tong == q.don_gia * 2
-    assert any("Gá phôi (2 mặt)" in ln.hang_muc for ln in q.lines)
-
-    # xuất CSV theo ngôn ngữ Trung Quốc
-    i18n.set_lang("zh")
-    try:
-        csv_path = tmp_path / "bg_zh.csv"
-        export_csv(q, str(csv_path))
-        txt = csv_path.read_text(encoding="utf-8-sig")
-        assert "项目" in txt and "售价" in txt and "Đơn giá bán" not in txt
-    finally:
-        i18n.set_lang("vi")
 
 
 # ------------------------------------------------------------------ 9. Nhận diện mặt phẳng / mặt cong STEP

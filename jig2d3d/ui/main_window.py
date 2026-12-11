@@ -206,11 +206,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
-        self.act_quote = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogInfoView), "",
-                                      self.quote_open)
-        self.tx.add(self.act_quote.setText, "Báo giá pallet")
-        self.tx.add(self.act_quote.setToolTip,
-                    "Báo giá nhanh pallet hàn sóng từ kích thước PCB và file pick & place (chưa cần bản vẽ jig)")
 
         self.addToolBarBreak()
         tb2 = self.addToolBar("dfm")
@@ -684,11 +679,6 @@ class MainWindow(QtWidgets.QMainWindow):
             text += "\n\n" + tr("⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên "
                                  "bản vẽ. Hãy kiểm tra lại các vị trí đó.", n=skipped)
         QtWidgets.QMessageBox.information(self, APP, text)
-
-    def quote_open(self):
-        from .quote_dialog import QuoteDialog
-        vol = self.view3d.volume if (self.solid is not None and self.view3d.volume > 0) else None
-        QuoteDialog(self, self.settings, model=self.model, solid_vol=vol).exec()
 
     def batch_open(self):
         """Nút 'Xuất hàng loạt': chọn file DXF nhiều linh kiện và làm thẳng quy trình hàng loạt."""

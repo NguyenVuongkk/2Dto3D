@@ -140,16 +140,6 @@ tròn thật, không có phần vát V).
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
   bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Trong bộ lắp ghép, vật liệu đã chọn được lưu cùng vị trí vào `<tên DXF>.lapghep.json`.
 
-## Báo giá nhanh pallet hàn sóng (từ Pick & Place hoặc trực tiếp từ DXF)
-Nút **Báo giá pallet** trên thanh công cụ:
-- **Khi đang mở bản vẽ DXF**: có thể tích chọn **Tính trực tiếp từ bản vẽ DXF đang mở** để báo giá CNC dựa trên kích thước phôi, thể tích phay bỏ, chu vi hốc và chiều dài vát thực tế của `JigModel`.
-- **Khi chưa có bản vẽ jig**: nhập kích thước PCB/panel, số board/pallet, vật liệu, số lượng; chọn file **pick & place** (CSV/TXT của Altium, KiCad, Eagle… – tự dò cột, tự nhận đơn vị mm/mil/inch và tự dời gốc tọa độ lệch về trong PCB) hoặc nhập tay số linh kiện THT / SMD mặt dưới.
-- Chân THT → **cửa sổ hở**, SMD mặt dưới → **hốc tránh** (sâu = cao linh kiện + 0,5 mm); các vùng cách nhau < 3 mm gộp thành 1.
-- Ước lượng phôi (lề 25 mm/bên, chọn chiều dày tấm có sẵn), phay thô/tinh, vát dòng thiếc, gá 1–2 mặt, CAM (chia theo số lượng), kẹp, lắp ráp → giá vốn × (1 + rủi ro) × (1 + lợi nhuận) × hệ số lô.
-- File pick & place thường **không có linh kiện THT** → nhập tay số THT.
-- Đơn giá mặc định chỉ là số mẫu: bấm **Sửa đơn giá…** để mở `~/.jig2d3d/baogia.json`, sửa rồi **Nạp lại đơn giá**. Xuất bảng ra CSV (mở bằng Excel).
-- Độ chính xác khoảng ±15–20 %; khi đã có DXF nên đối chiếu lại để chỉnh hệ số (MRR, phút gá, phút CAM…).
-
 ## Quy ước tên layer
 
 Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.
