@@ -355,6 +355,8 @@ class BatchDialog(QtWidgets.QDialog):
             self.view = AssemblyView(asm, asm_name)
             split.addWidget(self.view)
             editor = AssemblyEditor(asm, self.view)
+            need = editor.table.needed_width() + 40          # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
+            editor.setMinimumWidth(need)
             if items:
                 tabs = QtWidgets.QTabWidget()
                 tabs.addTab(editor, tr("Lắp ghép"))
@@ -363,7 +365,7 @@ class BatchDialog(QtWidgets.QDialog):
             else:
                 split.addWidget(editor)
             split.setStretchFactor(0, 1)
-            split.setSizes([1300, 600])
+            split.setSizes([1900 - need, need])
             lay.addWidget(split, 1)
         else:
             lay.addWidget(CardGrid(self.cards), 1)

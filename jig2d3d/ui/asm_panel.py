@@ -50,6 +50,11 @@ def make_plotter(parent, center):
     return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
 
 
+CHROME_COMBO = 44     # lề + nút thả xuống của ô chọn trong bảng (theme.py: padding 6 + 18, viền 2)
+CHROME_SPIN = 32      # lề + cặp nút tăng/giảm của ô số trong bảng
+CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
+
+
 class MaterialBox(QtWidgets.QComboBox):
     """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
 
@@ -61,7 +66,7 @@ class MaterialBox(QtWidgets.QComboBox):
         f13 = QtGui.QFont("Segoe UI")
         f13.setPixelSize(13)
         w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(n)) for n in PART_DENSITY)
-        self.setMinimumWidth(w + 44)
+        self.setMinimumWidth(w + CHROME_COMBO)
 
     def wheelEvent(self, e):
         e.ignore()
@@ -76,7 +81,7 @@ class _PosBox(QtWidgets.QComboBox):
         f13 = QtGui.QFont("Segoe UI")
         f13.setPixelSize(13)
         w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(t)) for _, t in labels)
-        self.setMinimumWidth(w + 44)
+        self.setMinimumWidth(w + CHROME_COMBO)
 
     def wheelEvent(self, e):
         e.ignore()
@@ -111,9 +116,10 @@ class PartTable(QtWidgets.QTableWidget):
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         hh = self.horizontalHeader()
-        hh.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        for c in range(1, 6):
-            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
+        hh.setStretchLastSection(False)
+        for c in range(6):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
+            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         for row, p in enumerate(self.parts):
             self.setItem(row, 0, QtWidgets.QTableWidgetItem(p.block))
             pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
@@ -128,7 +134,36 @@ class PartTable(QtWidgets.QTableWidget):
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
         self.sync()
         self.resizeRowsToContents()
+        self._fit_columns()
         self.itemSelectionChanged.connect(self._selected)
+
+    def _fit_columns(self):
+        """Mỗi cột vừa đủ nội dung dài nhất: mã bản vẽ đọc trọn, ô số / ô chọn không thừa chỗ."""
+        f13 = QtGui.QFont("Segoe UI")
+        f13.setPixelSize(13)
+        fm = QtGui.QFontMetrics(f13)
+        fb = QtGui.QFont(f13)
+        fb.setBold(True)
+        fmb = QtGui.QFontMetrics(fb)
+        head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in (
+            "Linh kiện", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")]
+        pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
+        gap_txt = "-2000.00"
+        want = [
+            max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL,
+            pos.minimumWidth() if pos else 0,
+            fm.horizontalAdvance("20") + CHROME_SPIN + 8,
+            fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
+            mat.minimumWidth() if mat else 0,
+            max((fm.horizontalAdvance(fmt_mass(p.mass_g)) for p in self.parts), default=0) + CHROME_CELL,
+        ]
+        self._col_w = [max(a, b) for a, b in zip(want, head)]
+        for c, w in enumerate(self._col_w):
+            self.setColumnWidth(c, w)
+
+    def needed_width(self) -> int:
+        """Bề rộng khung bảng để thấy đủ mọi cột mà không có thanh cuộn ngang."""
+        return sum(self._col_w) + self.verticalScrollBar().sizeHint().width() + 2 * self.frameWidth() + 4
 
     def sync(self):
         """Đưa giá trị đang dùng của từng linh kiện lên bảng."""

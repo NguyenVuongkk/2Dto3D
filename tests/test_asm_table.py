@@ -1,0 +1,37 @@
+"""Bảng linh kiện lắp ghép (GD14): mã bản vẽ dài đọc trọn, không có thanh cuộn ngang."""
+from __future__ import annotations
+
+import ezdxf
+from PySide6 import QtGui, QtWidgets
+
+NAMES = [("KTD00215-PLATE-BASE-A12_BASE", 10, 200, 150),
+         ("KTD00215-PLATE-UPPER-A13_Tren1_0", 5, 150, 100),
+         ("KTD00215-SUPPORT-LOWER-7_Duoi1_0", 4, 150, 120)]
+
+
+def test_part_table_shows_full_codes(tmp_path):
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import PartTable
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    for n, t, w, h in NAMES:
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True, dxfattribs={"layer": f"PHOI {t}"})
+    msp.add_lwpolyline([(0, 500), (900, 500), (900, 900), (0, 900)], close=True, dxfattribs={"layer": "lapghep"})
+    for i, (n, *_r) in enumerate(NAMES):
+        msp.add_blockref(n, (20 + 8 * i, 520 + 8 * i))
+    p = tmp_path / "a.dxf"
+    doc.saveas(p)
+    t = PartTable(build_assembly(JigModel(str(p))))
+    t.resize(t.needed_width(), 300)
+    t.show()
+    app.processEvents()
+    f = QtGui.QFont("Segoe UI")
+    f.setPixelSize(13)
+    fm = QtGui.QFontMetrics(f)
+    for r, part in enumerate(t.parts):
+        assert t.columnWidth(0) >= fm.horizontalAdvance(part.block)        # không bị cắt thành "…"
+    assert not t.horizontalScrollBar().isVisible()
+    assert t.columnWidth(2) < 70 and t.columnWidth(3) < 100                # Cấp, Khe thu gọn
