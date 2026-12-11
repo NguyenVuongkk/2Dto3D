@@ -842,3 +842,15 @@ def test_assembly_step_and_i18n(tmp_path):
                    for i in a.issues)
     finally:
         i18n.set_lang("vi")
+
+
+def test_arrow_tip_stays_away_from_covering_part():
+    """Tấm nền bị che ở giữa: đầu mũi tên phải nằm sâu trong phần nhìn thấy, không sát mép linh kiện đè lên."""
+    import numpy as np
+    from jig2d3d.ui.asm_pdf import ANCHOR_INSET, anchor_points
+    ids = np.zeros((300, 400), int)
+    ids[20:280, 20:380] = 1
+    ids[60:240, 60:300] = 2
+    x, y = (int(v) for v in anchor_points(ids, 2, {})[0])
+    r = ANCHOR_INSET - 1
+    assert np.all(ids[y - r:y + r + 1, x] == 1) and np.all(ids[y, x - r:x + r + 1] == 1)

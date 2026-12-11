@@ -22,6 +22,7 @@ EDGE_WIDTH = 2              # bề dày nét cạnh, tính theo khung RENDER
 VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
 ROW_H = 58                  # chiều cao 1 dòng bảng thông số
+ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy ít nhất chừng này (theo khung RENDER)
 MAX_ROWS_WITH_PICTURE = 12  # nhiều hơn thì bảng sang trang riêng
 ROWS_PER_PAGE = 30
 # (tiêu đề cột, bề rộng)
@@ -84,14 +85,26 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
 
 
 def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, float]]:
-    """Điểm đặt đầu mũi tên của từng linh kiện: điểm NHÌN THẤY ĐƯỢC gần trọng tâm phần nhìn thấy nhất."""
+    """Điểm đặt đầu mũi tên của từng linh kiện: điểm NHÌN THẤY ĐƯỢC gần trọng tâm phần nhìn thấy nhất,
+    lùi vào cách mép ANCHOR_INSET (phần hẹp hơn thì lấy chỗ sâu nhất) để không nhầm sang linh kiện che nó."""
     out = []
     for i in range(n):
         ys, xs = np.nonzero(ids == i + 1)
         if not len(xs):
             out.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
             continue
-        k = np.argmin((xs - xs.mean()) ** 2 + (ys - ys.mean()) ** 2)
+        cx, cy = xs.mean(), ys.mean()
+        left, top = xs.min(), ys.min()
+        inner = np.pad(ids[top:ys.max() + 1, left:xs.max() + 1] == i + 1, 1)
+        for _ in range(ANCHOR_INSET):                    # gọt dần mép phần nhìn thấy
+            e = (inner[1:-1, 1:-1] & inner[:-2, 1:-1] & inner[2:, 1:-1]
+                 & inner[1:-1, :-2] & inner[1:-1, 2:])
+            if not e.any():
+                break
+            inner = np.pad(e, 1)
+        ys, xs = np.nonzero(inner)
+        ys, xs = ys + top - 1, xs + left - 1
+        k = np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)
         out.append((float(xs[k]), float(ys[k])))
     return out
 
