@@ -1,4 +1,5 @@
-"""Xuất bản vẽ lắp ráp PDF: hình chiếu trục đo đã nổ, mũi tên chỉ vào từng linh kiện, ghi tên block.
+"""Xuất bản vẽ lắp ráp PDF: hình chiếu trục đo đã nổ, mũi tên chỉ vào từng linh kiện (ghi mã bản vẽ),
+bảng kích thước – vật liệu – trọng lượng (đơn vị mm) ở cuối trang.
 
 Dựng ảnh offscreen 2 lượt cùng góc nhìn: lượt 1 mỗi linh kiện 1 màu mã số (để biết chỗ nào nhìn thấy được,
 đầu mũi tên đặt đúng lên linh kiện đó), lượt 2 là hình đẹp nền trắng có cạnh. Chữ và mũi tên vẽ bằng Qt
@@ -13,10 +14,17 @@ from PySide6 import QtCore, QtGui
 
 from ..core.assembly import Assembly, explode_offsets
 from ..i18n import tr
+from .view3d import fmt_mass
 
 RENDER = (2000, 1600)       # điểm ảnh của hình 3D trong PDF
 VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
+ROW_H = 58                  # chiều cao 1 dòng bảng thông số
+MAX_ROWS_WITH_PICTURE = 12  # nhiều hơn thì bảng sang trang riêng
+ROWS_PER_PAGE = 30
+# (tiêu đề cột, bề rộng)
+COLUMNS = (("STT", 130), ("Mã bản vẽ", 760), ("Dài (mm)", 260), ("Rộng (mm)", 260), ("Cao (mm)", 260),
+           ("Vật liệu", 420), ("SL", 130), ("Trọng lượng", 330))
 
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
@@ -105,6 +113,56 @@ def layout_labels(anchors, top: float, bottom: float, row_h: float):
     return out
 
 
+def part_code(p) -> str:
+    """Mã bản vẽ = tên block bỏ phần đuôi quy định vị trí lắp và khoảng cách."""
+    return (p.named or p.bn).code or p.block
+
+
+def _mm(v: float) -> str:
+    return f"{round(float(v), 2):g}"
+
+
+def bom_rows(asm: Assembly) -> list[list[str]]:
+    """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, kích thước, vật liệu) gộp lại,
+    trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
+    groups: dict[tuple, list] = {}
+    for p in sorted(asm.parts, key=part_code):
+        x0, y0, x1, y1 = p.plate.bounds
+        key = (part_code(p), _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
+        groups.setdefault(key, []).append(p)
+    rows = []
+    for n, ((code, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
+        rows.append([str(n), code, x, y, z, tr(material), str(len(parts)),
+                     fmt_mass(sum(p.mass_g for p in parts))])
+    materials = ", ".join(dict.fromkeys(tr(p.material) for p in asm.parts))
+    rows.append(["", tr("Tổng thể cả bộ"), *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
+                 fmt_mass(asm.mass_g)])
+    return rows
+
+
+def _draw_table(pt: QtGui.QPainter, pdf, rows, left: float, top: float, bold_last: bool):
+    font = QtGui.QFont("Segoe UI")
+    font.setPixelSize(34)
+    black = QtGui.QColor("#111111")
+    width = sum(w for _, w in COLUMNS)
+    lines = [[tr(h) for h, _ in COLUMNS]] + rows
+    for r, row in enumerate(lines):
+        y = top + r * ROW_H
+        bold = r == 0 or (bold_last and r == len(lines) - 1)
+        font.setBold(bold)
+        pt.setFont(font)
+        fm = QtGui.QFontMetricsF(font, pdf)
+        if bold:
+            pt.fillRect(QtCore.QRectF(left, y, width, ROW_H), QtGui.QColor("#e8ecf0"))
+        x = left
+        for text, (_, w) in zip(row, COLUMNS):
+            cell = QtCore.QRectF(x, y, w, ROW_H)
+            pt.setPen(QtGui.QPen(black, 2))
+            pt.drawRect(cell)
+            pt.drawText(cell, QtCore.Qt.AlignCenter, fm.elidedText(text, QtCore.Qt.ElideRight, w - 16))
+            x += w
+
+
 def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
                         explode: float = DEFAULT_EXPLODE):
     """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang. colors: màu từng linh kiện theo thứ tự asm.parts;
@@ -135,8 +193,15 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     try:
         W, H, M = 2970, 2100, 80
         black = QtGui.QColor("#111111")
-        pt.setPen(QtGui.QPen(black, 4))
-        pt.drawRect(QtCore.QRectF(M / 2, M / 2, W - M, H - M))      # khung bản vẽ
+
+        def frame():
+            pt.setPen(QtGui.QPen(black, 4))
+            pt.drawRect(QtCore.QRectF(M / 2, M / 2, W - M, H - M))      # khung bản vẽ
+        frame()
+        rows = bom_rows(asm)
+        table_left = (W - sum(w for _, w in COLUMNS)) / 2
+        same_page = len(rows) <= MAX_ROWS_WITH_PICTURE
+        table_h = (len(rows) + 1) * ROW_H if same_page else 0
 
         font = QtGui.QFont("Segoe UI")
         font.setPixelSize(64)
@@ -151,7 +216,8 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pt.drawText(QtCore.QRectF(M, M + 95, W - 2 * M, 60), QtCore.Qt.AlignCenter,
                     tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=sx, y=sy, z=sz))
 
-        top, bottom = M + 220, H - M - 40
+        top = M + 220
+        bottom = H - M - 40 - (table_h + 40 if same_page else 0)
         col_w = 560                             # bề rộng cột chữ mỗi bên
         area = QtCore.QRectF(M + col_w + 40, top, W - 2 * (M + col_w + 40), bottom - top)
         k = min(area.width() / cw, area.height() / ch)
@@ -167,7 +233,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pt.setFont(font)
         fm = QtGui.QFontMetricsF(font, pdf)
         for p, (ax, ay), (left, ly) in zip(asm.parts, pts, places):
-            text = fm.elidedText(p.block, QtCore.Qt.ElideMiddle, col_w - 20)
+            text = fm.elidedText(part_code(p), QtCore.Qt.ElideMiddle, col_w - 20)
             tw = fm.horizontalAdvance(text)
             tx = M + 20 if left else W - M - 20 - tw
             end = tx + tw + 12 if left else tx - 12           # đầu đường dẫn sát chữ
@@ -178,6 +244,15 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
                         QtCore.QPointF(tx + tw, ly + fm.ascent() / 2 + 6))
             pt.drawPolyline([QtCore.QPointF(end, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
             _arrow_head(pt, (elbow, ly), (ax, ay), black)
+
+        if same_page:
+            _draw_table(pt, pdf, rows, table_left, H - M - 20 - table_h, True)
+        else:
+            for i in range(0, len(rows), ROWS_PER_PAGE):
+                pdf.newPage()
+                frame()
+                _draw_table(pt, pdf, rows[i:i + ROWS_PER_PAGE], table_left, M + 20,
+                            i + ROWS_PER_PAGE >= len(rows))
     finally:
         pt.end()
 

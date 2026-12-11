@@ -81,7 +81,9 @@ phóng bằng chuột) với:
   chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - nút **Xuất bản vẽ lắp ráp PDF**: 1 trang A4 ngang, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
-  kiện kèm **tên block**, tiêu đề và kích thước tổng thể;
+  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách), tiêu đề, kích thước tổng thể và **bảng thông số**
+  (mã bản vẽ, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng; dòng cuối là tổng thể cả bộ). Linh kiện giống
+  nhau gộp 1 dòng; hơn 11 dòng thì bảng sang trang riêng;
 - tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở**, **vật liệu** từng linh
   kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
   lên trên tấm nền). Phần đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;

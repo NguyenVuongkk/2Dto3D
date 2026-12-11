@@ -811,6 +811,22 @@ def test_part_drawn_as_block_is_named_after_block(tmp_path):
     assert [p.name for p in find_parts(_asm(tmp_path, doc))] == ["KTD-01_base"]
 
 
+def test_pdf_table_and_codes(tmp_path):
+    """PDF: nhãn chỉ ghi mã bản vẽ; bảng có kích thước (mm), vật liệu, trọng lượng và dòng tổng cả bộ."""
+    from jig2d3d.core.assembly import build_assembly, set_position
+    from jig2d3d.ui.asm_pdf import bom_rows, part_code
+    a = build_assembly(_asm(tmp_path, _asm_doc()))
+    part = {p.block: p for p in a.parts}
+    assert part_code(part["A06_Duoi2_0"]) == "A06" and part_code(part["A01_BASE"]) == "A01"
+    set_position(a, part["A06_Duoi2_0"], "TREN", 3)
+    assert part_code(part["A06_Duoi2_0"]) == "A06"
+    rows = bom_rows(a)
+    assert [r[1] for r in rows[:-1]] == ["A01", "A02", "A03", "A04", "A05", "A06", "P1"]
+    assert rows[0][2:5] == ["100", "80", "10"] and rows[0][5] == "Nhôm" and rows[0][7].endswith("g")
+    assert rows[-1][1] == "Tổng thể cả bộ" and rows[-1][6] == "7"
+    assert rows[-1][2:5] == [f"{round(v, 2):g}" for v in a.size]
+
+
 def test_assembly_step_and_i18n(tmp_path):
     from jig2d3d.core.assembly import build_assembly, save_assembly_step
     from jig2d3d import i18n

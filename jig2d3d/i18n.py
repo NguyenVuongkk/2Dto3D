@@ -232,6 +232,8 @@ ZH = {
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
     "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Linh kiện": "零件", "Khối lượng": "重量",
+    "STT": "序号", "Mã bản vẽ": "图号", "Dài (mm)": "长 (mm)", "Rộng (mm)": "宽 (mm)", "Cao (mm)": "高 (mm)",
+    "SL": "数量", "Trọng lượng": "重量", "Tổng thể cả bộ": "整套总体",
     "Xuất bản vẽ lắp ráp PDF": "导出装配图 PDF",
     "BẢN VẼ LẮP RÁP – {name}": "装配图 – {name}",
     "Lỗi xuất PDF:\n{e}": "导出 PDF 出错：\n{e}",
