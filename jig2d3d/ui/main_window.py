@@ -157,6 +157,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx = Bind()
         tb = self.addToolBar("main")
         tb.setMovable(False)
+        tb.setIconSize(QtCore.QSize(16, 16))
         tb.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         st = self.style()
         self.act_open = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogOpenButton), "", self.open_dialog)
@@ -295,12 +296,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.table.cellDoubleClicked.connect(self._cell_double_clicked)
         h = self.table.horizontalHeader()
-        for c, mode in [(COL_ON, h.ResizeMode.ResizeToContents), (COL_COLOR, h.ResizeMode.ResizeToContents),
-                        (COL_NAME, h.ResizeMode.Interactive), (COL_KIND, h.ResizeMode.ResizeToContents),
-                        (COL_VAL, h.ResizeMode.ResizeToContents), (COL_INFO, h.ResizeMode.Stretch),
-                        (COL_N, h.ResizeMode.ResizeToContents)]:
+        h.setMinimumSectionSize(30)
+        for c, mode in [(COL_ON, h.ResizeMode.Fixed), (COL_COLOR, h.ResizeMode.Fixed),
+                        (COL_NAME, h.ResizeMode.Interactive), (COL_KIND, h.ResizeMode.Interactive),
+                        (COL_VAL, h.ResizeMode.Fixed), (COL_INFO, h.ResizeMode.Stretch),
+                        (COL_N, h.ResizeMode.Fixed)]:
             h.setSectionResizeMode(c, mode)
-        self.table.setColumnWidth(COL_NAME, 150)
+        self.table.setColumnWidth(COL_ON, 34)
+        self.table.setColumnWidth(COL_COLOR, 28)
+        self.table.setColumnWidth(COL_NAME, 82)
+        self.table.setColumnWidth(COL_KIND, 144)
+        self.table.setColumnWidth(COL_VAL, 44)
+        self.table.setColumnWidth(COL_N, 34)
         self.table.itemChanged.connect(self._item_changed)
         lv.addWidget(self.table, 3)
 
@@ -344,10 +351,11 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda _: self.settings.setValue("material", self.view3d.cb_mat.currentData()))
 
         self.split = QtWidgets.QSplitter()
+        left.setMinimumWidth(510)
         self.split.addWidget(left)
         self.split.addWidget(self.tabs)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([520, 980])
+        self.split.setSizes([530, 750])
         self.setCentralWidget(self.split)
         geom = self.settings.value("window_geometry")
         if isinstance(geom, QtCore.QByteArray):
@@ -995,6 +1003,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sp.setRange(0.0, hi)
         sp.setSuffix(" mm")
         sp.setValue(value)
+        sp.setFixedWidth(86)
         self.tx.add(sp.setToolTip, tip)
         tb.addWidget(sp)
         return sp

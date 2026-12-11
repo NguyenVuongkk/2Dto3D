@@ -63,13 +63,13 @@ QToolBar {{
     background-color: {SURFACE};
     border: none;
     border-bottom: 1px solid {BORDER};
-    spacing: 4px;
-    padding: 4px 8px;
+    spacing: 2px;
+    padding: 3px 6px;
 }}
 QToolBar::separator {{
     background-color: {BORDER};
     width: 1px;
-    margin: 4px 6px;
+    margin: 4px 4px;
 }}
 QToolButton {{
     background-color: transparent;
@@ -77,7 +77,7 @@ QToolButton {{
     border: 1px solid transparent;
     border-radius: 6px;
     min-height: 30px;
-    padding: 0 8px;
+    padding: 0 6px;
 }}
 QToolButton:hover {{
     background-color: {SURFACE_HOVER};
@@ -97,7 +97,7 @@ QToolButton:disabled {{
     border-color: transparent;
 }}
 QToolButton[popupMode="2"] {{
-    padding-right: 16px;
+    padding-right: 14px;
 }}
 QToolButton[primary="true"] {{
     background-color: {ACCENT};
@@ -300,7 +300,7 @@ QTableWidget, QListWidget {{
     outline: none;
 }}
 QTableWidget::item, QListWidget::item {{
-    padding: 4px 6px;
+    padding: 3px 4px;
 }}
 QTableWidget::item:selected, QListWidget::item:selected {{
     background-color: {ACCENT_SOFT};
@@ -316,7 +316,7 @@ QHeaderView::section {{
     border: none;
     border-right: 1px solid {BORDER_SUBTLE};
     border-bottom: 1px solid {BORDER};
-    padding: 6px 8px;
+    padding: 5px 4px;
 }}
 QTableCornerButton::section {{
     background-color: {SURFACE};

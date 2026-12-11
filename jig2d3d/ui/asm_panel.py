@@ -58,6 +58,10 @@ class MaterialBox(QtWidgets.QComboBox):
         for name in PART_DENSITY:
             self.addItem(tr(name), name)
         self.setCurrentIndex(self.findData(current))
+        f13 = QtGui.QFont("Segoe UI")
+        f13.setPixelSize(13)
+        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(n)) for n in PART_DENSITY)
+        self.setMinimumWidth(w + 44)
 
     def wheelEvent(self, e):
         e.ignore()
@@ -66,8 +70,13 @@ class MaterialBox(QtWidgets.QComboBox):
 class _PosBox(QtWidgets.QComboBox):
     def __init__(self):
         super().__init__()
-        for key, text in (("BASE", "Tấm nền"), ("TREN", "Lắp trên"), ("DUOI", "Lắp dưới"), ("CHOT", "Chốt")):
+        labels = (("BASE", "Tấm nền"), ("TREN", "Lắp trên"), ("DUOI", "Lắp dưới"), ("CHOT", "Chốt"))
+        for key, text in labels:
             self.addItem(tr(text), key)
+        f13 = QtGui.QFont("Segoe UI")
+        f13.setPixelSize(13)
+        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(t)) for _, t in labels)
+        self.setMinimumWidth(w + 44)
 
     def wheelEvent(self, e):
         e.ignore()
