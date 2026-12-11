@@ -16,7 +16,9 @@ from ..core.assembly import Assembly, explode_offsets
 from ..i18n import tr
 from .view3d import fmt_mass
 
-RENDER = (2000, 1600)       # điểm ảnh của hình 3D trong PDF
+RENDER = (2000, 1600)       # khung dựng ảnh mã số linh kiện
+QUALITY = 2                 # hình trong PDF nét gấp mấy lần khung trên (~500 dpi trên giấy A4)
+EDGE_WIDTH = 2              # bề dày nét cạnh, tính theo khung RENDER
 VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
 ROW_H = 58                  # chiều cao 1 dòng bảng thông số
@@ -28,7 +30,8 @@ COLUMNS = (("STT", 130), ("Mã bản vẽ", 760), ("Dài (mm)", 260), ("Rộng (
 
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
-    """Trả về (ảnh RGB, bản đồ mã linh kiện: 0 = nền, i+1 = linh kiện thứ i)."""
+    """Trả về (ảnh RGB cỡ RENDER×QUALITY, bản đồ mã linh kiện cỡ RENDER: 0 = nền, i+1 = linh kiện thứ i,
+    vị trí các linh kiện bị che)."""
     import pyvista as pv
     meshes = []
     for p, dz in zip(asm.parts, explode_offsets(asm, explode)):
@@ -36,7 +39,7 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         meshes.append(pv.PolyData(p.world_verts() + np.array([0.0, 0.0, dz]), faces))
     pl = pv.Plotter(off_screen=True, window_size=list(RENDER))
     try:
-        pl.disable_anti_aliasing()
+        pl.disable_anti_aliasing()              # màu mã số không được pha trộn
         pl.set_background("black")
         for i, m in enumerate(meshes):
             n = i + 1
@@ -49,17 +52,6 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         camera = pl.camera_position
         scale = pl.camera.parallel_scale
 
-        pl.clear()
-        pl.set_background("white")
-        for m, c in zip(meshes, colors):
-            pl.add_mesh(m, color=c, smooth_shading=False, specular=0.1, ambient=0.25)
-            edges = m.extract_feature_edges(feature_angle=30, boundary_edges=False,
-                                            non_manifold_edges=False, manifold_edges=False)
-            pl.add_mesh(edges, color="#222222", line_width=2)
-        pl.camera_position = camera
-        pl.camera.parallel_scale = scale
-        img = np.ascontiguousarray(pl.screenshot(return_img=True)[..., :3])
-
         # linh kiện bị che hoàn toàn: lấy tâm của nó chiếu lên ảnh
         hidden = {}
         for i, m in enumerate(meshes):
@@ -68,7 +60,24 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
                 r.SetWorldPoint(*m.center, 1.0)
                 r.WorldToDisplay()
                 x, y, _ = r.GetDisplayPoint()
-                hidden[i] = (float(x), float(img.shape[0] - y))
+                hidden[i] = (float(x), float(ids.shape[0] - y))
+    finally:
+        pl.close()
+
+    pl = pv.Plotter(off_screen=True, window_size=[v * QUALITY for v in RENDER])
+    try:
+        pl.set_background("white")
+        for m, c in zip(meshes, colors):
+            face = pl.add_mesh(m, color=c, smooth_shading=False, ambient=0.42, diffuse=0.7, specular=0.05)
+            face.mapper.SetResolveCoincidentTopologyToPolygonOffset()      # mặt không đè đứt nét cạnh
+            edges = m.extract_feature_edges(feature_angle=30, boundary_edges=False,
+                                            non_manifold_edges=False, manifold_edges=False)
+            pl.add_mesh(edges, color="#1a1a1a", line_width=EDGE_WIDTH * QUALITY)
+        pl.enable_parallel_projection()
+        pl.camera_position = camera
+        pl.camera.parallel_scale = scale
+        pl.enable_anti_aliasing("ssaa")
+        img = np.ascontiguousarray(pl.screenshot(return_img=True)[..., :3])
     finally:
         pl.close()
     return img, ids, hidden
@@ -176,8 +185,9 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     ys, xs = np.nonzero(ids)
     pad = 10
     x0, y0 = max(int(xs.min()) - pad, 0), max(int(ys.min()) - pad, 0)
-    x1, y1 = min(int(xs.max()) + pad, img.shape[1]), min(int(ys.max()) + pad, img.shape[0])
-    crop = np.ascontiguousarray(img[y0:y1, x0:x1])
+    x1, y1 = min(int(xs.max()) + pad, ids.shape[1]), min(int(ys.max()) + pad, ids.shape[0])
+    zoom = img.shape[1] / ids.shape[1]          # ảnh đẹp lớn hơn ảnh mã số bấy nhiêu lần
+    crop = np.ascontiguousarray(img[round(y0 * zoom):round(y1 * zoom), round(x0 * zoom):round(x1 * zoom)])
     ch, cw = crop.shape[:2]
     qimg = QtGui.QImage(crop.data, cw, ch, 3 * cw, QtGui.QImage.Format_RGB888).copy()
 
@@ -191,6 +201,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     if not pt.begin(pdf):
         raise OSError(tr("Không ghi được file PDF (file đang mở ở chương trình khác?)."))
     try:
+        pt.setRenderHint(QtGui.QPainter.LosslessImageRendering)      # không nén JPEG làm nhoè nét
         W, H, M = 2970, 2100, 80
         black = QtGui.QColor("#111111")
 
@@ -224,7 +235,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pic = QtCore.QRectF(area.center().x() - cw * k / 2, area.center().y() - ch * k / 2, cw * k, ch * k)
         pt.drawImage(pic, qimg)
 
-        pts = [(pic.left() + (x - x0) * k, pic.top() + (y - y0) * k) for x, y in anchors]
+        pts = [(pic.left() + (x - x0) * zoom * k, pic.top() + (y - y0) * zoom * k) for x, y in anchors]
         places = layout_labels(pts, top, bottom, 80)
         n_side = max(sum(p[0] for p in places), sum(not p[0] for p in places))
         row_h = min(80.0, (bottom - top) / max(n_side - 1, 1))
