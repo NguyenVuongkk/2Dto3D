@@ -32,6 +32,7 @@ class Built:
     image: QtGui.QImage | None = None
     material: str = DEFAULT_MATERIAL
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
+    selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
 
     @property
     def model_colors(self) -> dict:
@@ -169,18 +170,19 @@ def _state_color(b: Built) -> str:
 
 
 class PartCard(QtWidgets.QFrame):
-    """Thẻ nhỏ: ảnh xem trước + tên linh kiện. Bấm vào để phóng to."""
+    """Thẻ nhỏ: ô chọn xuất + ảnh xem trước + tên linh kiện. Bấm vào để phóng to."""
     clicked = QtCore.Signal()
+    toggled = QtCore.Signal()
 
     def __init__(self, b: Built):
         super().__init__()
         self.b = b
         self.setObjectName("card")
-        self.setStyleSheet(f"QFrame#card {{ border:2px solid {_state_color(b)}; border-radius:6px; }}")
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setFixedWidth(CARD[0] + 14)
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(5, 5, 5, 5)
+        v.setSpacing(3)
         img = QtWidgets.QLabel()
         img.setFixedSize(*CARD)
         img.setAlignment(QtCore.Qt.AlignCenter)
@@ -190,21 +192,46 @@ class PartCard(QtWidgets.QFrame):
         else:
             img.setText("—")
         v.addWidget(img)
+        foot = QtWidgets.QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setSpacing(4)
+        self.chk = QtWidgets.QCheckBox()
+        self.chk.setChecked(b.selected and not b.error)
+        self.chk.setEnabled(not b.error)
+        self.b.selected = self.chk.isChecked()
+        self.chk.toggled.connect(self._on_check)
+        foot.addWidget(self.chk, 0, QtCore.Qt.AlignTop)
         self.title = QtWidgets.QLabel()
-        self.title.setAlignment(QtCore.Qt.AlignCenter)
+        self.title.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         self.title.setWordWrap(True)
-        v.addWidget(self.title)
+        foot.addWidget(self.title, 1)
+        v.addLayout(foot)
         self.refresh()
+
+    def _on_check(self, on: bool):
+        self.b.selected = on
+        self._apply_border()
+        self.toggled.emit()
+
+    def _apply_border(self):
+        col = _state_color(self.b) if self.b.selected else "#2a3039"
+        self.setStyleSheet(f"QFrame#card {{ border:2px solid {col}; border-radius:6px; }}")
+
+    def set_selected(self, on: bool):
+        if self.chk.isEnabled():
+            self.chk.setChecked(on)
 
     def refresh(self):
         self.title.setText(self.b.name or self.b.part.name)
+        self._apply_border()
         msgs = [i for i in _own(self.b.model) if i.level in ("error", "warning")] if self.b.model else []
         tip = [_info(self.b)] + [f"{i.icon} {tr(i.message)}" for i in msgs[:5]]
         self.setToolTip("\n".join(tip + [tr("Bấm để phóng to")]))
 
     def mouseReleaseEvent(self, e):
         if e.button() == QtCore.Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
+            if not self.chk.geometry().contains(e.position().toPoint()):
+                self.clicked.emit()
 
 
 class PartDialog(QtWidgets.QDialog):
@@ -342,16 +369,31 @@ class BatchDialog(QtWidgets.QDialog):
         row = QtWidgets.QHBoxLayout()
         self.lbl = QtWidgets.QLabel()
         row.addWidget(self.lbl, 1)
-        n_err = sum(1 for b in items if b.error or (b.model and b.model.errors))
 
         def show_errors():
-            n = n_err + (1 if asm is not None and asm.errors else 0)
-            self.lbl.setText(tr("Có {n} linh kiện còn lỗi.", n=n) if n else tr("Không có linh kiện nào còn lỗi."))
+            sel_items = [b for b in items if b.selected]
+            n_sel = len(sel_items)
+            n = sum(1 for b in sel_items if b.error or (b.model and b.model.errors)) + (
+                1 if asm is not None and asm.errors else 0)
+            prefix = tr("Đã chọn {k}/{n} linh kiện", k=n_sel, n=len(items)) + " · " if items else ""
+            tail = tr("Có {n} linh kiện còn lỗi.", n=n) if n else tr("Không có linh kiện nào còn lỗi.")
+            self.lbl.setText(prefix + tail)
             self.lbl.setStyleSheet("color:%s; font-weight:bold;" % ("#ff6b6b" if n else "#5ad17a"))
+
+        for card in self.cards:
+            card.toggled.connect(show_errors)
         show_errors()
         if self.view is not None:
             editor.table.moved.connect(show_errors)
-        ok = QtWidgets.QPushButton(tr("Xuất STEP tất cả"))
+        if items:
+            b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
+            b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
+            b_ok = QtWidgets.QPushButton(tr("Bỏ chọn lỗi"))
+            b_ok.clicked.connect(lambda: [c.set_selected(not (c.b.error or (c.b.model and c.b.model.errors)))
+                                          for c in self.cards])
+            row.addWidget(b_all)
+            row.addWidget(b_ok)
+        ok = QtWidgets.QPushButton(tr("Xuất STEP đã chọn") if items else tr("Xuất STEP tất cả"))
         f = ok.font()
         f.setBold(True)
         ok.setFont(f)
@@ -375,6 +417,11 @@ class BatchDialog(QtWidgets.QDialog):
         """Tên file cuối cùng (đã làm sạch, không trùng), theo thứ tự linh kiện."""
         raw = [safe_name(b.name or b.part.name) or b.part.default for b in self.items]
         return unique_names(raw)
+
+    def selected_pairs(self) -> list[tuple[Built, str]]:
+        """Các linh kiện đã tích chọn kèm tên file cuối cùng."""
+        return [(b, nm) for b, nm in zip(self.items, self.names())
+                if b.selected and b.model is not None and not b.error]
 
     def done(self, r):
         if self.view is not None:

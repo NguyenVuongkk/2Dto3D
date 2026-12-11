@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import copy
+import json
+import logging
 import os
 import traceback
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .. import i18n
+from .. import __version__, i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
 from ..core.rules import KINDS, LayerRule, fmt
@@ -18,11 +20,124 @@ from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumb
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
-APP = "Jig 2D → 3D"
+APP = f"Jig 2D → 3D v{__version__}"
 COPYRIGHT = "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lưu mọi quyền."
 KIND_KEYS = list(KINDS)
+EDIT_KINDS = [k for k in KIND_KEYS if k not in ("LAPGHEP", "XUAT")]
+MAX_RECENT = 10
 COL_ON, COL_COLOR, COL_NAME, COL_KIND, COL_VAL, COL_INFO, COL_N = range(7)
 HEAD = ["Hiện", "Màu", "Layer", "Loại", "Giá trị", "Ý nghĩa", "Nét"]
+LOG = logging.getLogger("jig2d3d")
+
+
+class LayerRuleDialog(QtWidgets.QDialog):
+    """Hộp thoại sửa đầy đủ quy tắc của 1 layer (loại, mặt, độ sâu/vát, offset, góc dao V, viền/trong)."""
+
+    def __init__(self, parent, layer: str, rule: LayerRule, has_override: bool):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Sửa quy tắc layer: {n}", n=layer))
+        self.resize(420, 290)
+        self.result_rule: LayerRule | None = None
+        self.reset_requested = False
+
+        form = QtWidgets.QFormLayout(self)
+        self.cb_kind = QtWidgets.QComboBox()
+        for k in EDIT_KINDS:
+            self.cb_kind.addItem(tr(KINDS[k]), k)
+        idx = self.cb_kind.findData(rule.kind)
+        self.cb_kind.setCurrentIndex(max(0, idx))
+        form.addRow(tr("Loại"), self.cb_kind)
+
+        def dspin(lo, hi, val, suf=" mm", dec=3):
+            sp = QtWidgets.QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(dec)
+            sp.setSingleStep(0.1)
+            sp.setSuffix(suf)
+            sp.setValue(float(val or 0.0))
+            return sp
+
+        self.sp_val = dspin(0.0, 500.0, rule.chamfer if rule.kind in ("VAT", "DAO") else rule.depth)
+        self.lbl_val = QtWidgets.QLabel(tr("Giá trị"))
+        form.addRow(self.lbl_val, self.sp_val)
+
+        self.cb_side = QtWidgets.QComboBox()
+        self.cb_side.addItem(tr("Mặt trước"), "F")
+        self.cb_side.addItem(tr("Mặt sau"), "B")
+        self.cb_side.setCurrentIndex(1 if rule.side == "B" else 0)
+        form.addRow(tr("Mặt gia công"), self.cb_side)
+
+        self.sp_offset = dspin(0.0, 500.0, rule.offset)
+        form.addRow(tr("Độ sâu mép vát"), self.sp_offset)
+
+        self.sp_angle = dspin(10.0, 179.0, rule.angle or 90.0, "°", 1)
+        form.addRow(tr("Góc dao V"), self.sp_angle)
+
+        self.cb_rim = QtWidgets.QComboBox()
+        self.cb_rim.addItem(tr("Tự động"), None)
+        self.cb_rim.addItem(tr("Phay viền ngoài (VIEN)"), True)
+        self.cb_rim.addItem(tr("Phay bên trong (TRONG)"), False)
+        self.cb_rim.setCurrentIndex(1 if rule.rim is True else 2 if rule.rim is False else 0)
+        form.addRow(tr("Kiểu nét viền"), self.cb_rim)
+
+        btns = QtWidgets.QHBoxLayout()
+        if has_override:
+            b_rst = QtWidgets.QPushButton(tr("Trả về mặc định"))
+            b_rst.clicked.connect(self._do_reset)
+            btns.addWidget(b_rst)
+        btns.addStretch(1)
+        b_ok = QtWidgets.QPushButton(tr("Áp dụng"))
+        b_ok.setDefault(True)
+        b_ok.clicked.connect(self._apply)
+        b_cancel = QtWidgets.QPushButton(tr("Huỷ"))
+        b_cancel.clicked.connect(self.reject)
+        btns.addWidget(b_ok)
+        btns.addWidget(b_cancel)
+        form.addRow(btns)
+
+        self.cb_kind.currentIndexChanged.connect(self._sync)
+        self._sync()
+
+    def _sync(self):
+        k = self.cb_kind.currentData()
+        val_labels = {"PHOI": "Chiều dày phôi", "F": "Độ sâu", "B": "Độ sâu",
+                      "VAT": "Cạnh vát C", "DAO": "Vát đỉnh C", "VTOOL": "Độ sâu mũi dao"}
+        has_val = k in val_labels
+        self.lbl_val.setText(tr(val_labels.get(k, "Giá trị")))
+        self.sp_val.setEnabled(has_val)
+        self.cb_side.setEnabled(k in ("VAT", "DAO", "VTOOL"))
+        self.sp_offset.setEnabled(k == "VAT")
+        self.sp_angle.setEnabled(k == "VTOOL")
+        self.cb_rim.setEnabled(k in ("F", "B"))
+
+    def _do_reset(self):
+        self.reset_requested = True
+        self.accept()
+
+    def _apply(self):
+        k = self.cb_kind.currentData()
+        v = self.sp_val.value()
+        if k in ("PHOI", "F", "B", "VAT", "VTOOL") and v <= 0:
+            QtWidgets.QMessageBox.warning(self, APP, tr("Giá trị phải lớn hơn 0."))
+            return
+        r = LayerRule(kind=k)
+        if k in ("PHOI", "F", "B"):
+            r.depth = v
+            if k in ("F", "B"):
+                r.rim = self.cb_rim.currentData()
+        elif k == "VAT":
+            r.chamfer = v
+            r.offset = self.sp_offset.value()
+            r.side = self.cb_side.currentData()
+        elif k == "DAO":
+            r.chamfer = v if v > 0 else None
+            r.side = self.cb_side.currentData()
+        elif k == "VTOOL":
+            r.depth = v
+            r.angle = self.sp_angle.value()
+            r.side = self.cb_side.currentData()
+        self.result_rule = r
+        self.accept()
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -36,7 +151,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solid = None
         self._filling = False
 
-        # ---------------- thanh công cụ
+        # ---------------- thanh công cụ (2 hàng gọn để không tràn màn hình 1366px)
         i18n.set_lang(self.settings.value("lang", "vi"))
         self.tx = Bind()
         tb = self.addToolBar("main")
@@ -46,6 +161,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_open = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_DialogOpenButton), "", self.open_dialog)
         self.tx.add(self.act_open.setText, "Mở DXF")
         self.act_open.setShortcut("Ctrl+O")
+
+        self.recent_menu = QtWidgets.QMenu(self)
+        self.btn_recent = QtWidgets.QToolButton()
+        self.btn_recent.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.btn_recent.setMenu(self.recent_menu)
+        self.tx.add(self.btn_recent.setText, "Gần đây")
+        tb.addWidget(self.btn_recent)
+        self._rebuild_recent_menu()
+
         self.act_reload = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_BrowserReload), "", self.reload)
         self.tx.add(self.act_reload.setText, "Tải lại")
         self.act_reload.setShortcut("F5")
@@ -85,31 +209,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_quote.setText, "Báo giá pallet")
         self.tx.add(self.act_quote.setToolTip,
                     "Báo giá nhanh pallet hàn sóng từ kích thước PCB và file pick & place (chưa cần bản vẽ jig)")
-        tb.addSeparator()
+
+        self.addToolBarBreak()
+        tb2 = self.addToolBar("dfm")
+        tb2.setMovable(False)
         old = float(self.settings.value("min_wall", 0.6))     # bản cũ dùng 1 giá trị chung
-        self.sp_wall = self._spin(tb, " Thành ngang tối thiểu: ", "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi",
+        self.sp_wall = self._spin(tb2, " Thành ngang tối thiểu: ", "Thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi",
                                   float(self.settings.value("min_side", old)))
-        self.sp_floor = self._spin(tb, " Đế tối thiểu: ",
+        self.sp_floor = self._spin(tb2, " Đế tối thiểu: ",
                                    "Phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau)",
                                    float(self.settings.value("min_floor", old)))
-        self.sp_vat = self._spin(tb, " Hạ bậc–vát tối thiểu: ",
+        self.sp_vat = self._spin(tb2, " Hạ bậc–vát tối thiểu: ",
                                  "Chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát (dao V / VAT) mặt sau",
                                  float(self.settings.value("min_step_chamfer", old)))
-        for sp in (self.sp_wall, self.sp_floor, self.sp_vat):
+        self.sp_corner = self._spin(tb2, " R góc trong tối thiểu: ",
+                                    "Kiểm tra góc lõm sắc hoặc cung lõm nhỏ hơn bán kính dao phay (0 = tắt)",
+                                    float(self.settings.value("min_corner_r", 0.0)), hi=20.0)
+        for sp in (self.sp_wall, self.sp_floor, self.sp_vat, self.sp_corner):
             sp.valueChanged.connect(self._wall_changed)
-        tb.addSeparator()
+        tb2.addSeparator()
         lb = QtWidgets.QLabel()
         self.tx.add(lb.setText, " Ngôn ngữ / 语言: ")
-        tb.addWidget(lb)
+        tb2.addWidget(lb)
         self.cb_lang = QtWidgets.QComboBox()
         for code, name in LANGS:
             self.cb_lang.addItem(name, code)
         self.cb_lang.setCurrentIndex(max(0, self.cb_lang.findData(i18n.get_lang())))
         self.cb_lang.currentIndexChanged.connect(self._lang_changed)
-        tb.addWidget(self.cb_lang)
+        tb2.addWidget(self.cb_lang)
         for a in (self.act_reload, self.act_3d, self.act_step):
             a.setEnabled(False)
         self._step_job = None
+
+        # theo dõi thay đổi file DXF bên ngoài (vd kỹ sư vừa Ctrl+S trong AutoCAD)
+        self._watcher = QtCore.QFileSystemWatcher(self)
+        self._watch_timer = QtCore.QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(500)
+        self._watch_timer.timeout.connect(self._on_file_changed)
+        self._watcher.fileChanged.connect(lambda _: self._watch_timer.start())
+        self._watcher.directoryChanged.connect(self._on_dir_changed)
+        self._watched_mtime: float = 0.0
 
         # ---------------- bên trái
         left = QtWidgets.QWidget()
@@ -121,12 +261,37 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_file.setStyleSheet("font-weight:bold; padding:4px;")
         lv.addWidget(self.lbl_file)
 
+        # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD
+        self.reload_bar = QtWidgets.QFrame()
+        self.reload_bar.setStyleSheet("QFrame { background:#3a311e; border:1px solid #d29922; border-radius:4px; }")
+        rb = QtWidgets.QHBoxLayout(self.reload_bar)
+        rb.setContentsMargins(6, 4, 6, 4)
+        self.lbl_changed = QtWidgets.QLabel()
+        self.tx.add(self.lbl_changed.setText, "File DXF vừa thay đổi trên đĩa.")
+        self.lbl_changed.setStyleSheet("color:#ffd166; font-weight:bold;")
+        rb.addWidget(self.lbl_changed, 1)
+        b_rel = QtWidgets.QPushButton()
+        self.tx.add(b_rel.setText, "Tải lại")
+        b_rel.clicked.connect(self.reload)
+        rb.addWidget(b_rel)
+        self.ck_auto_reload = QtWidgets.QCheckBox()
+        self.tx.add(self.ck_auto_reload.setText, "Tự động")
+        auto_on = str(self.settings.value("auto_reload", "false")).lower() == "true"
+        self.ck_auto_reload.setChecked(auto_on)
+        self.ck_auto_reload.toggled.connect(lambda on: self.settings.setValue("auto_reload", bool(on)))
+        rb.addWidget(self.ck_auto_reload)
+        self.reload_bar.setVisible(False)
+        lv.addWidget(self.reload_bar)
+
         self.table = QtWidgets.QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.DoubleClicked
                                    | QtWidgets.QAbstractItemView.EditKeyPressed)
+        self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.cellDoubleClicked.connect(self._cell_double_clicked)
         h = self.table.horizontalHeader()
         for c, mode in [(COL_ON, h.ResizeMode.ResizeToContents), (COL_COLOR, h.ResizeMode.ResizeToContents),
                         (COL_NAME, h.ResizeMode.Interactive), (COL_KIND, h.ResizeMode.ResizeToContents),
@@ -176,12 +341,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view3d.cb_mat.currentIndexChanged.connect(
             lambda _: self.settings.setValue("material", self.view3d.cb_mat.currentData()))
 
-        split = QtWidgets.QSplitter()
-        split.addWidget(left)
-        split.addWidget(self.tabs)
-        split.setStretchFactor(1, 1)
-        split.setSizes([520, 980])
-        self.setCentralWidget(split)
+        self.split = QtWidgets.QSplitter()
+        self.split.addWidget(left)
+        self.split.addWidget(self.tabs)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([520, 980])
+        self.setCentralWidget(self.split)
+        geom = self.settings.value("window_geometry")
+        if isinstance(geom, QtCore.QByteArray):
+            self.restoreGeometry(geom)
+        sstate = self.settings.value("splitter_state")
+        if isinstance(sstate, QtCore.QByteArray):
+            self.split.restoreState(sstate)
         self.lbl_xy = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.lbl_xy)
         self.statusBar().addPermanentWidget(self.view3d.lbl_mass)
@@ -201,11 +372,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.apply()
         self.view3d.retranslate()
         self.view2d.retranslate()
+        self._rebuild_recent_menu()
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
         for r in range(self.table.rowCount()):
             cb = self.table.cellWidget(r, COL_KIND)
-            for i, k in enumerate(KIND_KEYS):
-                cb.setItemText(i, tr(KINDS[k]))
+            for i in range(cb.count()):
+                cb.setItemText(i, tr(KINDS[cb.itemData(i)]))
         if self.model:
             for r in range(self.table.rowCount()):
                 self._update_row(r)
@@ -224,6 +396,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return box.clickedButton() is yes
 
     def closeEvent(self, ev):
+        self.settings.setValue("window_geometry", self.saveGeometry())
+        self.settings.setValue("splitter_state", self.split.saveState())
         if self._step_job is not None:
             self._step_job[0].wait()
         if getattr(self, "_solid_job", None) is not None:
@@ -234,7 +408,78 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
         super().closeEvent(ev)
 
-    # =============================================================== file
+    # =============================================================== file & recent
+    def _recent_list(self) -> list[str]:
+        try:
+            raw = json.loads(str(self.settings.value("recent_files", "[]")))
+            return [p for p in raw if isinstance(p, str)]
+        except ValueError:
+            return []
+
+    def _add_recent(self, path: str):
+        ap = os.path.abspath(path)
+        items = [p for p in self._recent_list() if os.path.normcase(p) != os.path.normcase(ap)]
+        items.insert(0, ap)
+        self.settings.setValue("recent_files", json.dumps(items[:MAX_RECENT], ensure_ascii=False))
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self):
+        self.recent_menu.clear()
+        items = [p for p in self._recent_list() if os.path.isfile(p)]
+        if not items:
+            a = self.recent_menu.addAction(tr("(Chưa có file gần đây)"))
+            a.setEnabled(False)
+            return
+        for p in items:
+            act = self.recent_menu.addAction(f"{os.path.basename(p)}   —   {os.path.dirname(p)}")
+            act.triggered.connect(lambda _, fn=p: self.open_file(fn))
+        self.recent_menu.addSeparator()
+        clr = self.recent_menu.addAction(tr("Xoá danh sách gần đây"))
+        clr.triggered.connect(self._clear_recent)
+
+    def _clear_recent(self):
+        self.settings.setValue("recent_files", "[]")
+        self._rebuild_recent_menu()
+
+    def _watch_file(self, path: str | None):
+        self._watch_timer.stop()
+        if self._watcher.files():
+            self._watcher.removePaths(self._watcher.files())
+        if self._watcher.directories():
+            self._watcher.removePaths(self._watcher.directories())
+        self.reload_bar.setVisible(False)
+        if path and os.path.isfile(path):
+            self._watched_mtime = os.path.getmtime(path)
+            self._watcher.addPath(path)
+            parent = os.path.dirname(os.path.abspath(path))
+            if os.path.isdir(parent):
+                self._watcher.addPath(parent)
+
+    def _on_dir_changed(self, _):
+        if self.model and os.path.isfile(self.model.path):
+            try:
+                mt = os.path.getmtime(self.model.path)
+            except OSError:
+                return
+            if mt > self._watched_mtime + 1e-3:
+                self._watch_timer.start()
+
+    def _on_file_changed(self):
+        if not self.model or not os.path.isfile(self.model.path):
+            return
+        try:
+            mt = os.path.getmtime(self.model.path)
+        except OSError:
+            return
+        if mt <= self._watched_mtime + 1e-3:
+            return
+        self._watched_mtime = mt
+        if self.model.path not in self._watcher.files():
+            self._watcher.addPath(self.model.path)
+        if self.ck_auto_reload.isChecked() and not self._busy():
+            self.reload()
+        else:
+            self.reload_bar.setVisible(True)
     def dragEnterEvent(self, ev):
         if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
             ev.acceptProposedAction()
@@ -276,6 +521,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _clear_state(self):
         """Xoá sạch file đang mở (bảng layer, cảnh báo, 2D, 3D) -> như lúc vừa khởi động."""
+        self._watch_file(None)
         self.model = None
         self.solid = None
         self._spot = (-1, 0)
@@ -304,13 +550,10 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         multi = None
         try:
-            m = JigModel(fn)
-            m.min_wall = self.sp_wall.value()
-            m.min_floor = self.sp_floor.value()
-            m.min_step_chamfer = self.sp_vat.value()
-            if overrides:
-                m.overrides = {k: v for k, v in overrides.items() if k in m.layers}
-            m.analyze()
+            m = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
+                         min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
+                         overrides=overrides)
+            self._add_recent(fn)
             sel = select_parts(m)
             if m.export_marked or len(sel.parts) > 1 or m.asm_inserts:
                 multi = (m, sel)      # nhiều linh kiện / có khung xuất: hỏi xuất hàng loạt, không nạp bản vẽ 2D
@@ -322,12 +565,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tabs.setCurrentIndex(0)
             self._fill_table()
             self._refresh()
+            self._watch_file(fn)
             for a in (self.act_reload, self.act_3d, self.act_step):
                 a.setEnabled(True)
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
         except _MultiPart:
             pass
         except Exception as e:
+            LOG.exception("Không đọc được file DXF: %s", fn)
             traceback.print_exc()
             self._clear_state()  # không để lại trạng thái nửa cũ nửa mới
             QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
@@ -376,22 +621,21 @@ class MainWindow(QtWidgets.QMainWindow):
             self, tr("Lưu file block 2D"), os.path.join(folder, stem + "_khoi.dxf"), "DXF (*.dxf)")
         if not out:
             return
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-        error = ""
-        try:
-            from ..core.step_part import make_block_dxf
-            names = make_block_dxf(files, out, orients)
-        except Exception as e:
-            traceback.print_exc()
-            error = str(e)
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-        if error:
-            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(error)))
+        dlg = self._progress(tr("Đang chuyển đổi file 3D sang block 2D..."), 0)
+        res = []
+        job = _Job(lambda: __import__("jig2d3d.core.step_part", fromlist=["make_block_dxf"]).make_block_dxf(
+            files, out, orients))
+        job.done.connect(lambda ok, val: res.append((ok, val)))
+        self._wait(job)
+        dlg.close()
+        ok, val = res[0] if res else (False, "Huỷ")
+        if not ok:
+            LOG.error("Lỗi nhập file 3D: %s", val)
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val))))
         else:
             QtWidgets.QMessageBox.information(self, APP, tr(
                 "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung "
-                "'lapghep' của bản vẽ lắp ghép.", n=len(names), fn=out))
+                "'lapghep' của bản vẽ lắp ghép.", n=len(val), fn=out))
 
     def step_to_2d(self):
         """File STEP -> bản vẽ DXF gia công (layer PHOI / F / B / THR / VAT)."""
@@ -410,19 +654,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self, tr("Lưu bản vẽ 2D"), os.path.join(folder, stem + "_2d.dxf"), "DXF (*.dxf)")
         if not out:
             return
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-        error = ""
-        try:
-            from ..core.step_drawing import step_to_drawing
-            parts, layers = step_to_drawing(files, out, orients)
-        except Exception as e:
-            traceback.print_exc()
-            error = str(e)
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-        if error:
-            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(error)))
+        dlg = self._progress(tr("Đang trích xuất bản vẽ 2D từ file 3D..."), 0)
+        res = []
+        job = _Job(lambda: __import__("jig2d3d.core.step_drawing", fromlist=["step_to_drawing"]).step_to_drawing(
+            files, out, orients))
+        job.done.connect(lambda ok, val: res.append((ok, val)))
+        self._wait(job)
+        dlg.close()
+        ok, val = res[0] if res else (False, "Huỷ")
+        if not ok:
+            LOG.error("Lỗi xuất 3D -> 2D: %s", val)
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val))))
             return
+        parts, layers = val
         text = tr("Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}", n=len(parts), fn=out,
                   layers=", ".join(n for n in layers if n != "TEN"))
         skipped = sum(p.skipped for p in parts)
@@ -433,7 +677,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def quote_open(self):
         from .quote_dialog import QuoteDialog
-        QuoteDialog(self, self.settings).exec()
+        vol = self.view3d.volume if (self.solid is not None and self.view3d.volume > 0) else None
+        QuoteDialog(self, self.settings, model=self.model, solid_vol=vol).exec()
 
     def batch_open(self):
         """Nút 'Xuất hàng loạt': chọn file DXF nhiều linh kiện và làm thẳng quy trình hàng loạt."""
@@ -447,13 +692,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._clear_state()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            base = JigModel(fn)
-            base.min_wall = self.sp_wall.value()
-            base.min_floor = self.sp_floor.value()
-            base.min_step_chamfer = self.sp_vat.value()
-            base.analyze()
+            base = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
+                            min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value())
+            self._add_recent(fn)
             sel = select_parts(base)
         except Exception as e:
+            LOG.exception("Lỗi mở file hàng loạt: %s", fn)
             traceback.print_exc()
             QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
             return
@@ -528,9 +772,11 @@ class MainWindow(QtWidgets.QMainWindow):
             box = BatchDialog(self, title, items, asm, stem + "_lapghep", note)
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
-            names = box.names()
-            todo = [(b, nm) for b, nm in zip(items, names) if b.model is not None and not b.error]
-            bad = sum(1 for b in items if b.error or b.model.errors) + (1 if asm is not None and asm.errors else 0)
+            todo = box.selected_pairs()
+            bad = sum(1 for b, _ in todo if b.model.errors) + (1 if asm is not None and asm.errors else 0)
+            if not todo and not (asm is not None and asm.parts):
+                QtWidgets.QMessageBox.warning(self, APP, tr("Chưa chọn linh kiện nào để xuất."))
+                continue
             if bad and not self._ask(tr("Có {n} linh kiện còn lỗi (viền đỏ). Vẫn xuất? "
                                         "(các nét lỗi sẽ bị bỏ qua, linh kiện không dựng được sẽ bị bỏ)", n=bad)):
                 continue
@@ -595,7 +841,8 @@ class MainWindow(QtWidgets.QMainWindow):
             it.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
             t.setItem(r, COL_NAME, it)
             cb = QtWidgets.QComboBox()
-            for k in KIND_KEYS:
+            row_kinds = KIND_KEYS if m.rule(n).kind in ("LAPGHEP", "XUAT") else EDIT_KINDS
+            for k in row_kinds:
                 cb.addItem(tr(KINDS[k]), k)
             cb.setProperty("layer", n)
             cb.currentIndexChanged.connect(self._kind_changed)
@@ -622,7 +869,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._filling = True
         cb = self.table.cellWidget(r, COL_KIND)
         cb.blockSignals(True)
-        cb.setCurrentIndex(KIND_KEYS.index(rule.kind))
+        idx = cb.findData(rule.kind)
+        if idx >= 0:
+            cb.setCurrentIndex(idx)
         cb.blockSignals(False)
         val = {"PHOI": rule.depth, "F": rule.depth, "B": rule.depth,
                "VAT": rule.chamfer, "DAO": rule.chamfer, "VTOOL": rule.depth}.get(rule.kind)
@@ -635,10 +884,41 @@ class MainWindow(QtWidgets.QMainWindow):
                           "VTOOL": "Độ sâu mũi dao"}.get(rule.kind, "")))
         desc = rule.describe() + (tr("   (đã sửa tay)") if n in m.overrides else "")
         self.table.item(r, COL_INFO).setText(desc)
+        self.table.item(r, COL_INFO).setToolTip(tr("Nhấp đúp hoặc bấm chuột phải để sửa chi tiết quy tắc layer"))
         self.table.item(r, COL_N).setText(f"{info.count}")
         grey = rule.kind == "IGNORE"
         self.table.item(r, COL_NAME).setForeground(QtGui.QColor("#7d8590" if grey else "#e6edf3"))
         self._filling = was
+
+    def _edit_layer_detail(self, row: int):
+        if not self.model or row < 0 or row >= self.table.rowCount():
+            return
+        n = self.table.item(row, COL_ON).data(QtCore.Qt.UserRole)
+        dlg = LayerRuleDialog(self, n, self.model.rule(n), n in self.model.overrides)
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return
+        if dlg.reset_requested:
+            self.model.overrides.pop(n, None)
+        elif dlg.result_rule is not None:
+            self.model.set_rule(n, dlg.result_rule)
+        self._after_edit(n)
+
+    def _cell_double_clicked(self, row: int, col: int):
+        if col in (COL_NAME, COL_INFO):
+            self._edit_layer_detail(row)
+
+    def _table_menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        if row < 0 or not self.model:
+            return
+        n = self.table.item(row, COL_ON).data(QtCore.Qt.UserRole)
+        menu = QtWidgets.QMenu(self)
+        a_edit = menu.addAction(tr("Sửa chi tiết quy tắc…"))
+        a_edit.triggered.connect(lambda: self._edit_layer_detail(row))
+        if n in self.model.overrides:
+            a_rst = menu.addAction(tr("Trả về mặc định"))
+            a_rst.triggered.connect(lambda: (self.model.overrides.pop(n, None), self._after_edit(n)))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _kind_changed(self):
         if self._filling or not self.model:
@@ -660,12 +940,23 @@ class MainWindow(QtWidgets.QMainWindow):
             self.view2d.set_layer_visible(n, item.checkState() == QtCore.Qt.Checked)
             return
         if item.column() == COL_VAL:
+            txt = item.text().strip().replace(",", ".")
+            r = copy.deepcopy(self.model.rule(n))
+            if r.kind == "DAO" and txt in ("", "0", "0.0"):
+                r.chamfer = None
+                r.notes = []
+                self.model.set_rule(n, r)
+                self._after_edit(n)
+                return
             try:
-                v = float(item.text().replace(",", "."))
+                v = float(txt)
             except ValueError:
                 self._update_row(r_)
                 return
-            r = copy.deepcopy(self.model.rule(n))
+            if v <= 0:
+                self._update_row(r_)
+                self.statusBar().showMessage(tr("Giá trị phải lớn hơn 0."))
+                return
             r.notes = []
             if r.kind in ("VAT", "DAO"):
                 r.chamfer = v
@@ -691,7 +982,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.table.item(r, COL_ON).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
         self.view2d.fit()
 
-    def _spin(self, tb, label, tip, value):
+    def _spin(self, tb, label, tip, value, hi: float = 5.0):
         lb = QtWidgets.QLabel()
         self.tx.add(lb.setText, label)
         self.tx.add(lb.setToolTip, tip)
@@ -699,7 +990,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sp = QtWidgets.QDoubleSpinBox()
         sp.setDecimals(2)
         sp.setSingleStep(0.05)
-        sp.setRange(0.0, 5.0)
+        sp.setRange(0.0, hi)
         sp.setSuffix(" mm")
         sp.setValue(value)
         self.tx.add(sp.setToolTip, tip)
@@ -710,10 +1001,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings.setValue("min_side", self.sp_wall.value())
         self.settings.setValue("min_floor", self.sp_floor.value())
         self.settings.setValue("min_step_chamfer", self.sp_vat.value())
+        self.settings.setValue("min_corner_r", self.sp_corner.value())
         if self.model:
             self.model.min_wall = self.sp_wall.value()
             self.model.min_floor = self.sp_floor.value()
             self.model.min_step_chamfer = self.sp_vat.value()
+            self.model.min_corner_r = self.sp_corner.value()
             self.model.analyze()
             self._refresh()
 

@@ -8,7 +8,7 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix, read_step
+from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix, read_step_planar
 from ..i18n import tr
 from .asm_panel import make_plotter, poly_and_edges
 
@@ -75,7 +75,7 @@ class OrientDialog(QtWidgets.QDialog):
                                name=os.path.basename(path)))
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1200, 750)
-        _, self.verts, self.tris = read_step(path)
+        _, self.verts, self.tris, self.planar = read_step_planar(path)
         n = np.cross(self.verts[self.tris[:, 1]] - self.verts[self.tris[:, 0]],
                      self.verts[self.tris[:, 2]] - self.verts[self.tris[:, 0]])
         self.normals = n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
@@ -148,10 +148,13 @@ class OrientDialog(QtWidgets.QDialog):
     # --- chọn hướng
     def pick_cell(self, cell: int):
         """Người dùng bấm vào tam giác thứ cell."""
+        self.err_lb.clear()
+        if not self.planar[cell]:
+            self.err_lb.setText(tr("Bấm vào mặt phẳng. Mặt cong không xác định được hướng."))
+            return
         n = self.normals[cell]
         offset = (self.verts[self.tris[:, 0]] - self.verts[self.tris[cell, 0]]) @ n
-        face = (self.normals @ n > 0.9999) & (np.abs(offset) < 0.02)
-        self.err_lb.clear()
+        face = self.planar & (self.normals @ n > 0.9999) & (np.abs(offset) < 0.02)
         if self.x is None:
             self.x, self.x_cells = n, face
         elif self.y is None:

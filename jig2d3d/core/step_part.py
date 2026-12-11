@@ -67,23 +67,26 @@ def orientation_matrix(code: str) -> np.ndarray:
     return np.array([x, y, np.cross(x, y)])
 
 
-def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
-    """Lưới tam giác của khối, đỉnh trùng được gộp lại."""
+def _mesh(shape, with_planar: bool = False):
+    """Lưới tam giác của khối, đỉnh trùng được gộp lại. with_planar=True -> thêm mảng bool mặt phẳng theo OCC."""
     from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.GeomAbs import GeomAbs_Plane
     from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS
 
     BRepMesh_IncrementalMesh(shape, MESH_TOL, False, 0.3, True)
-    verts, tris = [], []
+    verts, tris, planar = [], [], []
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     while ex.More():
         face = _fn(TopoDS, "Face")(ex.Current())
         loc = TopLoc_Location()
         mesh = _fn(BRep_Tool, "Triangulation")(face, loc)
         if mesh is not None:
+            is_plane = (BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane) if with_planar else True
             trsf = loc.Transformation()
             base = len(verts)
             for i in range(1, mesh.NbNodes() + 1):
@@ -95,6 +98,8 @@ def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
                 if flip:
                     b, c = c, b
                 tris.append((base + a - 1, base + b - 1, base + c - 1))
+                if with_planar:
+                    planar.append(is_plane)
         ex.Next()
     if not tris:
         raise ValueError("File 3D không có khối nào.")
@@ -102,6 +107,8 @@ def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
     _, first, inverse = np.unique(np.round(v, 4), axis=0, return_index=True, return_inverse=True)
     t = inverse.ravel()[np.array(tris)]
     ok = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+    if with_planar:
+        return v[first], t[ok], np.array(planar, dtype=bool)[ok]
     return v[first], t[ok]
 
 
@@ -115,28 +122,45 @@ def _silhouette(verts, tris):
     return u.simplify(0.005)
 
 
-def read_step(path: str):
-    """(khối gốc, đỉnh, tam giác) của file STEP, chưa xoay."""
+def read_step_shape(path: str):
+    """Đọc khối TopoDS_Shape gốc từ file STEP (chưa chia lưới, chưa xoay)."""
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
     reader = STEPControl_Reader()
     if reader.ReadFile(path) != IFSelect_RetDone:
         raise ValueError("Không đọc được file STEP.")
     reader.TransferRoots()
-    shape = reader.OneShape()
+    return reader.OneShape()
+
+
+def orient_shape(shape, orient: str = "Z+"):
+    """Xoay khối TopoDS_Shape theo mã hướng (không chia lưới)."""
+    R = orientation_matrix(orient)
+    if np.allclose(R, np.eye(3)):
+        return shape
+    gp = _occ()["gp"]
+    t = gp.gp_Trsf()
+    t.SetValues(*(float(v) for row in R for v in (*row, 0.0)))
+    return _move(shape, t)
+
+
+def read_step(path: str):
+    """(khối gốc, đỉnh, tam giác) của file STEP, chưa xoay."""
+    shape = read_step_shape(path)
     return (shape, *_mesh(shape))
 
 
+def read_step_planar(path: str):
+    """(khối gốc, đỉnh, tam giác, mảng bool mặt phẳng) dùng cho hộp thoại chọn hướng."""
+    shape = read_step_shape(path)
+    return (shape, *_mesh(shape, with_planar=True))
+
+
 def load_step_part(path: str, orient: str = "Z+") -> StepPart:
-    """Đọc file STEP, xoay theo hướng đã chọn, dời góc bao về gốc toạ độ."""
+    """Đọc file STEP, xoay theo hướng đã chọn, chia lưới 1 lần và dời góc bao về gốc toạ độ."""
     gp = _occ()["gp"]
-    shape, verts, tris = read_step(path)
-    R = orientation_matrix(orient)
-    if not np.allclose(R, np.eye(3)):
-        t = gp.gp_Trsf()
-        t.SetValues(*(float(v) for row in R for v in (*row, 0.0)))
-        shape = _move(shape, t)
-        verts, tris = _mesh(shape)
+    shape = orient_shape(read_step_shape(path), orient)
+    verts, tris = _mesh(shape)
     low = verts.min(axis=0)
     t = gp.gp_Trsf()
     t.SetTranslation(gp.gp_Vec(*(float(-v) for v in low)))

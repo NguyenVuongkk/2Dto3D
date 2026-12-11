@@ -51,6 +51,8 @@ def _faces(verts, tris):
             polys.append(Polygon(ring))
         merged = unary_union(polys)
         geoms = [merged] if merged.geom_type == "Polygon" else list(getattr(merged, "geoms", []))
+        group_faces = []
+        group_ok = True
         for g in geoms:
             if g.geom_type != "Polygon" or g.is_empty:
                 continue
@@ -69,11 +71,15 @@ def _faces(verts, tris):
                     break
                 loops.append(ids)
             if ok:
-                faces.append(loops)
-            else:   # không gộp được -> giữ nguyên các tam giác
-                for i in idx:
-                    faces.append([list(tris[i])])
+                group_faces.append(loops)
+            else:
+                group_ok = False
                 break
+        if group_ok and group_faces:
+            faces.extend(group_faces)
+        else:   # không gộp được toàn bộ mặt phẳng -> giữ nguyên các tam giác, tránh trùng mặt
+            for i in idx:
+                faces.append([list(tris[i])])
     return faces
 
 
@@ -141,13 +147,22 @@ def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "
 
     face_ids = []
     for f in faces:
-        p0, p1, p2 = (verts[i] for i in f[0][:3])
         nrm = _loop_normal(verts, f[0])
         if nrm is None:
             continue
-        ref = p1 - p0
-        ref = ref - nrm * (ref @ nrm)
-        ref /= np.linalg.norm(ref) or 1
+        # chọn trục tham chiếu vuông góc pháp tuyến từ cạnh dài nhất, tránh vector 0 khi đỉnh trùng/thẳng hàng
+        ring = f[0]
+        ref, best_len = None, 0.0
+        for a_, b_ in zip(ring, ring[1:] + ring[:1]):
+            cand = verts[b_] - verts[a_]
+            cand = cand - nrm * (cand @ nrm)
+            ln = float(np.linalg.norm(cand))
+            if ln > best_len:
+                best_len, ref = ln, cand
+        if ref is None or best_len < 1e-9:
+            ref = np.cross(nrm, [0.0, 0.0, 1.0] if abs(nrm[2]) < 0.9 else [1.0, 0.0, 0.0])
+            best_len = float(np.linalg.norm(ref)) or 1.0
+        ref = ref / best_len
         dn = ent(f"DIRECTION('',({nrm[0]:.9f},{nrm[1]:.9f},{nrm[2]:.9f}))")
         du = ent(f"DIRECTION('',({ref[0]:.9f},{ref[1]:.9f},{ref[2]:.9f}))")
         pl = ent(f"PLANE('',#{ent(f'AXIS2_PLACEMENT_3D({chr(39)}{chr(39)},#{pid[f[0][0]]},#{dn},#{du})')})")

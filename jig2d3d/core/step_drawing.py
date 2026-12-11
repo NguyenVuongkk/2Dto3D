@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 from .batch import safe_name, unique_names
 from .rules import fmt
 from .step import _bool, _fn, _occ
-from .step_part import load_step_part
+from .step_part import orient_shape, read_step_shape
 
 FIT_TOL = 0.02              # sai lệch cho phép khi gộp đoạn thẳng vụn thành cung (mm)
 MAX_STEP = math.radians(31)  # 1 đoạn thẳng chắn góc lớn hơn thế này thì là cạnh thật, không phải cung
@@ -629,7 +629,7 @@ def step_to_drawing(step_paths: list[str], out_path: str, orient: str | list[str
     orients = [orient] * len(step_paths) if isinstance(orient, str) else list(orient)
     solids, names = [], []
     for path, code in zip(step_paths, orients):
-        shape = load_step_part(path, code).shape
+        shape = orient_shape(read_step_shape(path), code)
         found = [_fn(TopoDS, "Solid")(s) for s in _each(shape, TopAbs_SOLID)]
         if not found:
             raise ValueError("File 3D không có khối nào.")

@@ -11,7 +11,7 @@ from ..core.assembly import Assembly, explode_offsets, reset_positions, save_pos
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
-from .view3d import fmt_mass
+from .view3d import _setting, fmt_mass
 
 ROLE_COLORS = {
     "BASE": "#c3c8cf",
@@ -38,7 +38,7 @@ def poly_and_edges(verts, tris):
 
 
 def make_plotter(parent, center):
-    """Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks."""
+    """Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks (tôn trọng tuỳ chọn đảo chiều lăn)."""
     from pyvistaqt import QtInteractor
     from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
     from .nav3d import SWNavigator
@@ -46,7 +46,7 @@ def make_plotter(parent, center):
     pl.set_background("#1b2027", top="#39424f")
     pl.add_axes(line_width=2)
     pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
-    return pl, SWNavigator(pl, pl.interactor, center, lambda: False)
+    return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
 
 
 class MaterialBox(QtWidgets.QComboBox):
@@ -106,7 +106,7 @@ class PartTable(QtWidgets.QTableWidget):
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
         for row, p in enumerate(self.parts):
             self.setItem(row, 0, QtWidgets.QTableWidgetItem(p.block))
-            pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(0, 2000, 2)
+            pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
             mat = MaterialBox(p.material)
             for c, w in enumerate((pos, level, gap, mat), start=1):
                 self.setCellWidget(row, c, w)
@@ -194,7 +194,8 @@ class AssemblyView(QtWidgets.QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         self.plotter, self.nav = make_plotter(self, self._center)
         v.addWidget(self.plotter.interactor, 1)
-        self.actors, self.edges = [], []
+        self.actors, self.edges, self._hit_actors = [], [], []
+        self._active_hit: tuple[str, str] | None = None
         for p in asm.parts:
             mesh, edges = poly_and_edges(p.verts + np.array([p.x0, p.y0, 0.0]), p.tris)
             self.actors.append(self.plotter.add_mesh(mesh, color=role_color(p), smooth_shading=False,
@@ -243,7 +244,37 @@ class AssemblyView(QtWidgets.QWidget):
             e.SetPosition(0, 0, p.z0 + dz)
         if refit:
             self.plotter.reset_camera()      # giữ góc nhìn, thu/phóng cho vừa các tấm đã tách xa
+        self._draw_hits()
         self.restyle()
+
+    def focus_interference(self, pair: tuple[str, str] | None):
+        """Thu về trạng thái lắp khít (mức tách 0%), bật nhìn xuyên và tô đỏ vùng chạm nhau."""
+        self._active_hit = pair
+        if pair is not None:
+            if self.sl.value() != 0:
+                self.sl.setValue(0)
+            if not self.cb_wire.isChecked():
+                self.cb_wire.setChecked(True)
+        self._draw_hits()
+        self.plotter.render()
+
+    def _draw_hits(self):
+        import pyvista as pv
+        for name in self._hit_actors:
+            self.plotter.remove_actor(name, render=False)
+        self._hit_actors = []
+        if self.sl.value() != 0 or not self.asm.interferences:
+            return
+        for idx, (ba, bb, _, iv, it) in enumerate(self.asm.interferences):
+            if len(it) == 0:
+                continue
+            hot = self._active_hit is None or self._active_hit == (ba, bb)
+            faces = np.hstack([np.full((len(it), 1), 3), it]).ravel()
+            m = pv.PolyData(iv, faces)
+            name = f"_hit_{idx}"
+            self.plotter.add_mesh(m, color="#ff1e1e" if hot else "#ff8888", opacity=0.95 if hot else 0.4,
+                                  smooth_shading=False, name=name, pickable=False, render=False, reset_camera=False)
+            self._hit_actors.append(name)
 
     def select(self, part):
         self.selected = part
@@ -287,7 +318,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.mass_lb.setStyleSheet("font-weight:bold; color:#5ad17a;")
         v.addWidget(self.mass_lb)
         self.table = PartTable(asm)
-        self.table.changed.connect(self.refresh)
+        self.table.changed.connect(self._material_changed)
         self.table.moved.connect(self._moved)
         self.table.picked.connect(view.select)
         v.addWidget(self.table, 3)
@@ -296,8 +327,23 @@ class AssemblyEditor(QtWidgets.QWidget):
         v.addWidget(reset)
         self.issues = QtWidgets.QListWidget()
         self.issues.setWordWrap(True)
+        self.issues.itemClicked.connect(self._issue_clicked)
         v.addWidget(self.issues, 1)
         self.save_error = ""
+        self.refresh()
+
+    def _issue_clicked(self, item):
+        pair = item.data(QtCore.Qt.UserRole)
+        if pair:
+            self.view.focus_interference(pair)
+
+    def _material_changed(self):
+        try:
+            save_positions(self.asm)
+            self.save_error = ""
+        except OSError as e:
+            traceback.print_exc()
+            self.save_error = str(e)
         self.refresh()
 
     def refresh(self):
@@ -306,9 +352,15 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
+        hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         for i in self.asm.issues:
             it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")
             it.setForeground(QtGui.QColor("#ff6b6b" if i.level == "error" else "#ffc145"))
+            for (ba, bb) in hit_pairs:
+                if f"'{ba}' và '{bb}' chạm nhau" in i.message:
+                    it.setData(QtCore.Qt.UserRole, (ba, bb))
+                    it.setToolTip(tr("Bấm để xem vùng chạm nhau màu đỏ trên 3D"))
+                    break
             self.issues.addItem(it)
         self.issues.setVisible(self.issues.count() > 0)
 

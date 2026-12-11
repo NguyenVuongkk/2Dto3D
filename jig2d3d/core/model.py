@@ -1,7 +1,9 @@
 """Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field, replace
+import math
 
 import ezdxf
 import numpy as np
@@ -148,42 +150,139 @@ def _native_segs(e, closed=True):
     return segs or None
 
 
-def _chain(shapes: list[Shape], tol: float):
-    """Nối các nét hở thành chuỗi. Trả về (chuỗi_kín, chuỗi_hở)."""
+def _chain_shapes(shapes: list[Shape], tol: float):
+    """Nối các nét hở thành chuỗi (dùng chỉ mục ô không gian).
+
+    Trả về ([(pts, segs_hoặc_None)], [opened_pts]).
+    Nếu mọi nét thành phần đều giữ được đoạn gốc (thẳng/cung thật), chuỗi kín cũng giữ nguyên cung thật cho STEP.
+    """
+    n = len(shapes)
+    if not n:
+        return [], []
     pool = [s.pts for s in shapes]
-    used = [False] * len(pool)
+    used = [False] * n
+    cell_sz = max(tol * 2.0, 1e-3)
+    buckets: dict[tuple[int, int], list[int]] = {}
+
+    def cell(pt):
+        return (int(math.floor(pt[0] / cell_sz)), int(math.floor(pt[1] / cell_sz)))
+
+    for j, arr in enumerate(pool):
+        c0, c1 = cell(arr[0]), cell(arr[-1])
+        buckets.setdefault(c0, []).append(j)
+        if c1 != c0:
+            buckets.setdefault(c1, []).append(j)
+
+    def _near(pt):
+        cx, cy = cell(pt)
+        seen = set()
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in buckets.get((cx + dx, cy + dy), ()):
+                    if not used[j] and j not in seen:
+                        seen.add(j)
+                        yield j
+
     closed, opened = [], []
-    for i in range(len(pool)):
+    for i in range(n):
         if used[i]:
             continue
         used[i] = True
-        chain = pool[i].copy()
+        chunks: deque = deque([(pool[i], shapes[i].segs, False)])
+        head = pool[i][0]
+        tail = pool[i][-1]
         grown = True
-        while grown and np.linalg.norm(chain[0] - chain[-1]) > tol:
+        while grown and np.linalg.norm(head - tail) > tol:
             grown = False
-            for j in range(len(pool)):
-                if used[j]:
-                    continue
+            best = None   # (dist, j, mode) mode: 'te'|'ts'|'hs'|'he'
+            for j in _near(tail):
                 q = pool[j]
-                if np.linalg.norm(chain[-1] - q[0]) <= tol:
-                    chain = np.vstack([chain, q[1:]])
-                elif np.linalg.norm(chain[-1] - q[-1]) <= tol:
-                    chain = np.vstack([chain, q[::-1][1:]])
-                elif np.linalg.norm(chain[0] - q[-1]) <= tol:
-                    chain = np.vstack([q[:-1], chain])
-                elif np.linalg.norm(chain[0] - q[0]) <= tol:
-                    chain = np.vstack([q[::-1][:-1], chain])
-                else:
-                    continue
+                d0 = float(np.linalg.norm(tail - q[0]))
+                if d0 <= tol and (best is None or d0 < best[0]):
+                    best = (d0, j, "ts")
+                d1 = float(np.linalg.norm(tail - q[-1]))
+                if d1 <= tol and (best is None or d1 < best[0]):
+                    best = (d1, j, "te")
+            if best is None:
+                for j in _near(head):
+                    q = pool[j]
+                    d1 = float(np.linalg.norm(head - q[-1]))
+                    if d1 <= tol and (best is None or d1 < best[0]):
+                        best = (d1, j, "he")
+                    d0 = float(np.linalg.norm(head - q[0]))
+                    if d0 <= tol and (best is None or d0 < best[0]):
+                        best = (d0, j, "hs")
+            if best is not None:
+                _, j, mode = best
                 used[j] = True
+                q, sg = pool[j], shapes[j].segs
+                if mode == "ts":
+                    chunks.append((q, sg, False))
+                    tail = q[-1]
+                elif mode == "te":
+                    chunks.append((q, sg, True))
+                    tail = q[0]
+                elif mode == "he":
+                    chunks.appendleft((q, sg, False))
+                    head = q[0]
+                else:
+                    chunks.appendleft((q, sg, True))
+                    head = q[-1]
                 grown = True
-                break
+        parts = []
+        for idx, (arr, _, rev) in enumerate(chunks):
+            a = arr[::-1] if rev else arr
+            parts.append(a if idx == 0 else a[1:])
+        chain = np.vstack(parts) if len(parts) > 1 else parts[0].copy()
         if len(chain) > 2 and np.linalg.norm(chain[0] - chain[-1]) <= tol:
             chain[-1] = chain[0]
-            closed.append(chain)
+            c_segs = _assemble_chain_segs(chunks)
+            closed.append((chain, c_segs))
         else:
             opened.append(chain)
     return closed, opened
+
+
+def _assemble_chain_segs(chunks) -> list | None:
+    """Ghép đoạn gốc (L/A) của các nét rời đã nối thành vòng kín khít tuyệt đối cho OpenCascade."""
+    if any(not sg or sg[0][0] == "C" for _, sg, _ in chunks):
+        return None
+    out = []
+    for arr, sg, rev in chunks:
+        s0 = np.array(sg[0][1], float)
+        s1 = np.array(sg[-1][-1], float)
+        a0 = arr[-1] if rev else arr[0]
+        # đảm bảo chiều của sg khớp với chiều thực của chuỗi điểm
+        need_rev = np.linalg.norm(s1 - a0) < np.linalg.norm(s0 - a0)
+        seq = [_rev_seg(x) for x in reversed(sg)] if need_rev else list(sg)
+        out.extend(seq)
+    if not out:
+        return None
+    # khép các mối nối cho khít tuyệt đối
+    for k in range(1, len(out)):
+        prev_end = out[k - 1][-1]
+        out[k] = (out[k][0], prev_end) + tuple(out[k][2:])
+    last = out[-1]
+    out[-1] = last[:-1] + (out[0][1],)
+    # kiểm tra đoạn không suy biến
+    clean = []
+    for seg in out:
+        if seg[0] == "L":
+            if np.linalg.norm(np.subtract(seg[1], seg[2])) > 1e-7:
+                clean.append(seg)
+        elif seg[0] == "A":
+            p0, pm, p1 = np.array(seg[1]), np.array(seg[2]), np.array(seg[3])
+            if np.linalg.norm(p0 - pm) > 1e-7 and np.linalg.norm(pm - p1) > 1e-7:
+                clean.append(seg)
+            else:
+                return None
+    return clean or None
+
+
+def _chain(shapes: list[Shape], tol: float):
+    """Nối các nét hở thành chuỗi. Trả về (chuỗi_kín, chuỗi_hở)."""
+    closed_pairs, opened = _chain_shapes(shapes, tol)
+    return [pts for pts, _ in closed_pairs], opened
 
 
 def _polys(geom):
@@ -195,18 +294,26 @@ def _polys(geom):
 
 
 class JigModel:
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, min_wall: float = 0.6, min_floor: float = 0.6,
+                 min_step_chamfer: float = 0.6, min_corner_r: float = 0.0,
+                 overrides: dict[str, LayerRule] | None = None, auto_analyze: bool = True):
         self.path = path
         self.doc = ezdxf.readfile(path)
-        self.min_wall = 0.6     # thành ngang tối thiểu (thành đứng giữa 2 hốc / hốc với mép phôi)
-        self.min_floor = 0.6    # đế tối thiểu (phần còn lại theo chiều dày)
-        self.min_step_chamfer = 0.6   # chỗ mỏng nhất giữa hạ bậc 1 mặt và mặt vát ở mặt kia
+        self.min_wall = min_wall                    # thành ngang tối thiểu (thành đứng giữa 2 hốc / hốc với mép phôi)
+        self.min_floor = min_floor                  # đế tối thiểu (phần còn lại theo chiều dày)
+        self.min_step_chamfer = min_step_chamfer    # chỗ mỏng nhất giữa hạ bậc 1 mặt và mặt vát ở mặt kia
+        self.min_corner_r = min_corner_r            # bán kính góc trong tối thiểu (0 = không kiểm)
         self.overrides: dict[str, LayerRule] = {}
-        self.plate_hint: Polygon | None = None   # file nhiều linh kiện: chọn đúng viền phôi này thay vì viền lớn nhất
+        self.plate_hint: Polygon | None = None      # file nhiều linh kiện: chọn đúng viền phôi này thay vì viền lớn nhất
         self.layers: dict[str, LayerInfo] = {}
         self.shapes: dict[str, list[Shape]] = {}
+        self._laser_entities: list | None = None    # block_model: danh sách TEXT/MTEXT riêng của block
+        self._laser_cache: dict[str, list[np.ndarray]] = {}
         self._read()
-        self.analyze()
+        if overrides:
+            self.overrides = {k: v for k, v in overrides.items() if k in self.layers}
+        if auto_analyze:
+            self.analyze()
 
     # ------------------------------------------------------------------ đọc
     def _read(self):
@@ -223,19 +330,19 @@ class JigModel:
         frames = [Polygon(r) for r in rings if len(r) >= 4]
         self.export_frames = [p for p in frames if p.is_valid and p.area > 1.0]
         self._export_area = unary_union(self.export_frames)
-        # khung lắp ghép: nét kín (không phải block) trên layer 'lapghep'
+        # khung lắp ghép: nét kín (hoặc nét rời khít nhau) trên layer 'lapghep', hoặc block tên 'lapghep'
         self.asm_frames: list[Polygon] = []
         self.asm_inserts: list = []     # block nằm trong khung -> bộ lắp ghép, không đọc như linh kiện thường
         self.asm_loose = 0              # đối tượng không phải block nằm trong khung (bị bỏ qua)
         asm_at: list = []               # tâm của từng block trong asm_inserts
         frame_ins = [e for e, _ in per if _is_frame_insert(e)]     # block đặt tên 'lapghep' chứa khung
-        for e, ss in per:
-            if (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP") or e in frame_ins:
-                for s in ss:
-                    if s.closed and len(s.pts) >= 4:
-                        p = Polygon(s.pts)
-                        if p.is_valid and p.area > 1.0:
-                            self.asm_frames.append(p)
+        asm_marks = [s for e, ss in per
+                     if e in frame_ins or (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP")
+                     for s in ss]
+        self.asm_marked = bool(asm_marks)
+        asm_rings = [s.pts for s in asm_marks if s.closed] + _chain([s for s in asm_marks if not s.closed], JOIN_TOL)[0]
+        self.asm_frames = [p for r in asm_rings if len(r) >= 4
+                           for p in (Polygon(r),) if p.is_valid and p.area > 1.0]
         for e, ss in per:
             totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
             if e in frame_ins or e in export_ins:
@@ -303,9 +410,13 @@ class JigModel:
         self.open_paths: dict[str, list[np.ndarray]] = {}   # VAT, LASER
         self._rim: dict[str, bool] = {}
         self._bands: dict[str, list] = {}
+        self._laser_cache: dict[str, list[np.ndarray]] = {}
         self.open_lines: list = []   # [(layer, LineString)] nét hở
         self.steps: dict[str, list] = {}
         add = self.issues.append
+
+        if getattr(self, "asm_marked", False) and not getattr(self, "asm_frames", []):
+            add(Issue("warning", "Khung 'lapghep' chưa khép kín nên không nhận được bộ lắp ghép."))
 
         if not self.units_ok:
             add(Issue("warning", f"Đơn vị bản vẽ không phải mm ($INSUNITS={self.units}). "
@@ -395,6 +506,7 @@ class JigModel:
         self._check_walls(T)
         self._check_ribs(T)
         self._check_step_chamfer(T)
+        self._check_corners()
         self._check_chamfers()
         self._check_laser()
         for n, info in self.layers.items():
@@ -481,12 +593,13 @@ class JigModel:
         closed = [(s.pts, s.segs) for s in shapes if s.closed]
         loose = [s for s in shapes if not s.closed]
         if loose:
-            joined, opened = _chain(loose, JOIN_TOL)
-            if report and joined:
+            joined_pairs, opened = _chain_shapes(loose, JOIN_TOL)
+            if report and joined_pairs:
+                joined_pts = [pts for pts, _ in joined_pairs]
                 self.issues.append(Issue("info", f"Layer '{layer}': tự nối {len(loose) - len(opened)} nét rời "
-                                                 f"thành {len(joined)} đường kín.", layer,
-                                         tuple(joined[0][0]), joined))
-            closed += [(j, None) for j in joined]
+                                                 f"thành {len(joined_pairs)} đường kín.", layer,
+                                         tuple(joined_pts[0][0]), joined_pts))
+            closed += joined_pairs
             if report:
                 for o in opened:
                     gap = float(np.linalg.norm(o[0] - o[-1]))
@@ -701,16 +814,17 @@ class JigModel:
                            f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)], _spots(ps)))
 
     def _chamfer_tools(self):
-        """Các mặt vát: [(layer, mặt, nửa góc rad, độ sâu mũi tính từ mặt đó, MultiLineString)].
+        """Các mặt vát: [(layer, mặt, nửa góc rad, độ sâu mũi, độ sâu mép trên, MultiLineString)].
 
-        VTOOL: dao V thật. VAT Cc (+offset): coi như dao V90 mũi sâu offset + c chạy dọc nét vát.
+        VTOOL: dao V thật từ mặt phôi (z_top = 0) xuống zt = depth.
+        VAT Cc (+offset): mặt vát 45° chỉ nằm từ z_top = offset tới zt = offset + c (không kéo lên mặt phôi).
         """
         out = []
         for n in self.layers_of("VTOOL"):
             r = self.rule(n)
             ls = [pts for pts, _ in self.tool_paths.get(n, []) if len(pts) > 1]
             if r.angle and r.depth and 10 <= r.angle < 180 and ls:
-                out.append((n, r.side, np.radians(r.angle / 2), r.depth, MultiLineString(ls)))
+                out.append((n, r.side, np.radians(r.angle / 2), r.depth, 0.0, MultiLineString(ls)))
         for n in self.layers_of("VAT"):
             r = self.rule(n)
             if not r.chamfer:
@@ -718,24 +832,25 @@ class JigModel:
             by_off: dict[float, list] = {}     # nhóm nét theo độ sâu mép (tự nhận theo từng nét)
             for pts in self.open_paths.get(n, []):
                 if len(pts) > 1:
-                    pr = path_rule(self, pts, r) or r
-                    by_off.setdefault(pr.offset, []).append(pts)
+                    pr = path_rule(self, pts, r)
+                    if pr is not None:
+                        by_off.setdefault(pr.offset, []).append(pts)
             for off, ls in by_off.items():
-                out.append((n, r.side, np.pi / 4, off + r.chamfer, MultiLineString(ls)))
+                out.append((n, r.side, np.pi / 4, off + r.chamfer, off, MultiLineString(ls)))
         return out
 
     def _check_step_chamfer(self, T):
         """Hạ bậc mặt này - mặt vát (dao V / VAT) mặt kia: chỗ mỏng nhất < giới hạn -> cảnh báo."""
         lim = self.min_step_chamfer
         name = {"F": "mặt trước", "B": "mặt sau"}
-        for n, side, a, zt, lines in self._chamfer_tools():
+        for n, side, a, zt, z_top, lines in self._chamfer_tools():
             opp = "B" if side == "F" else "F"
             for d, g in self.depth_bands(opp):
                 g = g.intersection(self.plate)
                 if g.is_empty or d <= 0:
                     continue
                 zf = T - d                          # đáy hốc mặt kia, tính từ mặt có vát
-                f = lambda rho: v_gap(rho, zf, zt, a)
+                f = lambda rho: v_gap(rho, zf, zt, a, z_top)
                 rho0 = lines.distance(g)
                 t0 = f(rho0)
                 if t0 >= lim - 1e-6:
@@ -747,7 +862,7 @@ class JigModel:
                 r = max(hi, rho0 + 0.02)
                 near = [l for l in lines.geoms if l.distance(g) < r]     # chỉ buffer đoạn dao gần hốc
                 bad = unary_union([g.intersection(l.buffer(r, quad_segs=3)) for l in near])
-                ps = [p for p in _polys(bad) if p.area > 1e-6] 
+                ps = [p for p in _polys(bad) if p.area > 1e-6]
                 if not ps:
                     continue
                 c = ps[0].representative_point()
@@ -763,6 +878,41 @@ class JigModel:
                     lvl = "warning"
                 self.issues.append(Issue(lvl, msg, n, (c.x, c.y), marks, _spots(ps)))
 
+    def _check_corners(self):
+        """Góc trong hốc quá sắc hoặc bán kính bo nhỏ hơn bán kính dao phay tối thiểu (min_corner_r)."""
+        r_min = getattr(self, "min_corner_r", 0.0)
+        if not r_min or r_min <= 0:
+            return
+        for n in self.layers_of(*CUT_KINDS):
+            polys = self.polys.get(n, [])
+            segs_list = self.segs.get(n, [None] * len(polys))
+            if not polys:
+                continue
+            shells = [Polygon(p.exterior) for p in polys]
+            grown = [s.buffer(1e-6) for s in shells]
+            bnds = [s.bounds for s in shells]
+            areas = [s.area for s in shells]
+            bad_spots: list[tuple[float, float, float]] = []
+            for idx, (p, sg) in enumerate(zip(polys, segs_list)):
+                if idx == 0 and self._rim.get(n):
+                    continue
+                lv = sum(1 for j in range(len(shells)) if j != idx and areas[j] > areas[idx]
+                         and bnds[j][0] <= bnds[idx][0] + 1e-5 and bnds[j][1] <= bnds[idx][1] + 1e-5
+                         and bnds[j][2] >= bnds[idx][2] - 1e-5 and bnds[j][3] >= bnds[idx][3] - 1e-5
+                         and grown[j].contains(shells[idx]))
+                is_pocket = (lv % 2 == 0)
+                if sg:
+                    bad_spots.extend(_small_corners_segs(sg, is_pocket, r_min))
+                else:
+                    bad_spots.extend(_small_corners_poly(p, is_pocket, r_min))
+            if bad_spots:
+                bad_spots.sort(key=lambda t: (-round(t[1], 0), t[0]))
+                where = f"{len(bad_spots)} vị trí" if len(bad_spots) > 1 else "1 vị trí"
+                self.issues.append(Issue(
+                    "warning",
+                    f"Layer '{n}': góc trong sắc hoặc bán kính < {fmt(r_min)} mm ({where}).",
+                    n, (bad_spots[0][0], bad_spots[0][1]), [], bad_spots))
+
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
         pt = Point(x, y)
@@ -775,6 +925,25 @@ class JigModel:
             if g.covers(pt):
                 return d
         return 0.0
+
+    def chamfer_depth_at(self, x, y, side="F") -> float:
+        """Độ sâu tổng tại (x, y) trên mặt `side`, có tính thêm dao vát V (VTOOL) và vát cạnh (VAT)."""
+        base = self.depth_at(x, y, side)
+        if base == float("inf"):
+            return base
+        pt = Point(x, y)
+        best = base
+        for _, s, a, zt, z_top, lines in self._chamfer_tools():
+            if s != side:
+                continue
+            rho = lines.distance(pt)
+            max_r = (zt - z_top) * math.tan(a)
+            if rho < max_r:
+                # chiều sâu mặt nón tại khoảng cách ngang rho: z = zt - rho / tan(a)
+                d_cut = zt - rho / math.tan(a)
+                if d_cut > best:
+                    best = d_cut
+        return best
 
     def _check_chamfers(self):
         for n in self.layers_of("VAT"):
@@ -795,24 +964,36 @@ class JigModel:
             return self._laser_cache[layer]
         out = [s.pts for s in self.shapes.get(layer, [])]
         try:
-            from ezdxf.addons import text2path
+            from ezdxf.addons import MTextExplode, text2path
+            src = getattr(self, "_laser_entities", None)
+            if src is not None:
+                raw_ents = [e for e in src if e.dxf.layer == layer]
+            else:
+                raw_ents = list(self.doc.modelspace().query(f'TEXT MTEXT[layer=="{layer}"]'))
             texts = []
-            for e in self.doc.modelspace().query(f'TEXT MTEXT[layer=="{layer}"]'):
-                if e.dxftype() == "MTEXT":
-                    from ezdxf.addons import MTextExplode
-                    blk = self.doc.blocks.new(name=f"JIG_TMP_{e.dxf.handle}") \
-                        if f"JIG_TMP_{e.dxf.handle}" not in self.doc.blocks else None
-                    if blk is not None:
+            tmp_blocks = []
+            try:
+                for idx, e in enumerate(raw_ents):
+                    if e.dxftype() == "MTEXT":
+                        tmp_name = f"JIG_TMP_{id(self)}_{idx}_{e.dxf.get('handle', '0')}"
+                        if tmp_name in self.doc.blocks:
+                            self.doc.blocks.delete_block(tmp_name, safe=False)
+                        blk = self.doc.blocks.new(name=tmp_name)
+                        tmp_blocks.append(tmp_name)
                         with MTextExplode(blk) as xpl:
                             xpl.explode(e, destroy=False)
                         texts += [v for v in blk if v.dxftype() == "TEXT"]
-                else:
-                    texts.append(e)
-            for e in texts:
-                for p in text2path.make_paths_from_entity(e):
-                    v = _to_xy(p.flattening(distance=0.02))
-                    if len(v) > 1:
-                        out.append(v)
+                    else:
+                        texts.append(e)
+                for e in texts:
+                    for p in text2path.make_paths_from_entity(e):
+                        v = _to_xy(p.flattening(distance=0.02))
+                        if len(v) > 1:
+                            out.append(v)
+            finally:
+                for tmp_name in tmp_blocks:
+                    if tmp_name in self.doc.blocks:
+                        self.doc.blocks.delete_block(tmp_name, safe=False)
         except Exception:
             pass
         self._laser_cache[layer] = out
@@ -919,14 +1100,23 @@ def nest_groups(polys: list[Polygon]):
     """[(chỉ số biên phay, [chỉ số biên con giữ lại]), ...] theo cấp lồng nhau."""
     shells = [Polygon(p.exterior) for p in polys]
     grown = [s.buffer(1e-6) for s in shells]
-    level = [sum(1 for j in range(len(shells)) if j != i and grown[j].contains(shells[i])
-                 and shells[j].area > shells[i].area) for i in range(len(shells))]
+    areas = [s.area for s in shells]
+    bnds = [s.bounds for s in shells]
+    n = len(shells)
+
+    def _contains(j: int, i: int) -> bool:
+        bj, bi = bnds[j], bnds[i]
+        return (areas[j] > areas[i]
+                and bj[0] <= bi[0] + 1e-5 and bj[1] <= bi[1] + 1e-5
+                and bj[2] >= bi[2] - 1e-5 and bj[3] >= bi[3] - 1e-5
+                and grown[j].contains(shells[i]))
+
+    level = [sum(1 for j in range(n) if j != i and _contains(j, i)) for i in range(n)]
     out = []
-    for i in range(len(shells)):
+    for i in range(n):
         if level[i] % 2:
             continue
-        kids = [j for j in range(len(shells))
-                if level[j] == level[i] + 1 and grown[i].contains(shells[j])]
+        kids = [j for j in range(n) if level[j] == level[i] + 1 and _contains(i, j)]
         out.append((i, kids))
     return out
 
@@ -991,21 +1181,109 @@ def _floor2(x):
     return np.floor(x * 100 + 1e-6) / 100
 
 
-def v_gap(rho, zf, zt, a):
-    """Bề dày nhỏ nhất giữa mặt nón dao V và góc hốc mặt đối diện (mặt cắt vuông góc đường dao).
+def v_gap(rho, zf, zt, a, z_top: float = 0.0):
+    """Bề dày nhỏ nhất giữa mặt nón dao V / mặt vát và góc hốc mặt đối diện (mặt cắt vuông góc đường dao).
 
     Toạ độ (r, z): r = khoảng cách ngang tới đường tâm dao, z = độ sâu tính từ mặt có vát.
-    Mặt nón: tia từ mũi (0, zt) đi lên theo nửa góc a, tới mặt phôi z = 0.
+    Mặt nón: đoạn từ mũi (0, zt) đi lên theo nửa góc a tới mép trên ((zt - z_top)*tan(a), z_top).
     Góc hốc: (rho, zf), hốc chiếm z >= zf, r >= rho. Âm = dao ăn vào hốc (thủng).
     """
-    if zf < zt and rho < (zt - zf) * np.tan(a):   # góc hốc nằm trong vùng dao cắt
+    if zf < zt and rho < (zt - max(zf, z_top)) * np.tan(a):   # góc hốc nằm trong vùng mặt vát cắt
         return -1.0
-    tx, tz = zt * np.tan(a), 0.0                # đầu trên của mặt nón
-    vx, vz = tx, tz - zt                        # vector mũi -> đầu trên
+    h = max(0.0, zt - z_top)
+    vx, vz = h * np.tan(a), -h                  # vector mũi -> đầu trên mặt vát
     px, pz = rho, zf - zt
     L2 = vx * vx + vz * vz
     t = max(0.0, min(1.0, (px * vx + pz * vz) / L2)) if L2 > 0 else 0.0
     return float(np.hypot(px - t * vx, pz - t * vz))
+
+
+def _arc_circle(p0, pm, p1):
+    """Tâm, bán kính và chiều (+1 CCW / -1 CW) của cung 3 điểm."""
+    ax, ay = pm[0] - p0[0], pm[1] - p0[1]
+    bx, by = p1[0] - p0[0], p1[1] - p0[1]
+    d = 2.0 * (ax * by - ay * bx)
+    if abs(d) < 1e-9:
+        return None
+    ux = (by * (ax * ax + ay * ay) - ay * (bx * bx + by * by)) / d
+    uy = (ax * (bx * bx + by * by) - bx * (ax * ax + ay * ay)) / d
+    return (p0[0] + ux, p0[1] + uy), math.hypot(ux, uy), (1.0 if d > 0 else -1.0)
+
+
+def _seg_tangent(sg, at_end: bool):
+    """Vector tiếp tuyến đơn vị tại đầu/cuối đoạn ('L'|'A')."""
+    if sg[0] == "L":
+        v = np.subtract(sg[2], sg[1])
+    else:
+        info = _arc_circle(sg[1], sg[2], sg[3])
+        if info is None:
+            v = np.subtract(sg[3], sg[1])
+        else:
+            c, _, sign = info
+            pt = sg[3] if at_end else sg[1]
+            rv = np.subtract(pt, c)
+            v = np.array([-rv[1], rv[0]]) * sign
+    ln = float(np.linalg.norm(v))
+    return v / ln if ln > 1e-9 else None
+
+
+def _small_corners_segs(segs: list, is_pocket: bool, r_min: float) -> list[tuple[float, float, float]]:
+    """Tìm góc lõm sắc hoặc cung lõm có R < r_min trên biên dạng gốc (C/L/A)."""
+    if len(segs) == 1 and segs[0][0] == "C":
+        _, ctr, rad = segs[0]
+        return [(ctr[0], ctr[1], rad)] if is_pocket and rad < r_min - 1e-3 else []
+    pts = []
+    for sg in segs:
+        pts.append(sg[1])
+        if sg[0] == "A":
+            pts.append(sg[2])
+    if len(pts) < 3:
+        return []
+    arr = np.array(pts, float)
+    signed_area = 0.5 * float(np.sum(arr[:, 0] * np.roll(arr[:, 1], -1) - np.roll(arr[:, 0], -1) * arr[:, 1]))
+    orient_sign = 1.0 if signed_area >= 0 else -1.0
+    want = orient_sign if is_pocket else -orient_sign
+    bad = []
+    m = len(segs)
+    for k, sg in enumerate(segs):
+        if sg[0] == "A":
+            info = _arc_circle(sg[1], sg[2], sg[3])
+            if info is not None:
+                _, rad, arc_sign = info
+                if arc_sign * want > 0 and rad < r_min - 1e-3:
+                    bad.append((float(sg[2][0]), float(sg[2][1]), max(rad, 0.5)))
+        t_out = _seg_tangent(sg, True)
+        t_in = _seg_tangent(segs[(k + 1) % m], False)
+        if t_out is not None and t_in is not None:
+            cross = float(t_out[0] * t_in[1] - t_out[1] * t_in[0])
+            dot = float(np.clip(t_out @ t_in, -1.0, 1.0))
+            ang = math.atan2(cross, dot)
+            if ang * want > math.radians(15):
+                corner = sg[-1]
+                bad.append((float(corner[0]), float(corner[1]), max(r_min, 0.5)))
+    return bad
+
+
+def _small_corners_poly(poly: Polygon, is_pocket: bool, r_min: float) -> list[tuple[float, float, float]]:
+    """Dự phòng khi không có segs gốc: phát hiện góc nhọn rõ rệt trên đa giác đã làm phẳng."""
+    coords = np.array(poly.simplify(0.02, preserve_topology=True).exterior.coords[:-1], float)
+    if len(coords) < 3:
+        return []
+    signed_area = 0.5 * float(np.sum(coords[:, 0] * np.roll(coords[:, 1], -1)
+                                     - np.roll(coords[:, 0], -1) * coords[:, 1]))
+    want = (1.0 if signed_area >= 0 else -1.0) * (1.0 if is_pocket else -1.0)
+    bad = []
+    m = len(coords)
+    for k in range(m):
+        u = coords[k] - coords[(k - 1) % m]
+        v = coords[(k + 1) % m] - coords[k]
+        lu, lv = float(np.linalg.norm(u)), float(np.linalg.norm(v))
+        if lu < 0.2 or lv < 0.2:
+            continue
+        ang = math.atan2(u[0] * v[1] - u[1] * v[0], float(u @ v))
+        if ang * want > math.radians(35):
+            bad.append((float(coords[k][0]), float(coords[k][1]), max(r_min, 0.5)))
+    return bad
 
 
 def issue_points_3d(model: "JigModel", iss: Issue):

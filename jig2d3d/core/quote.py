@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from shapely.geometry import box
 from shapely.ops import unary_union
 
+from ..i18n import tr
+
 DEFAULT_PARAMS: dict = {
     "tien_te": "VND",
     "vat_lieu": {                       # tỷ trọng g/cm³, giá/kg, hệ số khó gia công
@@ -46,7 +48,7 @@ DEFAULT_PARAMS: dict = {
     "f_vat_mm_phut": 1200.0,            # bước tiến dao V vát dòng thiếc
     "gio_may": 350000,                  # đơn giá giờ máy CNC
     "gio_cong": 80000,                  # đơn giá giờ công (lắp, QC, đóng gói)
-    "phut_gá": 20.0,                    # phút gá phôi mỗi mặt
+    "phut_ga": 20.0,                    # phút gá phôi mỗi mặt
     "phut_cam_co_ban": 30.0,            # phút lập trình CAM cơ bản / mã hàng
     "phut_cam_moi_vung": 1.5,           # phút CAM thêm cho mỗi cửa sổ/hốc
     "phut_lap_rap": 20.0,               # phút lắp kẹp, QC mỗi pallet
@@ -67,6 +69,9 @@ def load_params(path: str | None = None) -> dict:
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
             user = json.load(f)
+        # tương thích ngược file baogia.json cũ từng ghi 'phut_gá' có dấu
+        if "phut_gá" in user and "phut_ga" not in user:
+            user["phut_ga"] = user.pop("phut_gá")
         _deep_update(p, user)
     return p
 
@@ -121,22 +126,43 @@ _SMD_PKG = {  # kích thước gần đúng (mm) theo mã kiểu chân phổ bi�
     "DPAK": (6.6, 10.0), "D2PAK": (10.0, 15.0), "SMA": (5.0, 2.6), "SMB": (5.4, 3.6), "SMC": (7.9, 6.0),
 }
 _MIL = 0.0254
+_INCH = 25.4
 
 
 def _key(s: str) -> str:
-    s = re.sub(r"\((mm|mil|inch|in)\)|\[(mm|mil)\]", "", s.strip().lower())
+    s = re.sub(r"\((mm|mil|inch|in)\)|\[(mm|mil|inch|in)\]", "", s.strip().lower())
     return re.sub(r"[\s_\-\"'()]", "", s)
 
 
-def _num(s: str) -> tuple[float, bool]:
-    """'12.5mm' → (12.5, False); '500mil' → (12.7, True)."""
+def _header_unit(text: str) -> str | None:
+    low = text.lower()
+    if re.search(r"\bmils?\b|\(mil\)|\[mil\]", low):
+        return "mil"
+    if re.search(r"\binch(?:es)?\b|\(in\)|\[in\]", low):
+        return "inch"
+    if re.search(r"\bmm\b|\(mm\)|\[mm\]", low):
+        return "mm"
+    return None
+
+
+def _num(s: str, default_unit: str = "mm") -> tuple[float, bool]:
+    """'12.5mm' → (12.5, False); '500mil' → (12.7, True); '1.5in' → (38.1, True)."""
     s = s.strip().replace(",", ".")
-    m = re.search(r"-?\d+(\.\d+)?", s)
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
     if not m:
         raise ValueError(s)
     v = float(m.group(0))
-    if "mil" in s.lower():
+    low = s.lower()
+    if "mil" in low:
         return v * _MIL, True
+    if re.search(r"(?:inch|in)\b", low):
+        return v * _INCH, True
+    if "mm" in low:
+        return v, False
+    if default_unit == "mil":
+        return v * _MIL, True
+    if default_unit == "inch":
+        return v * _INCH, True
     return v, False
 
 
@@ -161,8 +187,13 @@ def read_pnp(path_or_text: str) -> list[Comp]:
     else:
         text = path_or_text
     lines = [ln for ln in text.splitlines() if ln.strip()]
-    hdr_i, cols, delim = -1, {}, ","
+    hdr_i, cols, delim, hdr_cells = -1, {}, ",", []
+    file_unit = "mm"
     for i, ln in enumerate(lines[:60]):
+        if hdr_i < 0:
+            u = _header_unit(ln)
+            if u and ("unit" in ln.lower() or "đơn vị" in ln.lower()):
+                file_unit = u
         for d in (",", ";", "\t", None):
             cells = next(csv.reader([ln], delimiter=d)) if d else ln.split()
             keys = [_key(c) for c in cells]
@@ -172,20 +203,22 @@ def read_pnp(path_or_text: str) -> list[Comp]:
                     if k in names and role not in found and j not in found.values():
                         found[role] = j
             if {"x", "y"} <= found.keys() and len(found) >= 3:
-                hdr_i, cols, delim = i, found, d
+                hdr_i, cols, delim, hdr_cells = i, found, d, cells
                 break
         if hdr_i >= 0:
             break
     if hdr_i < 0:
         raise ValueError("Không tìm thấy dòng tiêu đề có cột X, Y trong file pick & place")
+    unit_x = _header_unit(hdr_cells[cols["x"]]) or file_unit
+    unit_y = _header_unit(hdr_cells[cols["y"]]) or file_unit
     out: list[Comp] = []
     body = lines[hdr_i + 1:]
     rows = csv.reader(body, delimiter=delim) if delim else (ln.split() for ln in body)
     for cells in rows:
         cells = [c.strip() for c in cells]
         try:
-            x, _ = _num(cells[cols["x"]])
-            y, _ = _num(cells[cols["y"]])
+            x, _ = _num(cells[cols["x"]], unit_x)
+            y, _ = _num(cells[cols["y"]], unit_y)
         except (ValueError, IndexError):
             continue
 
@@ -282,11 +315,21 @@ def estimate_features(qi: QuoteInput, p: dict | None = None) -> Features:
     p = p or DEFAULT_PARAMS
     warn = []
     comps = qi.comps
-    if comps:   # dời gốc tọa độ về góc board nếu file dùng gốc khác
-        x0 = min(c.x for c in comps)
-        y0 = min(c.y for c in comps)
-        if x0 < 0 or y0 < 0 or max(c.x for c in comps) > qi.pcb_w or max(c.y for c in comps) > qi.pcb_h:
-            warn.append("Tọa độ linh kiện vượt ngoài kích thước PCB – kiểm tra lại gốc tọa độ / đơn vị")
+    if comps:   # dời gốc tọa độ về trong board nếu file dùng gốc khác (vd gốc ở tâm hoặc lệch góc)
+        x0, x1 = min(c.x for c in comps), max(c.x for c in comps)
+        y0, y1 = min(c.y for c in comps), max(c.y for c in comps)
+        if x0 < 0 or y0 < 0 or x1 > qi.pcb_w or y1 > qi.pcb_h:
+            span_x, span_y = x1 - x0, y1 - y0
+            if span_x <= qi.pcb_w + 1e-6 and span_y <= qi.pcb_h + 1e-6:
+                dx = (qi.pcb_w - span_x) / 2.0 - x0
+                dy = (qi.pcb_h - span_y) / 2.0 - y0
+                comps = [Comp(c.ref, c.x + dx, c.y + dy, c.bottom, c.tht, c.footprint, c.size, c.rot)
+                         for c in comps]
+                warn.append("Đã tự dời gốc tọa độ linh kiện về trong kích thước PCB.")
+            else:
+                comps = [Comp(c.ref, c.x - x0, c.y - y0, c.bottom, c.tht, c.footprint, c.size, c.rot)
+                         for c in comps]
+                warn.append("Tọa độ linh kiện vượt ngoài kích thước PCB – kiểm tra lại gốc tọa độ / đơn vị")
     n_tht = qi.so_tht if qi.so_tht is not None else sum(c.tht for c in comps)
     n_smd = qi.so_smd_duoi if qi.so_smd_duoi is not None else sum(c.bottom and not c.tht for c in comps)
     if comps and not any(c.tht for c in comps) and qi.so_tht is None:
@@ -371,7 +414,7 @@ def quote(qi: QuoteInput, p: dict | None = None) -> Quote:
               + 2 * (f.phoi_w + f.phoi_h) * math.ceil(f.phoi_day / ap)) / ft * k
     t_vat = f.cv_cua_so / p["f_vat_mm_phut"] if qi.vat_dong_thiec else 0.0
     so_mat = 2 if (f.so_hoc or qi.vat_dong_thiec) else 1
-    t_ga = so_mat * p["phut_gá"]
+    t_ga = so_mat * p.get("phut_ga", p.get("phut_gá", 20.0))
     t_may = t_tho + t_tinh + t_vat + t_ga
     t_cam = (p["phut_cam_co_ban"] + p["phut_cam_moi_vung"] * (f.so_cua_so + f.so_hoc)) / qty
     nap = 1.6 if qi.co_nap else 1.0                              # nắp đè ≈ thêm 60 % gia công + phôi
@@ -399,20 +442,130 @@ def quote(qi: QuoteInput, p: dict | None = None) -> Quote:
     return Quote(qi, f, lines, t_may * nap, von, ban, ban * qty, gd + f.canh_bao)
 
 
+def quote_from_model(model, *, solid_vol: float | None = None, vat_lieu: str = "Durostone",
+                     so_luong: int = 1, so_kep: int = 0, co_nap: bool = False,
+                     p: dict | None = None) -> Quote:
+    """Báo giá CNC chính xác trực tiếp từ JigModel đã phân tích (dùng thể tích & chu vi gia công thật)."""
+    from shapely.geometry import LineString
+    from .model import _polys
+    from .solid import build_solid, mesh_volume
+
+    if model.plate is None or not model.thickness:
+        raise ValueError("Chưa có biên dạng phôi (layer 'PHOI <dày>').")
+    p = p or load_params()
+    mat = p["vat_lieu"].get(vat_lieu) or next(iter(p["vat_lieu"].values()))
+    k = mat["he_so"]
+    qty = max(1, int(so_luong))
+    x0, y0, x1, y1 = model.plate.bounds
+    pw0, ph0, T = float(x1 - x0), float(y1 - y0), float(model.thickness)
+    pw, ph = pw0 + 2 * p["bu_cat"], ph0 + 2 * p["bu_cat"]
+    kg = pw * ph * T * mat["ty_trong"] / 1e6
+
+    if solid_vol is None:
+        v, t, _ = build_solid(model)
+        solid_vol = mesh_volume(v, t)
+    plate_vol = float(model.plate.area) * T
+    v_removed = max(0.0, plate_vol - float(solid_vol))
+    v_vien = float(model.plate.exterior.length) * 6.0 * T
+    v_tong = v_removed + v_vien
+
+    ap, ft = p["ap_mm"], p["f_tinh_mm_phut"]
+    perim_passes = float(model.plate.exterior.length) * math.ceil(T / ap)
+    n_regions = 0
+    has_back = False
+    thr_area = thr_perim = 0.0
+    n_thr = 0
+    for n in model.layers_of("THR"):
+        reg = model.regions.get(n)
+        if reg is not None and not reg.is_empty:
+            ps = _polys(reg.intersection(model.plate))
+            n_thr += len(ps)
+            n_regions += len(ps)
+            thr_area += sum(g.area for g in ps)
+            thr_perim += sum(g.length for g in ps)
+            perim_passes += reg.length * math.ceil(T / ap)
+    hoc_area = hoc_perim = max_d = 0.0
+    n_hoc = 0
+    for side in ("F", "B"):
+        for n in model.layers_of(side):
+            reg = model.regions.get(n)
+            d = model.rule(n).depth or 0.0
+            if reg is None or reg.is_empty or d <= 0:
+                continue
+            if side == "B":
+                has_back = True
+            ps = _polys(reg.intersection(model.plate))
+            n_hoc += len(ps)
+            n_regions += len(ps)
+            hoc_area += sum(g.area for g in ps)
+            hoc_perim += sum(g.length for g in ps)
+            max_d = max(max_d, d)
+            perim_passes += reg.length * math.ceil(d / ap)
+
+    vat_len = 0.0
+    for n in model.layers_of("VTOOL"):
+        if model.rule(n).side == "B":
+            has_back = True
+        for pts, _ in model.tool_paths.get(n, []):
+            if len(pts) > 1:
+                vat_len += float(LineString(pts).length)
+    for n in model.layers_of("VAT"):
+        if model.rule(n).side == "B":
+            has_back = True
+        for pts in model.open_paths.get(n, []):
+            if len(pts) > 1:
+                vat_len += float(LineString(pts).length)
+
+    t_tho = v_tong / 1000.0 / p["mrr_cm3_phut"] * k
+    t_tinh = perim_passes / ft * k
+    t_vat = vat_len / p["f_vat_mm_phut"] if vat_len > 0 else 0.0
+    so_mat = 2 if has_back else 1
+    t_ga = so_mat * p.get("phut_ga", p.get("phut_gá", 20.0))
+    t_may = t_tho + t_tinh + t_vat + t_ga
+    t_cam = (p["phut_cam_co_ban"] + p["phut_cam_moi_vung"] * max(1, n_regions)) / qty
+    nap = 1.6 if co_nap else 1.0
+    gm, gc = p["gio_may"] / 60, p["gio_cong"] / 60
+
+    lines = [
+        Line(f"Phôi {vat_lieu} {pw:.0f}×{ph:.0f}×{T:g} mm", round(kg * nap, 3), "kg", mat["gia_kg"]),
+        Line("Phay thô (hốc board, cửa sổ, hốc SMD, viền)", round(t_tho * nap, 1), "phút", gm),
+        Line("Phay tinh biên dạng", round(t_tinh * nap, 1), "phút", gm),
+        Line("Vát cạnh / dao V", round(t_vat, 1), "phút", gm),
+        Line(f"Gá phôi ({so_mat} mặt)", round(t_ga * nap, 1), "phút", gm),
+        Line(f"Lập trình CAM (chia cho {qty} pallet)", round(t_cam * nap, 1), "phút", gm),
+        Line("Kẹp giữ board", int(so_kep), "cái", p["kep_gia"]),
+        Line("Lắp ráp, QC, đóng gói", p["phut_lap_rap"] * nap, "phút", gc),
+    ]
+    lines = [ln for ln in lines if ln.so_luong > 0]
+    von = sum(ln.thanh_tien for ln in lines)
+    ban = von * (1 + p["rui_ro"]) * (1 + p["loi_nhuan"]) * _discount(p, qty)
+    ban = math.ceil(ban / 1000) * 1000
+    feat = Features(pw0, ph0, T, n_thr, thr_area, thr_perim, n_hoc, hoc_area, hoc_perim, max_d, int(so_kep))
+    qi = QuoteInput(pcb_w=pw0, pcb_h=ph0, pcb_day=T, so_board=1, vat_lieu=vat_lieu, so_luong=qty,
+                    vat_dong_thiec=vat_len > 0, co_nap=co_nap)
+    gd = [
+        f"Tính trực tiếp từ DXF: phôi {pw0:g}×{ph0:g}×{T:g} mm, thể tích phay bỏ {v_removed / 1000:.1f} cm³",
+        f"{n_thr} lỗ thủng THR, {n_hoc} vùng phay F/B, dài vát {vat_len:.0f} mm, gá {so_mat} mặt",
+        f"Rủi ro +{p['rui_ro'] * 100:.0f} %, lợi nhuận +{p['loi_nhuan'] * 100:.0f} %, "
+        f"hệ số lô ×{_discount(p, qty):g}",
+    ]
+    return Quote(qi, feat, lines, t_may * nap, von, ban, ban * qty, gd)
+
+
 def export_csv(q: Quote, path: str) -> None:
-    """Xuất bảng báo giá ra CSV (mở bằng Excel)."""
+    """Xuất bảng báo giá ra CSV (mở bằng Excel), theo đúng ngôn ngữ đang chọn."""
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Hạng mục", "Số lượng", "Đơn vị", "Đơn giá", "Thành tiền"])
+    w.writerow([tr(h) for h in ("Hạng mục", "Số lượng", "Đơn vị", "Đơn giá", "Thành tiền")])
     for ln in q.lines:
-        w.writerow([ln.hang_muc, ln.so_luong, ln.don_vi, round(ln.don_gia), round(ln.thanh_tien)])
+        w.writerow([tr(ln.hang_muc), ln.so_luong, tr(ln.don_vi), round(ln.don_gia), round(ln.thanh_tien)])
     w.writerow([])
-    w.writerow(["Giá vốn / pallet", "", "", "", round(q.gia_von)])
-    w.writerow(["Đơn giá bán / pallet", "", "", "", round(q.don_gia)])
-    w.writerow([f"Tổng {q.inp.so_luong} pallet", "", "", "", round(q.tong)])
+    w.writerow([tr("Giá vốn / pallet"), "", "", "", round(q.gia_von)])
+    w.writerow([tr("Đơn giá bán / pallet"), "", "", "", round(q.don_gia)])
+    w.writerow([tr("Tổng {n} pallet", n=q.inp.so_luong), "", "", "", round(q.tong)])
     w.writerow([])
-    w.writerow(["Giả định"])
+    w.writerow([tr("Giả định")])
     for s in q.gia_dinh:
-        w.writerow([s])
+        w.writerow([tr(s)])
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:
         fh.write(buf.getvalue())

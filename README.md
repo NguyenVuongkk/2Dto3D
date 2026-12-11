@@ -42,9 +42,9 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - Mở file bình thường: nếu đếm được **1 linh kiện** thì làm như cũ; **nhiều linh kiện** thì phần mềm hỏi có xuất hàng
   loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
   trên thanh công cụ rồi chọn file.
-- Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + tên), bấm vào để phóng to; không hiện bản
-  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Hình nào có vấn đề thì **Huỷ**, sửa bản vẽ rồi làm lại từ đầu.
-- Ổn thì bấm **Xuất STEP tất cả**, chọn thư mục; mỗi linh kiện ra 1 file `.step`.
+- Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
+  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
+- Ổn thì bấm **Xuất STEP đã chọn**, chọn thư mục; mỗi linh kiện ra 1 file `.step`.
 - **Tên file** = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi (chữ thuộc viền phôi nằm ngay phía trên nó, cách tối
   đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy **tên block** (nếu linh kiện vẽ thành block), không phải
   block thì đặt `năm tháng ngày_số thứ tự`, vd `20261210_02`. Số thứ tự xếp từ trên xuống dưới, trái sang phải. Sửa tên
@@ -120,9 +120,9 @@ phóng bằng chuột) với:
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách), tiêu đề, kích thước tổng thể và **bảng thông số**
   (mã bản vẽ, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng; dòng cuối là tổng thể cả bộ). Linh kiện giống
   nhau gộp 1 dòng; hơn 11 dòng thì bảng sang trang riêng;
-- tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở**, **vật liệu** từng linh
-  kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
-  lên trên tấm nền). Phần đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
+- tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở** (hỗ trợ cả khe âm khi lắp lọt vào hốc hoặc chốt thụt), **vật liệu** từng linh
+  kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Bấm vào dòng lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
+  lên trên tấm nền). Phần vị trí và vật liệu đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
 - tab **Linh kiện**: thẻ nhỏ gồm hình và tên từng linh kiện, **bấm vào để phóng to** (xoay 3D, đổi tên file, vật liệu,
   xem lỗi). Tên lấy theo chữ ghi dưới bản vẽ; không có chữ thì lấy tên block; không phải block thì `ngày_số`.
 
@@ -138,11 +138,12 @@ tròn thật, không có phần vát V).
 - **Khối lượng** chi tiết (góc dưới, thanh trạng thái) = thể tích sau phay × khối lượng riêng vật liệu đang chọn:
   nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
-  bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Lựa chọn không được
-  lưu vào file, mở lại bản vẽ thì trở về nhôm.
+  bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Trong bộ lắp ghép, vật liệu đã chọn được lưu cùng vị trí vào `<tên DXF>.lapghep.json`.
 
-## Báo giá nhanh pallet hàn sóng (chưa cần bản vẽ jig)
-Nút **Báo giá pallet** trên thanh công cụ. Nhập kích thước PCB/panel, số board/pallet, vật liệu, số lượng; chọn file **pick & place** (CSV/TXT của Altium, KiCad, Eagle… – tự dò cột) hoặc nhập tay số linh kiện THT / SMD mặt dưới.
+## Báo giá nhanh pallet hàn sóng (từ Pick & Place hoặc trực tiếp từ DXF)
+Nút **Báo giá pallet** trên thanh công cụ:
+- **Khi đang mở bản vẽ DXF**: có thể tích chọn **Tính trực tiếp từ bản vẽ DXF đang mở** để báo giá CNC dựa trên kích thước phôi, thể tích phay bỏ, chu vi hốc và chiều dài vát thực tế của `JigModel`.
+- **Khi chưa có bản vẽ jig**: nhập kích thước PCB/panel, số board/pallet, vật liệu, số lượng; chọn file **pick & place** (CSV/TXT của Altium, KiCad, Eagle… – tự dò cột, tự nhận đơn vị mm/mil/inch và tự dời gốc tọa độ lệch về trong PCB) hoặc nhập tay số linh kiện THT / SMD mặt dưới.
 - Chân THT → **cửa sổ hở**, SMD mặt dưới → **hốc tránh** (sâu = cao linh kiện + 0,5 mm); các vùng cách nhau < 3 mm gộp thành 1.
 - Ước lượng phôi (lề 25 mm/bên, chọn chiều dày tấm có sẵn), phay thô/tinh, vát dòng thiếc, gá 1–2 mặt, CAM (chia theo số lượng), kẹp, lắp ráp → giá vốn × (1 + rủi ro) × (1 + lợi nhuận) × hệ số lô.
 - File pick & place thường **không có linh kiện THT** → nhập tay số THT.
@@ -157,7 +158,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 
 | Loại | Mẫu tên | Ý nghĩa | Vẽ nét |
 |---|---|---|---|
-| Phôi (bắt buộc) | `PHOI 6` | Biên dạng phôi, dày 6 mm | 1 đường kín |
+| Phôi (bắt buộc) | `PHOI 6`, `PHOI6`, `PHOI_6` | Biên dạng phôi, dày 6 mm | 1 đường kín |
 | Phay mặt trước | `F1.2` | Phay từ mặt trước sâu 1.2 | Đường kín |
 | | `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu **4.0** (lấy số sau `--`, `=` hoặc `-`). Tổng cộng sai sẽ bị cảnh báo | |
 | | `F1.2+1.1` | Không ghi tổng → tự cộng = 2.3 | |
@@ -171,8 +172,8 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | Đảo / chốt | `DAO` | Đảo giữ lại (không vát) | Trùng biên đảo |
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
-| | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90`… đều được | |
-| Khắc laser | `LASER`, `KHAC…`, `刻字` | Chỉ hiển thị, kiểm tra chữ nằm trên vùng phay | Chữ / nét |
+| | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90 sau 1.0`… đều được | |
+| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Chỉ hiển thị, kiểm tra chữ nằm trên vùng phay | Chữ / nét |
 | Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
 
@@ -197,7 +198,8 @@ Quy tắc nét kín cùng layer:
 - Nét trùng/thừa, đường bao tự cắt.
 - **Đế mỏng**: phần còn lại theo chiều dày (đáy hốc, chỗ mặt trước và mặt sau chồng nhau) < **Đế tối thiểu** (mặc định 0.6 mm), hoặc bị thủng.
 - **Thành ngang mỏng**: thành đứng giữa 2 hốc, hoặc giữa hốc và mép phôi, < **Thành ngang tối thiểu** (xét ở mọi độ sâu, cả mặt trước lẫn mặt sau).
-- **Hạ bậc–vát mỏng**: chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát mặt sau (dao V `BOT V90/V120 sau …`, `VAT BOT C…` coi như dao V90), và ngược lại, < **Hạ bậc–vát tối thiểu**. Tính theo mặt nón dao; dao ăn vào hốc -> báo thủng.
+- **Hạ bậc–vát mỏng**: chỗ mỏng nhất giữa hạ bậc phay mặt trước và mặt vát mặt sau (dao V `BOT V90/V120 sau …`, `VAT BOT C…` coi như mặt vát 45° theo đúng khoảng cao độ của mép vát), và ngược lại, < **Hạ bậc–vát tối thiểu**. Tính theo mặt nón dao; dao ăn vào hốc -> báo thủng.
+- **Bán kính góc trong tối thiểu** (tuỳ chọn, mặc định `0` = tắt): khi nhập bán kính dao phay tối thiểu (vd `1.0 mm`), phần mềm cảnh báo các góc lõm sắc hoặc cung lõm có bán kính nhỏ hơn ngưỡng này.
 - Cảnh báo nằm cạnh nét hở sẽ ghi thêm "có thể do nét hở".
 - Độ sâu vượt chiều dày phôi.
 - Tên layer cộng sai (vd `F1.47+1.53=4.0`).
@@ -205,11 +207,11 @@ Quy tắc nét kín cùng layer:
 - Nét vát không nằm trên mép phay nào.
 
 ## Sử dụng
-1. **Mở DXF** (Ctrl+O hoặc kéo thả). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái hiện loại và độ sâu đã nhận dạng. Có thể đổi loại hoặc sửa giá trị trực tiếp.
-2. Xem danh sách lỗi; click vào một dòng để phóng tới vị trí lỗi trên bản vẽ.
+1. **Mở DXF** (Ctrl+O, kéo thả hoặc chọn từ **Gần đây**). Khi lưu sửa file DXF từ CAD bên ngoài, phần mềm tự báo để **Tải lại** (F5) hoặc bật **Tự động**. Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái hiện loại và độ sâu đã nhận dạng; có thể đổi loại, sửa giá trị trực tiếp hoặc nhấp đúp / chuột phải để mở bảng sửa đầy đủ quy tắc layer.
+2. Xem danh sách lỗi; click vào một dòng để chuyển sang 3D và chỉ mũi tên đỏ vào vị trí lỗi.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
-   - Click lên mô hình để xem độ sâu mặt trước, mặt sau và độ dày còn lại tại điểm đó.
-   - Có các nút góc nhìn, mặt cắt, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
+   - Click lên mô hình để xem độ sâu mặt trước, mặt sau (tính cả vát) và độ dày còn lại tại điểm đó.
+   - Có các nút góc nhìn, mặt cắt (trục X/Y/Z), chế độ trong suốt nhìn xuyên, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
 4. **Lưu STEP**: khối đặc mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... Chữ laser không đưa vào STEP.
    - Bản vẽ không có dao vát V: STEP chính xác, cung tròn thật.
    - Có dao vát V thì chọn 1 trong 2:

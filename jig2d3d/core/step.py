@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .model import JigModel, nest_groups, path_rule
+from .model import JigModel, chamfer_sides, nest_groups, path_rule
 from .rules import LayerRule
 
 TOL_EDGE = 0.02
@@ -139,6 +139,8 @@ def build_step_shape(model: JigModel, log=None):
     f_cuts, tools = [], []
     for n in model.layers_of("F"):
         d = model.rule(n).depth or 0
+        if d <= 0:
+            continue
         st = [(T - d - 1, T - dm, m, j) for dm, m, j in model.steps.get(n, [])]
         f_cuts += _layer_solids(o, model, n, T - d, T + 1, st)
     islands = []
@@ -151,6 +153,8 @@ def build_step_shape(model: JigModel, log=None):
     b_cuts = []
     for n in model.layers_of("B"):
         d = model.rule(n).depth or 0
+        if d <= 0:
+            continue
         st = [(dm, d + 1, m, j) for dm, m, j in model.steps.get(n, [])]
         b_cuts += _layer_solids(o, model, n, -1, d, st)
     b_isl = []
@@ -187,18 +191,74 @@ def _unify(shape):
     return u.Shape()
 
 
+def _match_edges(o, shape, specs):
+    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule). Trả về ([(ch, edge)], set chỉ số spec đã khớp)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.TopExp import TopExp_Explorer
+    exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
+    matched: list[tuple[float, object]] = []
+    seen_specs: set[int] = set()
+    while exp.More():
+        e = _fn(o["TopoDS"].TopoDS, "Edge")(exp.Current())
+        exp.Next()
+        c = BRepAdaptor_Curve(e)
+        t0, t1 = c.FirstParameter(), c.LastParameter()
+        ps = [c.Value(t0 + (t1 - t0) * t) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
+        for idx, (pts, z0, ch, _) in enumerate(specs):
+            if all(abs(p.Z() - z0) < 1e-3 and _seg_dist(np.array([p.X(), p.Y()]), pts) < TOL_EDGE for p in ps):
+                if not any(e.IsSame(x) for _, x in matched):
+                    matched.append((ch, e))
+                seen_specs.add(idx)
+                break
+    return matched, seen_specs
+
+
+def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: LayerRule, T: float):
+    """Cắt vát cục bộ (nét VAT ngắn hơn cạnh hốc) bằng lăng trụ tam giác B-rep dọc từng đoạn thẳng."""
+    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+    c = rule.chamfer or 0.0
+    if c <= 0:
+        return shape, 0
+    normals = chamfer_sides(model, pts, rule)
+    if normals is None:
+        return shape, 0
+    z0, dz = (T - rule.offset, -1.0) if rule.side == "F" else (rule.offset, 1.0)
+    d = 0.02
+    prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
+    prisms = []
+    for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
+        if n is None:
+            continue
+        vec = b - a
+        if float(np.linalg.norm(vec)) < 1e-6:
+            continue
+        poly = BB.BRepBuilderAPI_MakePolygon()
+        for s, z in prof:
+            q = a + n * s
+            poly.Add(gp.gp_Pnt(float(q[0]), float(q[1]), float(z)))
+        poly.Close()
+        face = BB.BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
+        prisms.append(BP.BRepPrimAPI_MakePrism(face, gp.gp_Vec(float(vec[0]), float(vec[1]), 0.0)).Shape())
+    if not prisms:
+        return shape, 0
+    for pr in prisms:
+        shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [pr])
+    return shape, len(prisms)
+
+
 def _chamfers(o, model: JigModel, shape):
     """Vát cạnh theo layer VAT và đỉnh đảo DAO."""
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
     T = model.thickness
-    specs = []   # (đường 2D, z mép, C)
+    specs = []   # (đường 2D, z mép, C, LayerRule đã giải offset)
     for n in model.layers_of("VAT"):
         r = model.rule(n)
         if not r.chamfer:
             continue
         for pts in model.open_paths.get(n, []):
-            pr = path_rule(model, pts, r) or r
-            specs.append((pts, T - pr.offset if r.side == "F" else pr.offset, r.chamfer))
+            pr = path_rule(model, pts, r)
+            if pr is None:
+                continue
+            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr))
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
@@ -206,57 +266,63 @@ def _chamfers(o, model: JigModel, shape):
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
             pts = np.array(p.exterior.coords)
-            pr = path_rule(model, pts, rr) or rr
-            specs.append((pts, T - pr.offset if r.side == "F" else pr.offset, r.chamfer))
+            pr = path_rule(model, pts, rr)
+            if pr is None:
+                continue
+            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr))
     if not specs:
         return shape, 0, 0
 
-    from OCP.TopExp import TopExp_Explorer
-    exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
-    groups: dict[float, list] = {}
-    while exp.More():
-        e = _fn(o["TopoDS"].TopoDS, "Edge")(exp.Current())
-        exp.Next()
-        c = BRepAdaptor_Curve(e)
-        ps = [c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * t) for t in (0, .5, 1)]
-        for pts, z0, ch in specs:
-            if all(abs(p.Z() - z0) < 1e-3 and _seg_dist(np.array([p.X(), p.Y()]), pts) < TOL_EDGE for p in ps):
-                g = groups.setdefault(ch, [])
-                if not any(e.IsSame(x) for x in g):
-                    g.append(e)
-                break
+    matched, seen_specs = _match_edges(o, shape, specs)
     n_ok = n_fail = 0
-    for ch, es in groups.items():
+    if matched:
+        # gộp mọi cỡ vát vào CÙNG 1 lần Build để các cạnh kề có cỡ vát khác nhau vẫn giữ đúng liên kết topology
         mk = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
         good = []
-        for e in es:
+        for ch, e in matched:
             try:
                 mk.Add(float(ch), e)
-                good.append(e)
+                good.append((ch, e))
             except Exception:
                 n_fail += 1
-        es = good
-        try:
-            mk.Build()
-            if mk.IsDone():
-                shape = mk.Shape()
-                n_ok += len(es)
-                continue
-        except Exception:
-            pass
-        # thử từng cạnh nếu vát cả nhóm thất bại
-        for e in es:
+        done_all = False
+        if good:
             try:
-                m1 = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)  # noqa
-                m1.Add(float(ch), e)
-                m1.Build()
-                if m1.IsDone():
-                    shape = m1.Shape()
-                    n_ok += 1
-                else:
-                    n_fail += 1
+                mk.Build()
+                if mk.IsDone():
+                    shape = mk.Shape()
+                    n_ok += len(good)
+                    done_all = True
             except Exception:
+                pass
+        if not done_all:
+            # thử từng spec một, tìm lại cạnh trên shape MỚI sau mỗi lần cắt thành công để không dùng handle cũ
+            for idx in sorted(seen_specs):
+                sub, _ = _match_edges(o, shape, [specs[idx]])
+                for ch, e in sub:
+                    try:
+                        m1 = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
+                        m1.Add(float(ch), e)
+                        m1.Build()
+                        if m1.IsDone():
+                            shape = m1.Shape()
+                            n_ok += 1
+                        else:
+                            n_fail += 1
+                    except Exception:
+                        n_fail += 1
+    # vát cục bộ (nét VAT ngắn hơn cạnh hốc OCC -> không khớp nguyên cạnh): cắt bằng lăng trụ tam giác B-rep
+    for idx, (pts, _, _, pr) in enumerate(specs):
+        if idx in seen_specs:
+            continue
+        try:
+            shape, cut_n = _partial_chamfer_cut(o, model, shape, pts, pr, T)
+            if cut_n:
+                n_ok += cut_n
+            else:
                 n_fail += 1
+        except Exception:
+            n_fail += 1
     return shape, n_ok, n_fail
 
 

@@ -5,7 +5,8 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.quote import Quote, QuoteInput, export_csv, load_params, quote, read_pnp, save_default_params
+from ..core.quote import (Quote, QuoteInput, export_csv, load_params, quote, quote_from_model,
+                          read_pnp, save_default_params)
 from ..i18n import tr
 
 
@@ -14,25 +15,46 @@ def money(v: float) -> str:
 
 
 class QuoteDialog(QtWidgets.QDialog):
-    def __init__(self, parent=None, settings: QtCore.QSettings | None = None):
+    def __init__(self, parent=None, settings: QtCore.QSettings | None = None,
+                 model=None, solid_vol: float | None = None):
         super().__init__(parent)
         self.settings = settings
+        self.model = model if (model is not None and model.plate is not None) else None
+        self.solid_vol = solid_vol
         self.setWindowTitle(tr("Báo giá nhanh pallet hàn sóng"))
-        self.resize(980, 640)
+        self.resize(980, 680)
         self.comps = []
         self.q: Quote | None = None
         self.params = load_params()
 
         form = QtWidgets.QFormLayout()
+        self.ck_dxf = None
+        self.sp_kep_dxf = None
+        if self.model is not None:
+            rdxf = QtWidgets.QHBoxLayout()
+            self.ck_dxf = QtWidgets.QCheckBox(
+                tr("Tính trực tiếp từ bản vẽ DXF đang mở ({f})", f=os.path.basename(self.model.path)))
+            self.ck_dxf.setChecked(True)
+            self.ck_dxf.setStyleSheet("font-weight:bold; color:#5ad17a;")
+            self.ck_dxf.toggled.connect(self._toggle_mode)
+            rdxf.addWidget(self.ck_dxf, 1)
+            rdxf.addWidget(QtWidgets.QLabel(tr("Số kẹp giữ board")))
+            self.sp_kep_dxf = QtWidgets.QSpinBox()
+            self.sp_kep_dxf.setRange(0, 200)
+            self.sp_kep_dxf.setValue(0)
+            self.sp_kep_dxf.valueChanged.connect(self.recalc)
+            rdxf.addWidget(self.sp_kep_dxf)
+            form.addRow(rdxf)
+
         row = QtWidgets.QHBoxLayout()
         self.lbl_pnp = QtWidgets.QLabel(tr("Chưa chọn file (nhập tay số linh kiện)"))
         self.lbl_pnp.setWordWrap(True)
-        b = QtWidgets.QPushButton(tr("Chọn file pick & place…").replace("&", "&&"))
-        b.clicked.connect(self.open_pnp)
-        bc = QtWidgets.QPushButton(tr("Bỏ file"))
-        bc.clicked.connect(self.clear_pnp)
-        row.addWidget(b)
-        row.addWidget(bc)
+        self.btn_pnp = QtWidgets.QPushButton(tr("Chọn file pick & place…").replace("&", "&&"))
+        self.btn_pnp.clicked.connect(self.open_pnp)
+        self.btn_clr = QtWidgets.QPushButton(tr("Bỏ file"))
+        self.btn_clr.clicked.connect(self.clear_pnp)
+        row.addWidget(self.btn_pnp)
+        row.addWidget(self.btn_clr)
         row.addWidget(self.lbl_pnp, 1)
         form.addRow(tr("Tọa độ linh kiện:"), row)
 
@@ -126,6 +148,19 @@ class QuoteDialog(QtWidgets.QDialog):
         lay.addWidget(QtWidgets.QLabel(tr("Giả định / cảnh báo:")))
         lay.addWidget(self.lst)
         lay.addLayout(btns)
+        self._pnp_widgets = (self.btn_pnp, self.btn_clr, self.sp_w, self.sp_h, self.sp_t,
+                             self.sp_nb, self.sp_tht, self.sp_smd, self.sp_hs, self.ck_vat)
+        self._toggle_mode()
+
+    def _use_dxf(self) -> bool:
+        return self.ck_dxf is not None and self.ck_dxf.isChecked()
+
+    def _toggle_mode(self, *_):
+        dxf_mode = self._use_dxf()
+        for w in self._pnp_widgets:
+            w.setEnabled(not dxf_mode)
+        if self.sp_kep_dxf is not None:
+            self.sp_kep_dxf.setEnabled(dxf_mode)
         self.recalc()
 
     # ------------------------------------------------------------------
@@ -146,13 +181,16 @@ class QuoteDialog(QtWidgets.QDialog):
         n_b = sum(c.bottom and not c.tht for c in self.comps)
         self.lbl_pnp.setText(tr("{f}: {n} linh kiện ({t} THT, {b} SMD mặt dưới)",
                                 f=os.path.basename(fn), n=len(self.comps), t=n_t, b=n_b))
-        if self.comps:   # đề xuất kích thước board theo tọa độ nếu đang để mặc định
-            mx = max(c.x for c in self.comps)
-            my = max(c.y for c in self.comps)
-            if self.sp_w.value() < mx:
-                self.sp_w.setValue(mx + 5)
-            if self.sp_h.value() < my:
-                self.sp_h.setValue(my + 5)
+        if self.comps:   # đề xuất kích thước board theo bề rộng vùng tọa độ linh kiện
+            xs = [c.x for c in self.comps]
+            ys = [c.y for c in self.comps]
+            span_x = (max(xs) - min(xs)) + 10.0
+            span_y = (max(ys) - min(ys)) + 10.0
+            for sp, need in ((self.sp_w, span_x), (self.sp_h, span_y)):
+                if sp.value() < need:
+                    sp.blockSignals(True)
+                    sp.setValue(need)
+                    sp.blockSignals(False)
         self.recalc()
 
     def clear_pnp(self):
@@ -179,15 +217,22 @@ class QuoteDialog(QtWidgets.QDialog):
         self.recalc()
 
     def recalc(self, *_):
-        qi = QuoteInput(pcb_w=self.sp_w.value(), pcb_h=self.sp_h.value(), pcb_day=self.sp_t.value(),
-                        so_board=self.sp_nb.value(), vat_lieu=self.cb_mat.currentText(),
-                        so_luong=self.sp_qty.value(), comps=self.comps,
-                        so_tht=None if self.sp_tht.value() < 0 else self.sp_tht.value(),
-                        so_smd_duoi=None if self.sp_smd.value() < 0 else self.sp_smd.value(),
-                        cao_smd_duoi=self.sp_hs.value() or None,
-                        vat_dong_thiec=self.ck_vat.isChecked(), co_nap=self.ck_nap.isChecked())
         try:
-            self.q = q = quote(qi, self.params)
+            if self._use_dxf():
+                qty = self.sp_qty.value()
+                self.q = q = quote_from_model(
+                    self.model, solid_vol=self.solid_vol, vat_lieu=self.cb_mat.currentText(),
+                    so_luong=qty, so_kep=self.sp_kep_dxf.value() if self.sp_kep_dxf else 0,
+                    co_nap=self.ck_nap.isChecked(), p=self.params)
+            else:
+                qi = QuoteInput(pcb_w=self.sp_w.value(), pcb_h=self.sp_h.value(), pcb_day=self.sp_t.value(),
+                                so_board=self.sp_nb.value(), vat_lieu=self.cb_mat.currentText(),
+                                so_luong=self.sp_qty.value(), comps=self.comps,
+                                so_tht=None if self.sp_tht.value() < 0 else self.sp_tht.value(),
+                                so_smd_duoi=None if self.sp_smd.value() < 0 else self.sp_smd.value(),
+                                cao_smd_duoi=self.sp_hs.value() or None,
+                                vat_dong_thiec=self.ck_vat.isChecked(), co_nap=self.ck_nap.isChecked())
+                self.q = q = quote(qi, self.params)
         except Exception as e:
             self.q = None
             self.lbl_total.setText(tr("Lỗi tính giá: {e}", e=e))
@@ -203,7 +248,7 @@ class QuoteDialog(QtWidgets.QDialog):
         cur = self.params.get("tien_te", "")
         self.lbl_total.setText(tr("Giá vốn {v} – Đơn giá bán {d} {c}/pallet – Tổng {n} pallet: {t} {c} "
                                   "(máy ≈ {m} phút/pallet)", v=money(q.gia_von), d=money(q.don_gia),
-                                  c=cur, n=qi.so_luong, t=money(q.tong), m=f"{q.phut_may:.0f}"))
+                                  c=cur, n=q.inp.so_luong, t=money(q.tong), m=f"{q.phut_may:.0f}"))
         self.lst.clear()
         for s in q.gia_dinh:
             self.lst.addItem(tr(s))
@@ -213,5 +258,11 @@ class QuoteDialog(QtWidgets.QDialog):
             return
         fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu báo giá"),
                                                       os.path.join(self._dir(), "bao_gia_pallet.csv"), "CSV (*.csv)")
-        if fn:
+        if not fn:
+            return
+        try:
             export_csv(self.q, fn)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, self.windowTitle(), tr("Không ghi được file:\n{e}", e=e))
+            return
+        QtWidgets.QMessageBox.information(self, self.windowTitle(), tr("Đã lưu: {fn}", fn=fn))

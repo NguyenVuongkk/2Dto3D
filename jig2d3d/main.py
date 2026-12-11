@@ -1,6 +1,36 @@
 """Điểm khởi động phần mềm Jig 2D -> 3D."""
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
+
+
+LOG_PATH = os.path.join(os.path.expanduser("~"), ".jig2d3d", "jig2d3d.log")
+
+
+def setup_logging():
+    """Ghi log xoay vòng vào ~/.jig2d3d/jig2d3d.log (quan trọng với bản .exe --windowed không có console)."""
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        handler = RotatingFileHandler(LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        root = logging.getLogger()
+        root.setLevel(logging.INFO)
+        if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+            root.addHandler(handler)
+    except OSError:
+        pass
+
+
+def app_icon_path() -> str | None:
+    """Tìm file icon run_windows.ico khi chạy từ mã nguồn hoặc bản đóng gói PyInstaller."""
+    bases = [getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
+    for base in bases:
+        if base:
+            p = os.path.join(base, "run_windows.ico")
+            if os.path.isfile(p):
+                return p
+    return None
 
 
 def dark_palette(app):
@@ -80,11 +110,21 @@ def main():
     os.environ.setdefault("QT_API", "pyside6")
     if "--selftest" in sys.argv:
         sys.exit(selftest())
-    from PySide6 import QtWidgets
+    setup_logging()
+    from PySide6 import QtGui, QtWidgets
     from jig2d3d.ui.main_window import MainWindow
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
     dark_palette(app)
+    ico = app_icon_path()
+    if ico:
+        app.setWindowIcon(QtGui.QIcon(ico))
+
+    def _excepthook(exc_type, exc_value, exc_tb):
+        logging.getLogger("jig2d3d").error("Lỗi không mong muốn", exc_info=(exc_type, exc_value, exc_tb))
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _excepthook
     w = MainWindow()
     w.show()
     for a in sys.argv[1:]:

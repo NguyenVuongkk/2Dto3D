@@ -35,7 +35,7 @@ MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính
 MIN_INTERFERE = 2.0       # mm³ – thể tích chạm nhau tối thiểu mới báo (bỏ sai số tạo lưới)
 
 _POS = re.compile(r"(BASE|CHOT|TREN(\d+)|DUOI(\d+))")
-_NUMBER = re.compile(r"\d+(?:\.\d+)?|\.\d+")
+_NUMBER = re.compile(r"-?(?:\d+(?:\.\d+)?|\.\d+)")
 
 
 @dataclass
@@ -113,6 +113,7 @@ class Assembly:
     issues: list[Issue] = field(default_factory=list)
     read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
     source: str = ""                                          # đường dẫn DXF
+    interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
 
     @property
     def errors(self):
@@ -197,7 +198,14 @@ def block_model(base: JigModel, insert) -> JigModel:
     m.overrides = dict(base.overrides)
     m.plate_hint = None
     m.shapes = {}
+    m._laser_entities = []
+    m._laser_cache = {}
     for ve in insert.virtual_entities():
+        if ve.dxftype() in ("TEXT", "MTEXT"):
+            if ve.dxf.layer == "0":
+                ve.dxf.layer = insert.dxf.layer
+            m._laser_entities.append(ve)
+            continue
         for s in _entity_shapes(ve, insert.dxf.layer if ve.dxf.layer == "0" else None):
             m.shapes.setdefault(s.layer, []).append(s)
     for n in m.shapes:
@@ -378,9 +386,16 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu những vị trí khác với tên block; không còn gì khác thì xoá file."""
-    data = {key: {"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap}
-            for key, p in _part_keys(asm) if p.bn != p.named}
+    """Lưu vị trí khác tên block và vật liệu đã chọn; không còn gì khác mặc định thì xoá file."""
+    data = {}
+    for key, p in _part_keys(asm):
+        entry = {}
+        if p.bn != p.named:
+            entry.update({"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap})
+        if p.material != DEFAULT_MATERIAL:
+            entry["material"] = p.material
+        if entry:
+            data[key] = entry
     path = positions_path(asm)
     if data:
         with open(path, "w", encoding="utf-8") as f:
@@ -399,8 +414,10 @@ def load_positions(asm: Assembly):
         for key, p in _part_keys(asm):
             if key in data:
                 d = data[key]
-                if d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
+                if "pos" in d and d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
                     p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
+                if "material" in d and d["material"] in PART_DENSITY:
+                    p.material = d["material"]
     except (OSError, ValueError, KeyError, TypeError):
         asm.read_issues.append(Issue("warning", "File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block."))
 
@@ -412,6 +429,7 @@ def _manifold(p: AsmPart):
 
 
 def _check_interference(asm: Assembly):
+    asm.interferences = []
     boxes = []
     for p in asm.parts:
         x0, y0, x1, y1 = p.plate.bounds
@@ -427,10 +445,15 @@ def _check_interference(asm: Assembly):
                 for k, p in ((i, a), (j, b)):
                     if k not in man:
                         man[k] = _manifold(p)
-                v = (man[i] ^ man[j]).volume()
+                inter = man[i] ^ man[j]
+                v = inter.volume()
             except Exception:
                 continue
             if v > MIN_INTERFERE:
+                im = inter.to_mesh()
+                iv = np.array(im.vert_properties, dtype=float)[:, :3]
+                it = np.array(im.tri_verts, dtype=np.int64)
+                asm.interferences.append((a.block, b.block, float(v), iv, it))
                 asm.issues.append(Issue("error", f"'{a.block}' và '{b.block}' chạm nhau "
                                                  f"(thể tích chồng {v:.1f} mm³)."))
     _sort_issues(asm)
@@ -443,24 +466,25 @@ def _sort_issues(asm: Assembly):
 
 # ------------------------------------------------------------------------------ STEP
 def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
-    """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí. Trả về thể tích (mm³)."""
+    """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
+    Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
     cache: dict[int, object] = {}
-    items = []
+    items = []   # (base_shape, (x0, y0, z0), part_name)
     for p in asm.parts:
         shape = p.shape
         if shape is None:
             if id(p.model) not in cache:
                 cache[id(p.model)] = build_step_shape(p.model)
             shape = cache[id(p.model)]
-        items.append((_shifted(shape, p.x0, p.y0, p.z0), p.name))
+        items.append((shape, (p.x0, p.y0, p.z0), p.name))
     from OCP.BRep import BRep_Builder
     from OCP.TopoDS import TopoDS_Compound
     comp = TopoDS_Compound()
     bb = BRep_Builder()
     bb.MakeCompound(comp)
-    for sh, _ in items:
-        bb.Add(comp, sh)
+    for sh, (x0, y0, z0), _ in items:
+        bb.Add(comp, _shifted(sh, x0, y0, z0))
     vol = shape_volume(comp)
     try:
         _write_named(path, items, name, _fn)
@@ -472,6 +496,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
 
 
 def _write_named(path, items, name, _fn):
+    from OCP.gp import gp_Trsf, gp_Vec
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.Interface import Interface_Static
     from OCP.STEPCAFControl import STEPCAFControl_Writer
@@ -489,10 +514,18 @@ def _write_named(path, items, name, _fn):
     st = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main())
     top = st.NewShape()
     _fn(TDataStd_Name, "Set")(top, TCollection_ExtendedString(name))
-    for sh, nm in items:
-        lab = st.AddShape(sh, False)
-        _fn(TDataStd_Name, "Set")(lab, TCollection_ExtendedString(nm))
-        st.AddComponent(top, lab, TopLoc_Location())
+    # linh kiện cùng khối + cùng tên dùng chung 1 PRODUCT với nhiều TopLoc_Location (nhỏ file, đúng BOM trong CAD)
+    protos: dict[tuple[int, str], object] = {}
+    for sh, (x0, y0, z0), nm in items:
+        pkey = (id(sh), nm)
+        lab = protos.get(pkey)
+        if lab is None:
+            lab = st.AddShape(sh, False)
+            _fn(TDataStd_Name, "Set")(lab, TCollection_ExtendedString(nm))
+            protos[pkey] = lab
+        tr = gp_Trsf()
+        tr.SetTranslation(gp_Vec(float(x0), float(y0), float(z0)))
+        st.AddComponent(top, lab, TopLoc_Location(tr))
     st.UpdateAssemblies()
     w = STEPCAFControl_Writer()
     w.Transfer(doc, STEPControl_AsIs)

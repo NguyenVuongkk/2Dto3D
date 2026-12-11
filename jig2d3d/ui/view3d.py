@@ -117,17 +117,28 @@ class View3D(QtWidgets.QWidget):
         self.act_section = bar.addAction("Mặt cắt")
         self.tx.add(self.act_section.setText, "Mặt cắt")
         self.act_section.setCheckable(True)
-        self.act_section.toggled.connect(lambda _: self.redraw(keep_camera=True))
+        self.act_section.toggled.connect(self._toggle_section)
+        self.cb_sec_axis = QtWidgets.QComboBox()
+        for axis in ("X", "Y", "Z"):
+            self.cb_sec_axis.addItem(axis, axis)
+        self.cb_sec_axis.setToolTip(tr("Trục mặt cắt"))
+        self.cb_sec_axis.setEnabled(False)
+        self.cb_sec_axis.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
+        bar.addWidget(self.cb_sec_axis)
+        self.act_xray = bar.addAction("Trong suốt")
+        self.tx.add(self.act_xray.setText, "Trong suốt")
+        self.act_xray.setCheckable(True)
+        self.act_xray.toggled.connect(self._update_style)
         self.act_edges = bar.addAction("Cạnh")
         self.tx.add(self.act_edges.setText, "Cạnh")
         self.act_edges.setCheckable(True)
         self.act_edges.setChecked(True)
-        self.act_edges.toggled.connect(lambda _: self.redraw(keep_camera=True))
+        self.act_edges.toggled.connect(self._update_style)
         self.act_laser = bar.addAction("Laser")
         self.tx.add(self.act_laser.setText, "Laser")
         self.act_laser.setCheckable(True)
         self.act_laser.setChecked(True)
-        self.act_laser.toggled.connect(lambda _: self.redraw(keep_camera=True))
+        self.act_laser.toggled.connect(self._update_style)
         self.act_measure = bar.addAction("Đo")
         self.tx.add(self.act_measure.setText, "Đo")
         self.act_measure.setCheckable(True)
@@ -140,7 +151,7 @@ class View3D(QtWidgets.QWidget):
         for i, name in enumerate(["Theo độ sâu", "Vật liệu"]):
             self.cb_color.addItem("")
             self.tx.add(lambda t, i=i: self.cb_color.setItemText(i, t), name)
-        self.cb_color.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
+        self.cb_color.currentIndexChanged.connect(self._update_colors)
         bar.addWidget(self.cb_color)
         lb = QtWidgets.QLabel()
         self.tx.add(lb.setText, "  Vật liệu: ")
@@ -149,7 +160,7 @@ class View3D(QtWidgets.QWidget):
         for i, name in enumerate(MATERIALS):
             self.cb_mat.addItem("", name)        # dữ liệu = tên gốc (tiếng Việt) để lưu cài đặt
             self.tx.add(lambda t, i=i: self.cb_mat.setItemText(i, t), name)
-        self.cb_mat.currentIndexChanged.connect(lambda _: self.redraw(keep_camera=True))
+        self.cb_mat.currentIndexChanged.connect(self._update_colors)
         self.cb_mat.currentIndexChanged.connect(lambda _: self._update_mass())
         bar.addWidget(self.cb_mat)
         self.lbl_mass = QtWidgets.QLabel()      # cửa sổ chính đặt nhãn này ở thanh trạng thái
@@ -175,10 +186,14 @@ class View3D(QtWidgets.QWidget):
 
         self.model = None
         self.mesh: pv.PolyData | None = None
+        self._edges_poly: pv.PolyData | None = None
+        self._laser_poly: pv.PolyData | None = None
+        self._mesh_actor = None
+        self._edge_actor = None
+        self._laser_actor = None
         self.labels: list[str] = []
         self.laser: list[np.ndarray] = []
         self.layer_colors: dict[str, tuple] = {}
-        self.hidden_layers: set[str] = set()
         self.volume = 0.0
         self._marks: list[tuple] = []      # [(x, y, z, mặt_sau)] vị trí mũi tên chỉ lỗi
         self._mark_cur = 0
@@ -187,6 +202,7 @@ class View3D(QtWidgets.QWidget):
 
     def retranslate(self):
         self.tx.apply()
+        self.cb_sec_axis.setToolTip(tr("Trục mặt cắt"))
         self._update_mass()
 
     def _update_mass(self):
@@ -212,6 +228,19 @@ class View3D(QtWidgets.QWidget):
         self.model = model
         faces = np.hstack([np.full((len(tris), 1), 3), tris]).ravel()
         self.mesh = pv.PolyData(verts, faces)
+        # trích nét cạnh và đường laser 1 lần khi dựng khối để bật/tắt tức thì
+        self._edges_poly = self.mesh.extract_feature_edges(
+            feature_angle=30, boundary_edges=False, non_manifold_edges=False, manifold_edges=False)
+        self._laser_poly = None
+        if laser:
+            pts, lines, k = [], [], 0
+            for arr in laser:
+                pts.append(arr)
+                lines.append(np.hstack([[len(arr)], np.arange(k, k + len(arr))]))
+                k += len(arr)
+            pd = pv.PolyData(np.vstack(pts))
+            pd.lines = np.hstack(lines)
+            self._laser_poly = pd
         self.labels = labels
         self.laser = laser
         self.layer_colors = layer_colors
@@ -222,10 +251,11 @@ class View3D(QtWidgets.QWidget):
 
     def clear(self):
         """Xoá mô hình và các công cụ đang bám vào nó (mặt cắt, đo)."""
-        for a in (self.act_measure, self.act_section):
+        for a in (self.act_measure, self.act_section, self.act_xray):
             a.blockSignals(True)
             a.setChecked(False)
             a.blockSignals(False)
+        self.cb_sec_axis.setEnabled(False)
         p = self.plotter
         for fn in ("clear_measure_widgets", "clear_plane_widgets"):
             try:
@@ -235,6 +265,8 @@ class View3D(QtWidgets.QWidget):
         p.clear()
         p.add_axes(line_width=2)
         self.mesh = None
+        self._edges_poly = self._laser_poly = None
+        self._mesh_actor = self._edge_actor = self._laser_actor = None
         self.model = None
         self.labels = []
         self.laser = []
@@ -247,6 +279,30 @@ class View3D(QtWidgets.QWidget):
         return face_colors(self.labels, self.layer_colors, self.cb_mat.currentData(),
                            self.cb_color.currentIndex() == 0)
 
+    def _toggle_section(self, on: bool):
+        self.cb_sec_axis.setEnabled(on)
+        self.redraw(keep_camera=True)
+
+    def _update_colors(self, _=None):
+        if self.mesh is None:
+            return
+        if self.act_section.isChecked():
+            self.redraw(keep_camera=True)
+            return
+        self.mesh.cell_data["rgb"] = self._face_colors()
+        self.plotter.render()
+
+    def _update_style(self, _=None):
+        if self.mesh is None:
+            return
+        if self._mesh_actor is not None:
+            self._mesh_actor.prop.opacity = 0.35 if self.act_xray.isChecked() else 1.0
+        if self._edge_actor is not None:
+            self._edge_actor.SetVisibility(self.act_edges.isChecked() or self.act_xray.isChecked())
+        if self._laser_actor is not None:
+            self._laser_actor.SetVisibility(self.act_laser.isChecked())
+        self.plotter.render()
+
     def redraw(self, keep_camera=True):
         if self.mesh is None:
             return
@@ -257,24 +313,20 @@ class View3D(QtWidgets.QWidget):
         p.add_axes(line_width=2)
         self.mesh.cell_data["rgb"] = self._face_colors()
         kw = dict(scalars="rgb", rgb=True, smooth_shading=False, specular=0.25, ambient=0.15,
-                  show_scalar_bar=False)
+                  opacity=0.35 if self.act_xray.isChecked() else 1.0, show_scalar_bar=False)
         if self.act_section.isChecked():
-            p.add_mesh_clip_plane(self.mesh, normal="-x", crinkle=False, **kw)
+            axis = {"X": "-x", "Y": "-y", "Z": "-z"}.get(self.cb_sec_axis.currentData(), "-x")
+            self._mesh_actor = p.add_mesh_clip_plane(self.mesh, normal=axis, crinkle=False, **kw)
         else:
-            p.add_mesh(self.mesh, **kw)
-        if self.act_edges.isChecked():
-            edges = self.mesh.extract_feature_edges(feature_angle=30, boundary_edges=False,
-                                                    non_manifold_edges=False, manifold_edges=False)
-            p.add_mesh(edges, color="#111111", line_width=1)
-        if self.act_laser.isChecked() and self.laser:
-            pts, lines, k = [], [], 0
-            for arr in self.laser:
-                pts.append(arr)
-                lines.append(np.hstack([[len(arr)], np.arange(k, k + len(arr))]))
-                k += len(arr)
-            pd = pv.PolyData(np.vstack(pts))
-            pd.lines = np.hstack(lines)
-            p.add_mesh(pd, color="#ff8a3d", line_width=1.5)
+            self._mesh_actor = p.add_mesh(self.mesh, **kw)
+        self._edge_actor = None
+        if self._edges_poly is not None:
+            self._edge_actor = p.add_mesh(self._edges_poly, color="#111111", line_width=1)
+            self._edge_actor.SetVisibility(self.act_edges.isChecked() or self.act_xray.isChecked())
+        self._laser_actor = None
+        if self._laser_poly is not None:
+            self._laser_actor = p.add_mesh(self._laser_poly, color="#ff8a3d", line_width=1.5)
+            self._laser_actor.SetVisibility(self.act_laser.isChecked())
         self._mark_names = []
         self._draw_marks()
         if cam is not None:
@@ -370,10 +422,11 @@ class View3D(QtWidgets.QWidget):
         m = self.model
         x0, y0, _, _ = m.plate.bounds
         x, y = pos[0] + x0, pos[1] + y0
-        dF, dB = m.depth_at(x, y, "F"), m.depth_at(x, y, "B")
+        dF, dB = m.chamfer_depth_at(x, y, "F"), m.chamfer_depth_at(x, y, "B")
         if dF == float("inf"):
             self.info.emit(tr("X={x} Y={y}: vùng thủng / ngoài phôi", x=f"{pos[0]:.2f}", y=f"{pos[1]:.2f}"))
             return
-        left = m.thickness - dF - dB
+        left = max(0.0, m.thickness - dF - dB)
         self.info.emit(tr("X={x} Y={y}: mặt trước sâu {a}, mặt sau sâu {b} → còn lại {c} mm",
-                          x=f"{pos[0]:.2f}", y=f"{pos[1]:.2f}", a=f"{dF:g}", b=f"{dB:g}", c=f"{left:.2f}"))
+                          x=f"{pos[0]:.2f}", y=f"{pos[1]:.2f}", a=f"{dF:.2f}".rstrip("0").rstrip("."),
+                          b=f"{dB:.2f}".rstrip("0").rstrip("."), c=f"{left:.2f}"))

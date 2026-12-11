@@ -74,6 +74,8 @@ class LayerRule:
             return tr("Dao vát {a}° mặt sau, mũi sâu {d}" if self.side == "B"
                       else "Dao vát {a}° mặt trước, mũi sâu {d}", a=fmt(self.angle), d=fmt(self.depth))
         if k == "DAO":
+            if self.side == "B":
+                return tr("Đảo mặt sau, vát đỉnh C{c}", c=fmt(self.chamfer)) if self.chamfer else tr("Đảo mặt sau")
             return tr("Đảo, vát đỉnh C{c}", c=fmt(self.chamfer)) if self.chamfer else tr("Đảo")
         return tr(KINDS[k])
 
@@ -93,7 +95,7 @@ def normalize(name: str) -> str:
 
 _NUM = r"\d+(?:\.\d+)?|\.\d+"
 _FB = re.compile(
-    rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(?:--|=|-)\s*({_NUM}))?"
+    rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(--|=|-)\s*({_NUM}))?"
 )
 _C = re.compile(rf"C\s*({_NUM})")
 _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
@@ -101,23 +103,23 @@ _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
 
 def parse_layer(name: str) -> LayerRule:
     n = normalize(name)
-    if "刻字" in name or re.match(r"^(LASER|KHAC)", n):
+    if "刻字" in name or "激光" in name or re.match(r"^(LASER|KHAC)", n):
         return LayerRule("LASER")
     if re.match(r"^LAP\s*GHEP\b", n):
         return LayerRule("LAPGHEP")
     if re.match(r"^XUAT\s*BAN\s*VE\b", n):
         return LayerRule("XUAT")
-    m = re.match(rf"^PHOI\b\s*({_NUM})?", n)
+    m = re.match(rf"^PHOI(?:[\s_]*({_NUM})|\b)", n)
     if m:
         return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
-    if re.match(r"^(THR|THONG)\b", n):
+    if re.match(r"^(THR|THONG)(?:[\s_\-\d]|$)", n):
         return LayerRule("THR")
     mv = re.search(rf"\bV(?:AT)?\s*({_NUM})", n)
     md = re.search(rf"\bSAU\s*({_NUM})", n)
     if mv and md and not re.match(r"^[FB]\s*\d", n):
         return LayerRule("VTOOL", depth=float(md.group(1)), angle=float(mv.group(1)),
                          side="B" if re.search(r"\bBOT\b", n) else "F")
-    if re.match(r"^DAO\b", n):
+    if re.match(r"^(?:(?:BOT|TOP)\s+)?DAO\b", n):
         c = _C.search(n)
         return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,
                          side="B" if "BOT" in n else "F")
@@ -130,11 +132,12 @@ def parse_layer(name: str) -> LayerRule:
         return LayerRule("VAT", chamfer=float(c.group(1)) if c else None, side=side)
     m = _FB.match(n)
     if m:
-        side, first, rest, total = m.groups()
+        side, first, rest, sep, total = m.groups()
         terms = [float(first)] + [float(t) for t in re.findall(_NUM, rest or "")]
         r = LayerRule(side)
         s = sum(terms)
-        if total is not None:
+        # dấu '-' đơn chỉ hiểu là tổng độ sâu khi đi sau phép cộng (vd F1.5+1.5-3.0); không có '+' thì F2-1 là hậu tố
+        if total is not None and (sep != "-" or len(terms) > 1):
             r.depth = float(total)
             if len(terms) > 1 and abs(s - r.depth) > 0.005:
                 r.notes.append(

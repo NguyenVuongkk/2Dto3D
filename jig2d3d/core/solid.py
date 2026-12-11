@@ -20,12 +20,11 @@ def _cross_section(geom) -> CrossSection:
     return CrossSection(contours) if contours else CrossSection()
 
 
-_SIMPLIFY = 0.0
-
-
-def _prism(geom, z0, z1) -> Manifold:
-    if _SIMPLIFY > 0:
-        geom = geom.simplify(_SIMPLIFY, preserve_topology=True)
+def _prism(geom, z0, z1, coarse: float = 0.0) -> Manifold:
+    if z1 <= z0:
+        return Manifold()
+    if coarse > 0:
+        geom = geom.simplify(coarse, preserve_topology=True)
     cs = _cross_section(geom)
     if cs.is_empty():
         return Manifold()
@@ -109,32 +108,33 @@ def _tool_sweeps(model: JigModel, T: float, segs: int = 32, tol: float = 0.02):
 
 def build_solid(model: JigModel, coarse: float = 0.0):
     """coarse > 0: làm thô cung tròn (mm) để giảm số mặt, dùng khi xuất STEP dạng lưới."""
-    global _SIMPLIFY
-    _SIMPLIFY = coarse
-    try:
-        return _build_solid(model, coarse)
-    finally:
-        _SIMPLIFY = 0.0
+    return _build_solid(model, coarse)
 
 
 def _build_solid(model: JigModel, coarse: float):
     """Trả về (verts (N,3), tris (M,3), nhãn mặt list[str]) đã dời gốc về góc phôi."""
     T = model.thickness
-    plate = _prism(model.plate, 0, T)
+    if not T or T <= 0:
+        raise ValueError("Chiều dày phôi phải lớn hơn 0.")
+    plate = _prism(model.plate, 0, T, coarse)
     cuts = []
     for side in ("F", "B"):
         for n in model.layers_of(side):
             if n not in model.regions:
                 continue
             d = model.rule(n).depth or 0
-            c = _prism(model.regions[n], T - d, T + 1) if side == "F" else _prism(model.regions[n], -1, d)
+            if d <= 0:
+                continue
+            c = (_prism(model.regions[n], T - d, T + 1, coarse) if side == "F"
+                 else _prism(model.regions[n], -1, d, coarse))
             for dm, m, j in model.steps.get(n, []):   # bậc nông nằm trong: giữ lại phần dưới độ sâu nông
                 sh = model.step_shell(m, j)
-                c = c - (_prism(sh, T - d - 1, T - dm) if side == "F" else _prism(sh, dm, d + 1))
+                c = c - (_prism(sh, T - d - 1, T - dm, coarse) if side == "F"
+                         else _prism(sh, dm, d + 1, coarse))
             cuts.append(c)
     for n in model.layers_of("THR"):
         if n in model.regions:
-            cuts.append(_prism(model.regions[n], -1, T + 1))
+            cuts.append(_prism(model.regions[n], -1, T + 1, coarse))
     if cuts:
         plate = plate - Manifold.batch_boolean(cuts, OpType.Add)
 
