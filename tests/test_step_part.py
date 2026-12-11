@@ -9,7 +9,7 @@ import pytest
 from jig2d3d.core.assembly import build_assembly, save_assembly_step
 from jig2d3d.core.model import JigModel
 from jig2d3d.core.step import _occ, save_step, shape_volume
-from jig2d3d.core.step_part import load_step_part, make_block_dxf
+from jig2d3d.core.step_part import UP_AXES, load_step_part, make_block_dxf, orientation_code, orientation_matrix
 
 # khối 40 × 20 × 10, lỗ thông Ø8, đỉnh có vòm cầu (mặt cong 3D) cao thêm 4
 BOX = 40 * 20 * 10 - math.pi * 4 ** 2 * 10
@@ -53,6 +53,28 @@ def test_step_becomes_block(tmp_path, step_file):
     assert m.plate is not None and np.isclose(m.thickness, 14, atol=0.05)      # góc bao dời về gốc
     x0, y0, x1, y1 = m.plate.bounds
     assert np.allclose((x0, y0, x1, y1), (0, 0, 40, 20), atol=0.05)
+
+
+def test_choose_x_and_y_decides_z(tmp_path, step_file):
+    """Người dùng chọn X, Y -> Z = X × Y; linh kiện xoay theo và hướng được lưu vào block."""
+    code = orientation_code((0, 1, 0), (0, 0, 1))           # X bản vẽ = Y của file, Y bản vẽ = Z của file
+    assert np.allclose(orientation_matrix(code)[2], (1, 0, 0))
+    part = load_step_part(step_file, code)
+    assert np.allclose(part.verts.max(axis=0), (20, 14, 40), atol=0.05)
+    make_block_dxf([step_file], str(tmp_path / "khoi.dxf"), [code])
+    a = _assembly(tmp_path, tmp_path / "khoi.dxf")
+    p = {p.block: p for p in a.parts}["VOM-01"]
+    assert np.allclose(p.plate.bounds, (50, 60, 70, 74), atol=0.05) and np.isclose(p.T, 40, atol=0.05)
+
+
+def test_tilted_orientation_and_bad_input():
+    s = math.sqrt(0.5)
+    R = orientation_matrix(orientation_code((s, s, 0), (-s, s, 0)))      # linh kiện vẽ nghiêng 45°
+    assert np.allclose(R @ R.T, np.eye(3), atol=1e-6) and np.isclose(np.linalg.det(R), 1)
+    for code in UP_AXES:
+        assert np.isclose(np.linalg.det(orientation_matrix(code)), 1)
+    with pytest.raises(ValueError):
+        orientation_matrix(orientation_code((1, 0, 0), (1, 0, 0)))
 
 
 def test_up_axis(step_file):

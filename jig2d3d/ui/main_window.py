@@ -363,13 +363,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         folder = os.path.dirname(files[0])
         self.settings.setValue("step_dir", folder)
-        axes = [("Z+", "Trục Z (thông thường)"), ("Z-", "Trục Z ngược (lật úp)"), ("Y+", "Trục Y"),
-                ("Y-", "Trục Y ngược"), ("X+", "Trục X"), ("X-", "Trục X ngược")]
-        labels = [tr(t) for _, t in axes]
-        label, ok = QtWidgets.QInputDialog.getItem(
-            self, tr("Nhập 3D → block 2D"), tr("Trong file 3D, hướng nào là mặt trên của linh kiện?"),
-            labels, 0, False)
-        if not ok:
+        from .orient_dialog import ask_orientations
+        orients = ask_orientations(self, files)
+        if orients is None:
             return
         stem = os.path.splitext(os.path.basename(files[0]))[0] if len(files) == 1 else "linhkien3d"
         out, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -380,7 +376,7 @@ class MainWindow(QtWidgets.QMainWindow):
         error = ""
         try:
             from ..core.step_part import make_block_dxf
-            names = make_block_dxf(files, out, axes[labels.index(label)][0])
+            names = make_block_dxf(files, out, orients)
         except Exception as e:
             traceback.print_exc()
             error = str(e)

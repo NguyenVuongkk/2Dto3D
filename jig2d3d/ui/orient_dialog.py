@@ -1,0 +1,298 @@
+"""Chọn hướng linh kiện 3D trước khi xuất block 2D: bấm mặt hướng X, bấm mặt hướng Y, Z tự tính."""
+from __future__ import annotations
+
+import json
+import os
+import traceback
+
+import numpy as np
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix, read_step
+from ..i18n import tr
+from .asm_panel import make_plotter, poly_and_edges
+
+X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
+FACE_COLOR = (195, 200, 207)
+
+
+class Preview2D(QtWidgets.QWidget):
+    """Hình chiếu từ trên xuống theo hướng đã chọn."""
+
+    def __init__(self):
+        super().__init__()
+        self.edges: list = []
+        self.size_text = ""
+        self.setMinimumSize(320, 320)
+
+    def set_part(self, verts, tris):
+        """verts đã xoay theo hướng chọn; None = chưa chọn đủ."""
+        if verts is None:
+            self.edges, self.size_text = [], ""
+        else:
+            low = verts.min(axis=0)
+            v = verts - low
+            self.edges = _sharp_edges(v, tris)
+            x, y, z = (f"{round(float(t), 2):g}" for t in v.max(axis=0))
+            self.size_text = tr("{x} × {y} mm, cao {z} mm", x=x, y=y, z=z)
+        self.update()
+
+    def paintEvent(self, _):
+        pt = QtGui.QPainter(self)
+        pt.setRenderHint(QtGui.QPainter.Antialiasing)
+        pt.fillRect(self.rect(), QtGui.QColor("#1b2027"))
+        white = QtGui.QColor("#e6edf3")
+        pt.setPen(white)
+        if not self.edges:
+            pt.drawText(self.rect(), QtCore.Qt.AlignCenter, tr("Chọn đủ X và Y để xem"))
+            return
+        pts = np.array(self.edges)                      # (n, 2 đầu, xy)
+        lo, hi = pts.reshape(-1, 2).min(axis=0), pts.reshape(-1, 2).max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        m = 50
+        k = min((self.width() - 2 * m) / span[0], (self.height() - 2 * m) / span[1])
+        ox = (self.width() - span[0] * k) / 2
+        oy = (self.height() + span[1] * k) / 2
+        pt.setPen(QtGui.QPen(white, 1))
+        pt.drawLines([QtCore.QLineF(ox + (a[0] - lo[0]) * k, oy - (a[1] - lo[1]) * k,
+                                    ox + (b[0] - lo[0]) * k, oy - (b[1] - lo[1]) * k) for a, b in pts])
+        base = QtCore.QPointF(18, self.height() - 18)
+        for end, color, name in ((QtCore.QPointF(58, self.height() - 18), X_COLOR, "X"),
+                                 (QtCore.QPointF(18, self.height() - 58), Y_COLOR, "Y")):
+            pt.setPen(QtGui.QPen(QtGui.QColor(color), 3))
+            pt.drawLine(base, end)
+            pt.drawText(end + QtCore.QPointF(4, 4), name)
+        pt.setPen(white)
+        pt.drawText(QtCore.QRectF(0, 6, self.width(), 20), QtCore.Qt.AlignCenter, self.size_text)
+
+
+class OrientDialog(QtWidgets.QDialog):
+    """Chọn hướng cho 1 file 3D. Sau khi OK, self.code là mã hướng."""
+
+    def __init__(self, parent, path: str, index: int = 1, total: int = 1, saved: str | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Chọn hướng linh kiện ({i}/{n}) – {name}", i=index, n=total,
+                               name=os.path.basename(path)))
+        self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
+        self.resize(1200, 750)
+        _, self.verts, self.tris = read_step(path)
+        n = np.cross(self.verts[self.tris[:, 1]] - self.verts[self.tris[:, 0]],
+                     self.verts[self.tris[:, 2]] - self.verts[self.tris[:, 0]])
+        self.normals = n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        self.x = self.y = None              # hướng đã chọn (vector đơn vị trong toạ độ file)
+        self.x_cells = self.y_cells = None  # các tam giác của mặt đã bấm
+        self.code = ""
+        self.center = (self.verts.min(axis=0) + self.verts.max(axis=0)) / 2
+        self.reach = float(np.linalg.norm(np.ptp(self.verts, axis=0))) * 0.6
+
+        v = QtWidgets.QVBoxLayout(self)
+        self.step_lb = QtWidgets.QLabel()
+        self.step_lb.setStyleSheet("font-size:15px; font-weight:bold;")
+        v.addWidget(self.step_lb)
+        self.err_lb = QtWidgets.QLabel()
+        self.err_lb.setStyleSheet("color:#d9362b;")
+        v.addWidget(self.err_lb)
+
+        views = QtWidgets.QHBoxLayout()
+        left = QtWidgets.QVBoxLayout()
+        self.plotter, self.nav = make_plotter(self, lambda: tuple(self.center))
+        left.addWidget(self.plotter.interactor, 1)
+        left.addWidget(QtWidgets.QLabel(tr("Linh kiện 3D: bấm để chọn mặt, kéo để xoay")))
+        views.addLayout(left, 3)
+        right = QtWidgets.QVBoxLayout()
+        self.preview = Preview2D()
+        right.addWidget(self.preview, 1)
+        right.addWidget(QtWidgets.QLabel(tr("Hình 2D sẽ xuất ra DXF")))
+        views.addLayout(right, 2)
+        v.addLayout(views, 1)
+
+        self.mesh, edges = poly_and_edges(self.verts, self.tris)
+        self.mesh.cell_data["rgb"] = np.tile(np.array(FACE_COLOR, np.uint8), (len(self.tris), 1))
+        self.actor = self.plotter.add_mesh(self.mesh, scalars="rgb", rgb=True, smooth_shading=False,
+                                           ambient=0.2, show_scalar_bar=False)
+        self.plotter.add_mesh(edges, color="#111111", line_width=1.5, pickable=False)
+        self.plotter.view_vector((0.5, -1.0, 0.8), viewup=(0, 0, 1))
+        self.plotter.reset_camera()
+        self.plotter.camera.zoom(0.75)                  # chừa chỗ cho mũi tên trục
+        self._arrows: list = []
+        self._press = self._last = None
+        self._dragged = False
+        self.plotter.interactor.installEventFilter(self)
+
+        row = QtWidgets.QHBoxLayout()
+        for text, slot in (("Đảo chiều X", self.flip_x), ("Đảo chiều Y", self.flip_y),
+                           ("Chọn lại", self.clear), ("Giữ hướng gốc của file", self.keep_file_axes)):
+            b = QtWidgets.QPushButton(tr(text))
+            b.setAutoDefault(False)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        self.ok = QtWidgets.QPushButton(tr("Dùng hướng này (Enter)"))
+        self.ok.setDefault(True)
+        self.ok.clicked.connect(self.accept)
+        cancel = QtWidgets.QPushButton(tr("Huỷ"))
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        row.addWidget(self.ok)
+        row.addWidget(cancel)
+        v.addLayout(row)
+
+        if saved:
+            try:
+                R = orientation_matrix(saved)
+                self.x, self.y = R[0], R[1]
+            except ValueError:
+                traceback.print_exc()
+        self.refresh()
+
+    # --- chọn hướng
+    def pick_cell(self, cell: int):
+        """Người dùng bấm vào tam giác thứ cell."""
+        n = self.normals[cell]
+        offset = (self.verts[self.tris[:, 0]] - self.verts[self.tris[cell, 0]]) @ n
+        face = (self.normals @ n > 0.9999) & (np.abs(offset) < 0.02)
+        self.err_lb.clear()
+        if self.x is None:
+            self.x, self.x_cells = n, face
+        elif self.y is None:
+            if abs(float(self.x @ n)) > 0.1:             # lệch quá ~6° so với vuông góc
+                self.err_lb.setText(tr("Mặt Y phải vuông góc với mặt X. Chọn mặt khác."))
+                return
+            y = n - self.x * float(self.x @ n)
+            self.y, self.y_cells = y / np.linalg.norm(y), face
+        else:
+            return
+        self.refresh()
+
+    def flip_x(self):
+        if self.x is not None:
+            self.x, self.x_cells = -self.x, None
+            self.refresh()
+
+    def flip_y(self):
+        if self.y is not None:
+            self.y, self.y_cells = -self.y, None
+            self.refresh()
+
+    def clear(self):
+        self.x = self.y = self.x_cells = self.y_cells = None
+        self.err_lb.clear()
+        self.refresh()
+
+    def keep_file_axes(self):
+        self.x, self.y = np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
+        self.x_cells = self.y_cells = None
+        self.err_lb.clear()
+        self.refresh()
+
+    @property
+    def done_choosing(self) -> bool:
+        return self.x is not None and self.y is not None
+
+    def refresh(self):
+        import pyvista as pv
+        rgb = np.tile(np.array(FACE_COLOR, np.uint8), (len(self.tris), 1))
+        for cells, color in ((self.x_cells, X_COLOR), (self.y_cells, Y_COLOR)):
+            if cells is not None:
+                rgb[cells] = QtGui.QColor(color).getRgb()[:3]
+        self.mesh.cell_data["rgb"] = rgb
+        for a in self._arrows:
+            self.plotter.remove_actor(a)
+        self._arrows = []
+        axes = [(self.x, X_COLOR), (self.y, Y_COLOR)]
+        if self.done_choosing:
+            axes.append((np.cross(self.x, self.y), Z_COLOR))
+        for d, color in axes:
+            if d is not None:
+                arrow = pv.Arrow(start=self.center, direction=d, scale=self.reach,
+                                 shaft_radius=0.015, tip_radius=0.04, tip_length=0.12)
+                self._arrows.append(self.plotter.add_mesh(arrow, color=color, pickable=False,
+                                                          reset_camera=False))
+        if self.done_choosing:
+            R = orientation_matrix(orientation_code(self.x, self.y))
+            self.preview.set_part(self.verts @ R.T, self.tris)
+        else:
+            self.preview.set_part(None, None)
+        self.step_lb.setText(tr(
+            "Bước 1/2: bấm vào mặt quay sang PHẢI (hướng X)." if self.x is None else
+            "Bước 2/2: bấm vào mặt quay ra SAU, tức phía trên bản vẽ (hướng Y)." if self.y is None else
+            "Xong. Mặt trên (Z) đã tự tính. Nhấn Enter để dùng hướng này."))
+        self.ok.setEnabled(self.done_choosing)
+        self.plotter.render()
+
+    # --- chuột / phím trên khung 3D
+    def _cell_at(self, pos) -> int:
+        from vtkmodules.vtkRenderingCore import vtkCellPicker
+        w = self.plotter.interactor
+        dpr = w.devicePixelRatioF()
+        picker = vtkCellPicker()
+        picker.SetTolerance(0.0005)
+        picker.PickFromListOn()
+        picker.AddPickList(self.actor)
+        picker.Pick(pos.x() * dpr, (w.height() - pos.y()) * dpr, 0, self.plotter.renderer)
+        return picker.GetCellId()
+
+    def eventFilter(self, obj, ev):
+        t, E, Q = ev.type(), QtCore.QEvent.Type, QtCore.Qt
+        if t == E.KeyPress and ev.key() in (Q.Key_Return, Q.Key_Enter):
+            self.accept()
+            return True
+        if t in (E.MouseButtonPress, E.MouseButtonDblClick) and ev.button() == Q.LeftButton:
+            self._press = self._last = ev.position()
+            self._dragged = False
+            return True
+        if t == E.MouseMove and self._press is not None and (ev.buttons() & Q.LeftButton):
+            p = ev.position()
+            if self._dragged or (p - self._press).manhattanLength() > 4:
+                self._dragged = True
+                self.nav.do_rotate(p.x() - self._last.x(), p.y() - self._last.y())
+            self._last = p
+            return True
+        if t == E.MouseButtonRelease and ev.button() == Q.LeftButton:
+            if self._press is not None and not self._dragged:
+                cell = self._cell_at(ev.position())
+                if cell >= 0:
+                    self.pick_cell(cell)
+            self._press = None
+            return True
+        return False
+
+    def accept(self):
+        if not self.done_choosing:
+            return
+        self.code = orientation_code(self.x, self.y)
+        super().accept()
+
+    def done(self, r):
+        try:
+            self.plotter.close()
+        except Exception:
+            pass
+        super().done(r)
+
+
+def ask_orientations(parent, files: list[str]) -> list[str] | None:
+    """Hỏi hướng từng file (đặt sẵn hướng đã chọn lần trước). Huỷ -> None."""
+    settings = QtCore.QSettings("jig2d3d", "jig2d3d")
+    try:
+        saved = json.loads(str(settings.value("step_orient", "{}")))
+    except ValueError:
+        saved = {}
+    out = []
+    for i, path in enumerate(files, start=1):
+        key = os.path.normcase(os.path.abspath(path))
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            dlg = OrientDialog(parent, path, i, len(files), saved.get(key))
+        except Exception as e:
+            traceback.print_exc()
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.warning(parent, os.path.basename(path), tr("Lỗi nhập file 3D:\n{e}", e=tr(str(e))))
+            return None
+        QtWidgets.QApplication.restoreOverrideCursor()
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        saved[key] = dlg.code
+        settings.setValue("step_orient", json.dumps(saved, ensure_ascii=False))
+        out.append(dlg.code)
+    return out

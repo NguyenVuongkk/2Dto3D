@@ -5,6 +5,9 @@ lắp ghép. Block mang đường dẫn file STEP trong XDATA, nên khi dựng l
 (kể cả mặt cong), còn hình 2D chỉ quyết định vị trí XY và góc xoay.
 
 Toạ độ trong block: góc trái-dưới của hình chiếu tại (0, 0), đáy linh kiện tại z = 0.
+
+Hướng đặt linh kiện: người dùng chọn hướng X và Y trên file 3D, Z = X × Y. Lưu thành chuỗi
+'XY:x1,x2,x3,y1,y2,y3' (orientation_code); các mã cũ 'Z+', 'Y-'… (UP_AXES) vẫn đọc được.
 """
 from __future__ import annotations
 
@@ -23,8 +26,10 @@ from .step import _fn, _occ
 APPID = "JIG2D3D"
 EDGE_LAYER = "STEP_NET"            # nét cạnh bên trong, chỉ để nhìn
 MESH_TOL = 0.05                    # mm – sai lệch khi chia lưới mặt cong
-# mặt nào của file 3D hướng lên: (trục quay, góc độ) để đưa trục đó thành +Z
-UP_AXES = {"Z+": None, "Z-": ("x", 180), "Y+": ("x", 90), "Y-": ("x", -90), "X+": ("y", -90), "X-": ("y", 90)}
+# mã theo mặt hướng lên: (hướng X, hướng Y) của bản vẽ tính trong toạ độ file 3D
+UP_AXES = {"Z+": ((1, 0, 0), (0, 1, 0)), "Z-": ((1, 0, 0), (0, -1, 0)),
+           "Y+": ((1, 0, 0), (0, 0, -1)), "Y-": ((1, 0, 0), (0, 0, 1)),
+           "X+": ((0, 0, -1), (0, 1, 0)), "X-": ((0, 0, 1), (0, 1, 0))}
 
 
 @dataclass
@@ -41,6 +46,25 @@ class StepPart:
 
 def _move(shape, trsf):
     return _occ()["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+def orientation_code(x, y) -> str:
+    return "XY:" + ",".join(f"{round(float(v), 7) + 0.0:g}" for v in (*x, *y))
+
+
+def orientation_matrix(code: str) -> np.ndarray:
+    """Ma trận quay 3×3, các hàng là trục X, Y, Z của bản vẽ trong toạ độ file 3D."""
+    if code.startswith("XY:"):
+        v = [float(t) for t in code[3:].split(",")]
+        x, y = np.array(v[:3]), np.array(v[3:])
+    else:
+        x, y = (np.array(t, float) for t in UP_AXES.get(code, UP_AXES["Z+"]))
+    x = x / np.linalg.norm(x)
+    y = y - x * (x @ y)                     # ép Y vuông góc X
+    if np.linalg.norm(y) < 1e-6:
+        raise ValueError("Hướng Y phải vuông góc với hướng X.")
+    y = y / np.linalg.norm(y)
+    return np.array([x, y, np.cross(x, y)])
 
 
 def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
@@ -91,24 +115,28 @@ def _silhouette(verts, tris):
     return u.simplify(0.005)
 
 
-def load_step_part(path: str, up: str = "Z+") -> StepPart:
-    """Đọc file STEP, xoay cho mặt `up` hướng lên, dời góc bao về gốc toạ độ."""
+def read_step(path: str):
+    """(khối gốc, đỉnh, tam giác) của file STEP, chưa xoay."""
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
-    o = _occ()
-    gp = o["gp"]
     reader = STEPControl_Reader()
     if reader.ReadFile(path) != IFSelect_RetDone:
         raise ValueError("Không đọc được file STEP.")
     reader.TransferRoots()
     shape = reader.OneShape()
-    if UP_AXES.get(up):
-        axis, deg = UP_AXES[up]
-        direction = gp.gp_Dir(1, 0, 0) if axis == "x" else gp.gp_Dir(0, 1, 0)
+    return (shape, *_mesh(shape))
+
+
+def load_step_part(path: str, orient: str = "Z+") -> StepPart:
+    """Đọc file STEP, xoay theo hướng đã chọn, dời góc bao về gốc toạ độ."""
+    gp = _occ()["gp"]
+    shape, verts, tris = read_step(path)
+    R = orientation_matrix(orient)
+    if not np.allclose(R, np.eye(3)):
         t = gp.gp_Trsf()
-        t.SetRotation(gp.gp_Ax1(gp.gp_Pnt(0, 0, 0), direction), math.radians(deg))
+        t.SetValues(*(float(v) for row in R for v in (*row, 0.0)))
         shape = _move(shape, t)
-    verts, tris = _mesh(shape)
+        verts, tris = _mesh(shape)
     low = verts.min(axis=0)
     t = gp.gp_Trsf()
     t.SetTranslation(gp.gp_Vec(*(float(-v) for v in low)))
@@ -135,17 +163,19 @@ def _sharp_edges(verts, tris) -> list[tuple]:
     return list(out)
 
 
-def make_block_dxf(step_paths: list[str], out_path: str, up: str = "Z+") -> list[str]:
-    """Ghi DXF chứa 1 block cho mỗi file STEP (xếp thành hàng). Trả về tên các block."""
+def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str] = "Z+") -> list[str]:
+    """Ghi DXF chứa 1 block cho mỗi file STEP (xếp thành hàng). Trả về tên các block.
+    orient: 1 mã hướng chung, hoặc danh sách mã theo từng file."""
+    orients = [orient] * len(step_paths) if isinstance(orient, str) else list(orient)
     names = unique_names([safe_name(os.path.splitext(os.path.basename(p))[0]).replace(";", " ")
                           .replace("=", "-").replace(",", " ").replace("`", "'") or "linhkien"
                           for p in step_paths])
-    parts = [load_step_part(p, up) for p in step_paths]
+    parts = [load_step_part(p, o) for p, o in zip(step_paths, orients)]
     doc = ezdxf.new("R2018", units=4)
     doc.appids.new(APPID)
     doc.layers.new(EDGE_LAYER, dxfattribs={"color": 8})
     x = 0.0
-    for path, name, part in zip(step_paths, names, parts):
+    for path, name, part, code in zip(step_paths, names, parts, orients):
         layer = f"PHOI {round(part.height, 2):g}"
         if layer not in doc.layers:
             doc.layers.new(layer, dxfattribs={"color": 7})
@@ -155,7 +185,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, up: str = "Z+") -> list
             line = blk.add_lwpolyline(list(poly.exterior.coords)[:-1], close=True,
                                       dxfattribs={"layer": layer if k == 0 else EDGE_LAYER})
             if k == 0:
-                line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, up)])
+                line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, code)])
                 for hole in poly.interiors:
                     blk.add_lwpolyline(list(hole.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
         for p, q in _sharp_edges(part.verts, part.tris):
@@ -167,7 +197,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, up: str = "Z+") -> list
 
 
 def step_link(doc, insert) -> tuple[str, str] | None:
-    """(đường dẫn STEP, mặt hướng lên) nếu block được tạo từ file 3D."""
+    """(đường dẫn STEP, mã hướng) nếu block được tạo từ file 3D."""
     block = doc.blocks.get(insert.dxf.name)
     for e in block or ():
         if e.has_xdata(APPID):

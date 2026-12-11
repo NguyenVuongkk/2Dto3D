@@ -54,7 +54,10 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 ## Nhập linh kiện 3D (STEP) vào bản vẽ lắp ghép
 Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
 
-1. Bấm **Nhập 3D → block 2D**, chọn một hoặc nhiều file `.step`/`.stp`, chọn hướng nào là mặt trên, lưu file
+1. Bấm **Nhập 3D → block 2D**, chọn một hoặc nhiều file `.step`/`.stp`.
+   Với từng file, cửa sổ **chọn hướng** hiện ra: bấm vào mặt quay sang phải (hướng **X**), rồi mặt quay ra sau (hướng
+   **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y và **Giữ hướng gốc**.
+   Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
    `..._khoi.dxf`.
 2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
    tên (vd thêm `_Duoi1_0`) hoặc chọn vị trí lắp ngay trong phần mềm.
