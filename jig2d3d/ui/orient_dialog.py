@@ -10,6 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix, read_step_planar
 from ..i18n import tr
+from . import theme
 from .asm_panel import make_plotter, poly_and_edges
 
 X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
@@ -40,8 +41,8 @@ class Preview2D(QtWidgets.QWidget):
     def paintEvent(self, _):
         pt = QtGui.QPainter(self)
         pt.setRenderHint(QtGui.QPainter.Antialiasing)
-        pt.fillRect(self.rect(), QtGui.QColor("#1b2027"))
-        white = QtGui.QColor("#e6edf3")
+        pt.fillRect(self.rect(), QtGui.QColor(theme.VIEW3D_BG))
+        white = QtGui.QColor(theme.TEXT)
         pt.setPen(white)
         if not self.edges:
             pt.drawText(self.rect(), QtCore.Qt.AlignCenter, tr("Chọn đủ X và Y để xem"))
@@ -87,10 +88,10 @@ class OrientDialog(QtWidgets.QDialog):
 
         v = QtWidgets.QVBoxLayout(self)
         self.step_lb = QtWidgets.QLabel()
-        self.step_lb.setStyleSheet("font-size:15px; font-weight:bold;")
+        theme.set_prop(self.step_lb, role="title")
         v.addWidget(self.step_lb)
         self.err_lb = QtWidgets.QLabel()
-        self.err_lb.setStyleSheet("color:#d9362b;")
+        theme.set_prop(self.err_lb, tone="error", weight="bold")
         v.addWidget(self.err_lb)
 
         views = QtWidgets.QHBoxLayout()

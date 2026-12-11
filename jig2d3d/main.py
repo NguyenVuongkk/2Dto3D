@@ -33,24 +33,6 @@ def app_icon_path() -> str | None:
     return None
 
 
-def dark_palette(app):
-    from PySide6 import QtGui
-    p = QtGui.QPalette()
-    c = QtGui.QColor
-    p.setColor(p.ColorRole.Window, c("#262c35"))
-    p.setColor(p.ColorRole.WindowText, c("#e6edf3"))
-    p.setColor(p.ColorRole.Base, c("#1d2229"))
-    p.setColor(p.ColorRole.AlternateBase, c("#262c35"))
-    p.setColor(p.ColorRole.Text, c("#e6edf3"))
-    p.setColor(p.ColorRole.Button, c("#313844"))
-    p.setColor(p.ColorRole.ButtonText, c("#e6edf3"))
-    p.setColor(p.ColorRole.Highlight, c("#2f81f7"))
-    p.setColor(p.ColorRole.HighlightedText, c("#ffffff"))
-    p.setColor(p.ColorRole.ToolTipBase, c("#313844"))
-    p.setColor(p.ColorRole.ToolTipText, c("#e6edf3"))
-    app.setPalette(p)
-
-
 def selftest() -> int:
     """Kiểm tra nhanh (dùng khi build .exe): đọc DXF mẫu và dựng 3D, không mở cửa sổ."""
     import tempfile
@@ -113,9 +95,9 @@ def main():
     setup_logging()
     from PySide6 import QtGui, QtWidgets
     from jig2d3d.ui.main_window import MainWindow
+    from jig2d3d.ui.theme import apply_theme
     app = QtWidgets.QApplication(sys.argv)
-    app.setStyle("Fusion")
-    dark_palette(app)
+    apply_theme(app)
     ico = app_icon_path()
     if ico:
         app.setWindowIcon(QtGui.QIcon(ico))

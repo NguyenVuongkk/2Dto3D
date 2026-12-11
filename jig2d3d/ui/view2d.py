@@ -8,8 +8,9 @@ from ezdxf.addons.drawing.pyqt import (CorrespondingDXFEntity, CorrespondingDXFP
                                        PyQtBackend)
 
 from ..i18n import tr
+from . import theme
 
-BG = "#212830"
+BG = theme.VIEW2D_BG
 
 
 class View2D(QtWidgets.QGraphicsView):
@@ -41,7 +42,7 @@ class View2D(QtWidgets.QGraphicsView):
 
     def _empty_hint(self):
         t = self.scene().addSimpleText(tr("Kéo thả file DXF vào đây hoặc bấm  Mở DXF"))
-        t.setBrush(QtGui.QColor("#8a94a6"))
+        t.setBrush(QtGui.QColor(theme.TEXT_MUTED))
         f = t.font()
         f.setPointSize(14)
         t.setFont(f)

@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core.quote import (Quote, QuoteInput, export_csv, load_params, quote, quote_from_model,
                           read_pnp, save_default_params)
 from ..i18n import tr
+from . import theme
 
 
 def money(v: float) -> str:
@@ -35,7 +36,7 @@ class QuoteDialog(QtWidgets.QDialog):
             self.ck_dxf = QtWidgets.QCheckBox(
                 tr("Tính trực tiếp từ bản vẽ DXF đang mở ({f})", f=os.path.basename(self.model.path)))
             self.ck_dxf.setChecked(True)
-            self.ck_dxf.setStyleSheet("font-weight:bold; color:#5ad17a;")
+            theme.set_prop(self.ck_dxf, tone="success", weight="bold")
             self.ck_dxf.toggled.connect(self._toggle_mode)
             rdxf.addWidget(self.ck_dxf, 1)
             rdxf.addWidget(QtWidgets.QLabel(tr("Số kẹp giữ board")))
@@ -121,7 +122,7 @@ class QuoteDialog(QtWidgets.QDialog):
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.lbl_total = QtWidgets.QLabel()
-        self.lbl_total.setStyleSheet("font-size:15px; font-weight:bold; padding:4px;")
+        theme.set_prop(self.lbl_total, role="title")
         self.lst = QtWidgets.QListWidget()
         self.lst.setMaximumHeight(130)
 

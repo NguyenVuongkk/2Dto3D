@@ -16,6 +16,7 @@ from ..core.rules import KINDS, LayerRule, fmt
 from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
+from . import theme
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
@@ -254,21 +255,22 @@ class MainWindow(QtWidgets.QMainWindow):
         # ---------------- bên trái
         left = QtWidgets.QWidget()
         lv = QtWidgets.QVBoxLayout(left)
-        lv.setContentsMargins(6, 6, 6, 6)
+        lv.setContentsMargins(8, 8, 8, 8)
+        lv.setSpacing(8)
         self.lbl_file = QtWidgets.QLabel()
         self.tx.add(self.lbl_file.setText, "Chưa mở file")
         self.lbl_file.setWordWrap(True)
-        self.lbl_file.setStyleSheet("font-weight:bold; padding:4px;")
+        theme.set_prop(self.lbl_file, role="heading")
         lv.addWidget(self.lbl_file)
 
         # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD
         self.reload_bar = QtWidgets.QFrame()
-        self.reload_bar.setStyleSheet("QFrame { background:#3a311e; border:1px solid #d29922; border-radius:4px; }")
+        self.reload_bar.setObjectName("reloadBar")
         rb = QtWidgets.QHBoxLayout(self.reload_bar)
-        rb.setContentsMargins(6, 4, 6, 4)
+        rb.setContentsMargins(8, 4, 8, 4)
+        rb.setSpacing(8)
         self.lbl_changed = QtWidgets.QLabel()
         self.tx.add(self.lbl_changed.setText, "File DXF vừa thay đổi trên đĩa.")
-        self.lbl_changed.setStyleSheet("color:#ffd166; font-weight:bold;")
         rb.addWidget(self.lbl_changed, 1)
         b_rel = QtWidgets.QPushButton()
         self.tx.add(b_rel.setText, "Tải lại")
@@ -314,7 +316,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.lbl_issues = QtWidgets.QLabel()
         self.tx.add(self.lbl_issues.setText, "Kiểm tra bản vẽ")
-        self.lbl_issues.setStyleSheet("font-weight:bold; padding-top:6px;")
+        theme.set_prop(self.lbl_issues, role="section")
         lv.addWidget(self.lbl_issues)
         self.issues = QtWidgets.QListWidget()
         self.issues.setWordWrap(True)
@@ -357,7 +359,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_xy)
         self.statusBar().addPermanentWidget(self.view3d.lbl_mass)
         self.lbl_copy = QtWidgets.QLabel()
-        self.lbl_copy.setStyleSheet("color:#8a94a6; padding:0 6px;")
+        theme.set_prop(self.lbl_copy, role="muted")
         self.tx.add(self.lbl_copy.setText, COPYRIGHT)
         self.statusBar().addPermanentWidget(self.lbl_copy)      # góc dưới bên phải
         self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
@@ -887,7 +889,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.item(r, COL_INFO).setToolTip(tr("Nhấp đúp hoặc bấm chuột phải để sửa chi tiết quy tắc layer"))
         self.table.item(r, COL_N).setText(f"{info.count}")
         grey = rule.kind == "IGNORE"
-        self.table.item(r, COL_NAME).setForeground(QtGui.QColor("#7d8590" if grey else "#e6edf3"))
+        self.table.item(r, COL_NAME).setForeground(QtGui.QColor(theme.TEXT_MUTED if grey else theme.TEXT))
         self._filling = was
 
     def _edit_layer_detail(self, row: int):
@@ -1024,14 +1026,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.issues.clear()
         ne = sum(i.level == "error" for i in m.issues)
         nw = sum(i.level == "warning" for i in m.issues)
-        colors = {"error": "#ff6b6b", "warning": "#ffc145", "info": "#9fb3c8"}
         for iss in m.issues:
             it = QtWidgets.QListWidgetItem(f"{iss.icon}  {tr(iss.message)}")
-            it.setForeground(QtGui.QColor(colors[iss.level]))
+            it.setForeground(QtGui.QColor(theme.LEVEL_COLORS[iss.level]))
             self.issues.addItem(it)
         if not m.issues:
             it = QtWidgets.QListWidgetItem(tr("✔  Không phát hiện lỗi. Có thể XUẤT 3D."))
-            it.setForeground(QtGui.QColor("#5ad17a"))
+            it.setForeground(QtGui.QColor(theme.SUCCESS))
             self.issues.addItem(it)
         self.issues.blockSignals(False)
         self.lbl_issues.setText(tr("Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo", ne=ne, nw=nw))

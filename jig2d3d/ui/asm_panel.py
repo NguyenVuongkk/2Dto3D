@@ -10,6 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
+from . import theme
 from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
 from .view3d import _setting, fmt_mass
 
@@ -43,7 +44,7 @@ def make_plotter(parent, center):
     from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
     from .nav3d import SWNavigator
     pl = QtInteractor(parent)
-    pl.set_background("#1b2027", top="#39424f")
+    pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
     pl.add_axes(line_width=2)
     pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
     return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
@@ -308,14 +309,14 @@ class AssemblyEditor(QtWidgets.QWidget):
         hint = QtWidgets.QLabel(tr("Đổi vị trí lắp ngay tại bảng này, không cần sửa bản vẽ. "
                                    "Phần mềm tự nhớ cho file DXF này."))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#9fb3c8;")
+        theme.set_prop(hint, role="muted")
         v.addWidget(hint)
         self.size_lb = QtWidgets.QLabel()
         self.size_lb.setWordWrap(True)
-        self.size_lb.setStyleSheet("font-weight:bold;")
+        theme.set_prop(self.size_lb, role="heading")
         v.addWidget(self.size_lb)
         self.mass_lb = QtWidgets.QLabel()
-        self.mass_lb.setStyleSheet("font-weight:bold; color:#5ad17a;")
+        theme.set_prop(self.mass_lb, role="metric")
         v.addWidget(self.mass_lb)
         self.table = PartTable(asm)
         self.table.changed.connect(self._material_changed)
@@ -355,7 +356,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         for i in self.asm.issues:
             it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")
-            it.setForeground(QtGui.QColor("#ff6b6b" if i.level == "error" else "#ffc145"))
+            it.setForeground(QtGui.QColor(theme.LEVEL_COLORS.get(i.level, theme.WARNING)))
             for (ba, bb) in hit_pairs:
                 if f"'{ba}' và '{bb}' chạm nhau" in i.message:
                     it.setData(QtCore.Qt.UserRole, (ba, bb))

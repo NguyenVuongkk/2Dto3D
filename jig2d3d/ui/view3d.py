@@ -10,6 +10,7 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
 from ..core.solid import PART_DENSITY, mass_g, mesh_volume
 from ..i18n import Bind, tr
+from . import theme
 from .nav3d import SWNavigator
 
 MATERIALS = {
@@ -105,7 +106,7 @@ class View3D(QtWidgets.QWidget):
         lay.addWidget(bar)
         self.plotter = QtInteractor(self)
         lay.addWidget(self.plotter.interactor)
-        self.plotter.set_background("#1b2027", top="#39424f")
+        self.plotter.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
         self.plotter.enable_anti_aliasing("ssaa")
         self.plotter.add_axes(line_width=2, labels_off=False)
 
@@ -164,7 +165,7 @@ class View3D(QtWidgets.QWidget):
         self.cb_mat.currentIndexChanged.connect(lambda _: self._update_mass())
         bar.addWidget(self.cb_mat)
         self.lbl_mass = QtWidgets.QLabel()      # cửa sổ chính đặt nhãn này ở thanh trạng thái
-        self.lbl_mass.setStyleSheet("padding:0 8px; font-weight:bold; color:#5ad17a;")
+        theme.set_prop(self.lbl_mass, role="metric")
         bar.addSeparator()
         self.act_shot = bar.addAction("Chụp ảnh", self.screenshot)
         self.tx.add(self.act_shot.setText, "Chụp ảnh")

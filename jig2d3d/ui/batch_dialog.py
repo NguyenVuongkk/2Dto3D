@@ -13,6 +13,7 @@ from ..core.batch import Part, export_part_step, part_model, safe_name, unique_n
 from ..core.model import JigModel
 from ..core.solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mesh_volume
 from ..i18n import tr
+from . import theme
 from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
 from .view3d import face_colors, mass_str
 
@@ -122,7 +123,7 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
         traceback.print_exc()
         return
     try:
-        pl.set_background("#1b2027", top="#39424f")
+        pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
         for b in items:
             if b.verts is None:
                 continue
@@ -161,12 +162,14 @@ def _info(b: Built) -> str:
               nw=sum(i.level == "warning" for i in _own(b.model)))
 
 
-def _state_color(b: Built) -> str:
+def _state_name(b: Built) -> str:
+    if not b.selected:
+        return "muted"
     if b.error or (b.model and b.model.errors):
-        return "#ff4d4d"
+        return "error"
     if b.model and any(i.level == "warning" for i in _own(b.model)):
-        return "#ffb020"
-    return "#3b4552"
+        return "warning"
+    return "ok"
 
 
 class PartCard(QtWidgets.QFrame):
@@ -177,12 +180,12 @@ class PartCard(QtWidgets.QFrame):
     def __init__(self, b: Built):
         super().__init__()
         self.b = b
-        self.setObjectName("card")
+        self.setObjectName("partCard")
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setFixedWidth(CARD[0] + 14)
+        self.setFixedWidth(CARD[0] + 16)
         v = QtWidgets.QVBoxLayout(self)
-        v.setContentsMargins(5, 5, 5, 5)
-        v.setSpacing(3)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(4)
         img = QtWidgets.QLabel()
         img.setFixedSize(*CARD)
         img.setAlignment(QtCore.Qt.AlignCenter)
@@ -214,8 +217,7 @@ class PartCard(QtWidgets.QFrame):
         self.toggled.emit()
 
     def _apply_border(self):
-        col = _state_color(self.b) if self.b.selected else "#2a3039"
-        self.setStyleSheet(f"QFrame#card {{ border:2px solid {col}; border-radius:6px; }}")
+        theme.set_prop(self, state=_state_name(self.b))
 
     def set_selected(self, on: bool):
         if self.chk.isEnabled():
@@ -279,7 +281,7 @@ class PartDialog(QtWidgets.QDialog):
             for i in [i for i in _own(b.model) if i.level in ("error", "warning")][:5]:
                 m = QtWidgets.QLabel(f"{i.icon} {tr(i.message)}")
                 m.setWordWrap(True)
-                m.setStyleSheet("color:#ffc145;")
+                theme.set_prop(m, tone="error" if i.level == "error" else "warning")
                 v.addWidget(m)
         close = QtWidgets.QPushButton(tr("Đóng"))
         close.clicked.connect(self.accept)
@@ -337,12 +339,12 @@ class BatchDialog(QtWidgets.QDialog):
         head = QtWidgets.QLabel(tr(
             "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Linh kiện có vấn đề có viền đỏ.",
             file=title, n=len(items)))
-        head.setStyleSheet("font-weight:bold;")
+        theme.set_prop(head, role="heading")
         lay.addWidget(head)
         if note:                         # khung 'xuatbanve' đã chọn / bỏ những gì
             info = QtWidgets.QLabel(note)
             info.setWordWrap(True)
-            info.setStyleSheet("color:%s; font-weight:bold;" % ("#ffb84d" if "⚠" in note else "#8ab4f8"))
+            theme.set_prop(info, tone="warning" if "⚠" in note else "info", weight="bold")
             lay.addWidget(info)
 
         self.cards = [PartCard(b) for b in items]
@@ -378,7 +380,7 @@ class BatchDialog(QtWidgets.QDialog):
             prefix = tr("Đã chọn {k}/{n} linh kiện", k=n_sel, n=len(items)) + " · " if items else ""
             tail = tr("Có {n} linh kiện còn lỗi.", n=n) if n else tr("Không có linh kiện nào còn lỗi.")
             self.lbl.setText(prefix + tail)
-            self.lbl.setStyleSheet("color:%s; font-weight:bold;" % ("#ff6b6b" if n else "#5ad17a"))
+            theme.set_prop(self.lbl, tone="error" if n else "success", weight="bold")
 
         for card in self.cards:
             card.toggled.connect(show_errors)
@@ -394,9 +396,7 @@ class BatchDialog(QtWidgets.QDialog):
             row.addWidget(b_all)
             row.addWidget(b_ok)
         ok = QtWidgets.QPushButton(tr("Xuất STEP đã chọn") if items else tr("Xuất STEP tất cả"))
-        f = ok.font()
-        f.setBold(True)
-        ok.setFont(f)
+        theme.set_prop(ok, primary=True)
         ok.setAutoDefault(False)
         ok.clicked.connect(self.accept)
         cancel = QtWidgets.QPushButton(tr("Huỷ"))
