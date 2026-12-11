@@ -89,6 +89,7 @@ class AsmPart:
     z1: float = 0.0
     material: str = DEFAULT_MATERIAL     # 1 khoá của PART_DENSITY, người dùng chọn riêng từng linh kiện
     named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
+    shape: object = None                 # khối B-rep gốc (gốc tại góc phôi) nếu block tạo từ file STEP; model = None
 
     @property
     def mass_g(self) -> float:
@@ -230,6 +231,10 @@ def build_assembly(base: JigModel) -> Assembly:
             add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
                                  "(chọn lại trong bảng lắp ghép)."))
             bn = BlockName(name, "TREN", 1, 0.0)
+        linked = _step_part(base, ins, bn, cache, add)
+        if linked is not None:
+            asm.parts.append(linked)
+            continue
         key = _transform_key(ins)
         hit = cache.get(key)
         ix, iy = ins.dxf.insert.x, ins.dxf.insert.y
@@ -257,6 +262,40 @@ def build_assembly(base: JigModel) -> Assembly:
     load_positions(asm)
     restack(asm)
     return asm
+
+
+def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart | None:
+    """Linh kiện lấy từ file 3D gốc nếu block được tạo từ file STEP; không được thì None (dựng theo 2D)."""
+    from .step_part import find_step_file, load_step_part, place_step_part, step_link
+    link = step_link(base.doc, ins)
+    if link is None:
+        return None
+    name = ins.dxf.name
+    path = find_step_file(link[0], base.path)
+    if path is None:
+        add(Issue("error", f"Block '{name}': không tìm thấy file 3D '{link[0]}', dựng tạm theo hình 2D."))
+        return None
+    try:
+        key = ("STEP", path, link[1])
+        if key not in cache:
+            cache[key] = load_step_part(path, link[1])
+        shape, verts, tris, outline, scaled = place_step_part(cache[key], ins)
+    except Exception as e:
+        add(Issue("error", f"Block '{name}': không đọc được file 3D ({e}), dựng tạm theo hình 2D."))
+        return None
+    if scaled:
+        add(Issue("warning", f"Block '{name}': bị phóng to/thu nhỏ trong CAD, khối 3D vẫn giữ kích thước thật."))
+    x0, y0 = float(verts[:, 0].min()), float(verts[:, 1].min())
+    return AsmPart(name, bn, None, verts - np.array([x0, y0, 0.0]), tris, [], x0, y0, outline,
+                   cache[key].height, named=bn, shape=_shifted(shape, -x0, -y0, 0.0))
+
+
+def _shifted(shape, x: float, y: float, z: float):
+    from .step import _occ
+    o = _occ()
+    t = o["gp"].gp_Trsf()
+    t.SetTranslation(o["gp"].gp_Vec(float(x), float(y), float(z)))
+    return o["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, t, True).Shape()
 
 
 def restack(asm: Assembly):
@@ -405,17 +444,16 @@ def _sort_issues(asm: Assembly):
 # ------------------------------------------------------------------------------ STEP
 def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí. Trả về thể tích (mm³)."""
-    from .step import _fn, _occ, build_step_shape, save_step, shape_volume
-    o = _occ()
-    gp, BB = o["gp"], o["BRepBuilderAPI"]
+    from .step import _fn, build_step_shape, save_step, shape_volume
     cache: dict[int, object] = {}
     items = []
     for p in asm.parts:
-        if id(p.model) not in cache:
-            cache[id(p.model)] = build_step_shape(p.model)
-        tr = gp.gp_Trsf()
-        tr.SetTranslation(gp.gp_Vec(float(p.x0), float(p.y0), float(p.z0)))
-        items.append((BB.BRepBuilderAPI_Transform(cache[id(p.model)], tr, True).Shape(), p.name))
+        shape = p.shape
+        if shape is None:
+            if id(p.model) not in cache:
+                cache[id(p.model)] = build_step_shape(p.model)
+            shape = cache[id(p.model)]
+        items.append((_shifted(shape, p.x0, p.y0, p.z0), p.name))
     from OCP.BRep import BRep_Builder
     from OCP.TopoDS import TopoDS_Compound
     comp = TopoDS_Compound()

@@ -51,6 +51,19 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   được trong cửa sổ phóng to của linh kiện; tên trùng tự thêm `_2`, `_3`.
 - Chữ nằm trong viền phôi (vd chữ khắc laser) không dùng làm tên.
 
+## Nhập linh kiện 3D (STEP) vào bản vẽ lắp ghép
+Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
+
+1. Bấm **Nhập 3D → block 2D**, chọn một hoặc nhiều file `.step`/`.stp`, chọn hướng nào là mặt trên, lưu file
+   `..._khoi.dxf`.
+2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
+   tên (vd thêm `_Duoi1_0`) hoặc chọn vị trí lắp ngay trong phần mềm.
+3. Dời / xoay / lật block trong CAD thì linh kiện 3D dời theo. Khối 3D lấy **đúng từ file STEP gốc**; hình 2D chỉ để
+   đặt vị trí (sửa nét trong block không đổi khối 3D; phóng to block không phóng khối).
+
+Block nhớ đường dẫn file STEP; nếu chuyển file đi, hãy đặt file STEP cùng tên cạnh bản vẽ lắp ghép. Block từ file 3D chỉ
+dùng được trong khung `lapghep`.
+
 ## Lắp ghép các linh kiện (khung `lapghep`)
 Gộp thêm vào cùng file DXF một **khung chữ nhật** vẽ trên layer `lapghep` (không phân biệt hoa/thường, dấu). Cũng được nếu đặt cả khung thành **1 block tên `lapghep`** (nét bên trong layer nào cũng được). Trong
 khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = bản vẽ linh kiện, có layer `PHOI <dày>` và

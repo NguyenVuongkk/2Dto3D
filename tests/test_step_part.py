@@ -1,0 +1,92 @@
+"""Nhập linh kiện STEP thành block 2D rồi lắp ghép lại bằng đúng khối 3D gốc."""
+import math
+import os
+
+import ezdxf
+import numpy as np
+import pytest
+
+from jig2d3d.core.assembly import build_assembly, save_assembly_step
+from jig2d3d.core.model import JigModel
+from jig2d3d.core.step import _occ, save_step, shape_volume
+from jig2d3d.core.step_part import load_step_part, make_block_dxf
+
+# khối 40 × 20 × 10, lỗ thông Ø8, đỉnh có vòm cầu (mặt cong 3D) cao thêm 4
+BOX = 40 * 20 * 10 - math.pi * 4 ** 2 * 10
+
+
+@pytest.fixture
+def step_file(tmp_path):
+    o = _occ()
+    gp, BP = o["gp"], o["BRepPrimAPI"]
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    box = BP.BRepPrimAPI_MakeBox(gp.gp_Pnt(100, 200, 50), 40, 20, 10).Shape()      # đặt lệch gốc
+    hole = BP.BRepPrimAPI_MakeCylinder(
+        gp.gp_Ax2(gp.gp_Pnt(110, 210, 40), gp.gp_Dir(0, 0, 1)), 4, 30).Shape()
+    dome = BP.BRepPrimAPI_MakeSphere(gp.gp_Pnt(130, 210, 58), 6).Shape()           # nhô lên tới z = 64
+    shape = BRepAlgoAPI_Cut(BRepAlgoAPI_Fuse(box, dome).Shape(), hole).Shape()
+    path = str(tmp_path / "VOM-01.step")
+    save_step(path, shape, "VOM-01")
+    return path
+
+
+def _assembly(tmp_path, block_dxf, **insert):
+    """Bản vẽ lắp ghép: tấm nền 200×200×5 + block lấy từ file 3D đặt tại (50, 60)."""
+    doc = ezdxf.readfile(block_dxf)          # như người dùng chép block sang bản vẽ lắp ghép
+    msp = doc.modelspace()
+    msp.delete_all_entities()
+    base = doc.blocks.new("NEN_BASE")
+    base.add_lwpolyline([(0, 0), (200, 0), (200, 200), (0, 200)], close=True, dxfattribs={"layer": "PHOI 5"})
+    msp.add_lwpolyline([(-50, -50), (250, -50), (250, 250), (-50, 250)], close=True,
+                       dxfattribs={"layer": "lapghep"})
+    msp.add_blockref("NEN_BASE", (0, 0))
+    msp.add_blockref("VOM-01", (50, 60), dxfattribs=insert)
+    path = tmp_path / "lap.dxf"
+    doc.saveas(path)
+    return build_assembly(JigModel(str(path)))
+
+
+def test_step_becomes_block(tmp_path, step_file):
+    out = str(tmp_path / "khoi.dxf")
+    assert make_block_dxf([step_file], out) == ["VOM-01"]
+    m = JigModel(out)
+    assert m.plate is not None and np.isclose(m.thickness, 14, atol=0.05)      # góc bao dời về gốc
+    x0, y0, x1, y1 = m.plate.bounds
+    assert np.allclose((x0, y0, x1, y1), (0, 0, 40, 20), atol=0.05)
+
+
+def test_up_axis(step_file):
+    part = load_step_part(step_file, "Y+")          # trục Y của file thành chiều cao
+    assert np.isclose(part.height, 20, atol=0.05)
+
+
+@pytest.mark.parametrize("insert, bounds", [
+    ({}, (50, 60, 90, 80)),
+    ({"rotation": 90}, (30, 60, 50, 100)),
+    ({"xscale": -1}, (10, 60, 50, 80)),               # lật gương
+])
+def test_assembly_follows_block_position(tmp_path, step_file, insert, bounds):
+    make_block_dxf([step_file], str(tmp_path / "khoi.dxf"))
+    a = _assembly(tmp_path, tmp_path / "khoi.dxf", **insert)
+    part = {p.block: p for p in a.parts}["VOM-01"]
+    assert part.shape is not None
+    assert np.allclose(part.plate.bounds, bounds, atol=0.05)
+    assert np.allclose(part.world_verts()[:, :2].min(axis=0), bounds[:2], atol=0.05)
+    assert np.isclose(part.T, 14, atol=0.05)
+    assert part.volume > BOX                          # giữ được vòm cong, không phải khối đùn phẳng
+    assert np.isclose(part.volume, shape_volume(part.shape), rtol=0.01)
+
+
+def test_assembly_step_export_uses_original_solid(tmp_path, step_file):
+    make_block_dxf([step_file], str(tmp_path / "khoi.dxf"))
+    a = _assembly(tmp_path, tmp_path / "khoi.dxf", rotation=30)
+    vol = save_assembly_step(a, str(tmp_path / "asm.step"), "BO")
+    assert np.isclose(vol, 200 * 200 * 5 + shape_volume(load_step_part(step_file).shape), rtol=1e-3)
+
+
+def test_missing_step_file_is_reported(tmp_path, step_file):
+    make_block_dxf([step_file], str(tmp_path / "khoi.dxf"))
+    os.remove(step_file)
+    a = _assembly(tmp_path, tmp_path / "khoi.dxf")
+    assert any("không tìm thấy file 3D" in i.message for i in a.errors)
+    assert len(a.parts) == 2                          # vẫn dựng tạm theo hình 2D

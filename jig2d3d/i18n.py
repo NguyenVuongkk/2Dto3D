@@ -232,6 +232,19 @@ ZH = {
     "Khối lượng cả bộ: {m}": "整套重量：{m}",
     "Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)": "总体尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Linh kiện": "零件", "Khối lượng": "重量",
+    "Nhập 3D → block 2D": "导入 3D → 2D 块",
+    "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc":
+        "将 STEP 文件转为 2D 块以复制到装配图中；生成 3D 时仍使用原始实体",
+    "Chọn file 3D": "选择 3D 文件",
+    "Trong file 3D, hướng nào là mặt trên của linh kiện?": "在 3D 文件中，零件的顶面朝哪个方向？",
+    "Trục Z (thông thường)": "Z 轴（常规）", "Trục Z ngược (lật úp)": "Z 轴反向（翻面）",
+    "Trục Y": "Y 轴", "Trục Y ngược": "Y 轴反向", "Trục X": "X 轴", "Trục X ngược": "X 轴反向",
+    "Lưu file block 2D": "保存 2D 块文件",
+    "Lỗi nhập file 3D:\n{e}": "导入 3D 文件出错：\n{e}",
+    "Không đọc được file STEP.": "无法读取 STEP 文件。",
+    "File 3D không có khối nào.": "3D 文件中没有任何实体。",
+    "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung 'lapghep' của bản vẽ lắp ghép.":
+        "已在以下文件中创建 {n} 个块：\n{fn}\n\n在 CAD 中打开该文件，选中块，按 Ctrl+C 后 Ctrl+V 粘贴到装配图的 'lapghep' 框内。",
     "STT": "序号", "Mã bản vẽ": "图号", "Dài (mm)": "长 (mm)", "Rộng (mm)": "宽 (mm)", "Cao (mm)": "高 (mm)",
     "SL": "数量", "Trọng lượng": "重量", "Tổng thể cả bộ": "整套总体",
     "Xuất bản vẽ lắp ráp PDF": "导出装配图 PDF",
@@ -273,6 +286,12 @@ ZH = {
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    ("Block '{b}': không tìm thấy file 3D '{f}', dựng tạm theo hình 2D.",
+     "块 '{b}'：找不到 3D 文件 '{f}'，暂按 2D 图形生成。"),
+    ("Block '{b}': không đọc được file 3D ({e}), dựng tạm theo hình 2D.",
+     "块 '{b}'：无法读取 3D 文件（{e}），暂按 2D 图形生成。"),
+    ("Block '{b}': bị phóng to/thu nhỏ trong CAD, khối 3D vẫn giữ kích thước thật.",
+     "块 '{b}'：在 CAD 中被缩放，3D 实体仍保持实际尺寸。"),
     # ---- báo giá pallet hàn sóng
     ("Phôi {m} {s} mm", "毛坯 {m} {s} mm"),
     ("Gá phôi ({n} mặt)", "装夹（{n} 面）"),

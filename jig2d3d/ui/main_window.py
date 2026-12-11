@@ -72,6 +72,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động "
                     "xuất STEP từng linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo "
                     "ngày + số thứ tự.")
+        self.act_import3d = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_ArrowDown), "", self.import_3d)
+        self.tx.add(self.act_import3d.setText, "Nhập 3D → block 2D")
+        self.tx.add(self.act_import3d.setToolTip,
+                    "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc")
         self.act_quote = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogInfoView), "",
                                       self.quote_open)
         self.tx.add(self.act_quote.setText, "Báo giá pallet")
@@ -350,6 +354,44 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._clear_state()
             self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
+
+    def import_3d(self):
+        """File STEP -> DXF chứa block 2D (mang liên kết tới file 3D)."""
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, tr("Chọn file 3D"), str(self.settings.value("step_dir", "")), "STEP (*.step *.stp)")
+        if not files:
+            return
+        folder = os.path.dirname(files[0])
+        self.settings.setValue("step_dir", folder)
+        axes = [("Z+", "Trục Z (thông thường)"), ("Z-", "Trục Z ngược (lật úp)"), ("Y+", "Trục Y"),
+                ("Y-", "Trục Y ngược"), ("X+", "Trục X"), ("X-", "Trục X ngược")]
+        labels = [tr(t) for _, t in axes]
+        label, ok = QtWidgets.QInputDialog.getItem(
+            self, tr("Nhập 3D → block 2D"), tr("Trong file 3D, hướng nào là mặt trên của linh kiện?"),
+            labels, 0, False)
+        if not ok:
+            return
+        stem = os.path.splitext(os.path.basename(files[0]))[0] if len(files) == 1 else "linhkien3d"
+        out, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("Lưu file block 2D"), os.path.join(folder, stem + "_khoi.dxf"), "DXF (*.dxf)")
+        if not out:
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        error = ""
+        try:
+            from ..core.step_part import make_block_dxf
+            names = make_block_dxf(files, out, axes[labels.index(label)][0])
+        except Exception as e:
+            traceback.print_exc()
+            error = str(e)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if error:
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(error)))
+        else:
+            QtWidgets.QMessageBox.information(self, APP, tr(
+                "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung "
+                "'lapghep' của bản vẽ lắp ghép.", n=len(names), fn=out))
 
     def quote_open(self):
         from .quote_dialog import QuoteDialog

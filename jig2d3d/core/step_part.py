@@ -1,0 +1,221 @@
+"""Linh kiện 3D (file STEP) <-> block 2D.
+
+make_block_dxf: mỗi file STEP thành 1 block trong DXF (hình chiếu từ trên xuống) để người dùng chép vào bản vẽ
+lắp ghép. Block mang đường dẫn file STEP trong XDATA, nên khi dựng lắp ghép phần mềm lấy ĐÚNG khối 3D gốc
+(kể cả mặt cong), còn hình 2D chỉ quyết định vị trí XY và góc xoay.
+
+Toạ độ trong block: góc trái-dưới của hình chiếu tại (0, 0), đáy linh kiện tại z = 0.
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import ezdxf
+import numpy as np
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
+
+from .batch import safe_name, unique_names
+from .step import _fn, _occ
+
+APPID = "JIG2D3D"
+EDGE_LAYER = "STEP_NET"            # nét cạnh bên trong, chỉ để nhìn
+MESH_TOL = 0.05                    # mm – sai lệch khi chia lưới mặt cong
+# mặt nào của file 3D hướng lên: (trục quay, góc độ) để đưa trục đó thành +Z
+UP_AXES = {"Z+": None, "Z-": ("x", 180), "Y+": ("x", 90), "Y-": ("x", -90), "X+": ("y", -90), "X-": ("y", 90)}
+
+
+@dataclass
+class StepPart:
+    shape: object                  # TopoDS_Shape
+    verts: np.ndarray
+    tris: np.ndarray
+    outline: object                # shapely Polygon / MultiPolygon: hình chiếu từ trên
+
+    @property
+    def height(self) -> float:
+        return float(self.verts[:, 2].max() - self.verts[:, 2].min())
+
+
+def _move(shape, trsf):
+    return _occ()["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
+    """Lưới tam giác của khối, đỉnh trùng được gộp lại."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    BRepMesh_IncrementalMesh(shape, MESH_TOL, False, 0.3, True)
+    verts, tris = [], []
+    ex = TopExp_Explorer(shape, TopAbs_FACE)
+    while ex.More():
+        face = _fn(TopoDS, "Face")(ex.Current())
+        loc = TopLoc_Location()
+        mesh = _fn(BRep_Tool, "Triangulation")(face, loc)
+        if mesh is not None:
+            trsf = loc.Transformation()
+            base = len(verts)
+            for i in range(1, mesh.NbNodes() + 1):
+                p = mesh.Node(i).Transformed(trsf)
+                verts.append((p.X(), p.Y(), p.Z()))
+            flip = face.Orientation() == TopAbs_REVERSED
+            for i in range(1, mesh.NbTriangles() + 1):
+                a, b, c = mesh.Triangle(i).Get()
+                if flip:
+                    b, c = c, b
+                tris.append((base + a - 1, base + b - 1, base + c - 1))
+        ex.Next()
+    if not tris:
+        raise ValueError("File 3D không có khối nào.")
+    v = np.array(verts, float)
+    _, first, inverse = np.unique(np.round(v, 4), axis=0, return_index=True, return_inverse=True)
+    t = inverse.ravel()[np.array(tris)]
+    ok = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+    return v[first], t[ok]
+
+
+def _silhouette(verts, tris):
+    """Hình chiếu của khối lên mặt phẳng XY."""
+    p = verts[tris][:, :, :2]
+    area = ((p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1])
+            - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
+    up = p[area > 1e-8]            # chỉ cần các mặt hướng lên
+    u = unary_union([Polygon(t) for t in up]).buffer(0.002).buffer(-0.002)
+    return u.simplify(0.005)
+
+
+def load_step_part(path: str, up: str = "Z+") -> StepPart:
+    """Đọc file STEP, xoay cho mặt `up` hướng lên, dời góc bao về gốc toạ độ."""
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    o = _occ()
+    gp = o["gp"]
+    reader = STEPControl_Reader()
+    if reader.ReadFile(path) != IFSelect_RetDone:
+        raise ValueError("Không đọc được file STEP.")
+    reader.TransferRoots()
+    shape = reader.OneShape()
+    if UP_AXES.get(up):
+        axis, deg = UP_AXES[up]
+        direction = gp.gp_Dir(1, 0, 0) if axis == "x" else gp.gp_Dir(0, 1, 0)
+        t = gp.gp_Trsf()
+        t.SetRotation(gp.gp_Ax1(gp.gp_Pnt(0, 0, 0), direction), math.radians(deg))
+        shape = _move(shape, t)
+    verts, tris = _mesh(shape)
+    low = verts.min(axis=0)
+    t = gp.gp_Trsf()
+    t.SetTranslation(gp.gp_Vec(*(float(-v) for v in low)))
+    shape = _move(shape, t)
+    verts = verts - low
+    return StepPart(shape, verts, tris, _silhouette(verts, tris))
+
+
+def _sharp_edges(verts, tris) -> list[tuple]:
+    """Các đoạn cạnh gấp từ 30° trở lên, chiếu lên XY (bỏ đoạn thẳng đứng và đoạn trùng)."""
+    n = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    owner: dict[tuple, list] = {}
+    for k, t in enumerate(tris):
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            owner.setdefault((min(a, b), max(a, b)), []).append(k)
+    out = {}
+    for (a, b), ks in owner.items():
+        if len(ks) == 2 and float(n[ks[0]] @ n[ks[1]]) > math.cos(math.radians(30)):
+            continue
+        p, q = tuple(np.round(verts[a, :2], 3)), tuple(np.round(verts[b, :2], 3))
+        if p != q:
+            out[(min(p, q), max(p, q))] = None
+    return list(out)
+
+
+def make_block_dxf(step_paths: list[str], out_path: str, up: str = "Z+") -> list[str]:
+    """Ghi DXF chứa 1 block cho mỗi file STEP (xếp thành hàng). Trả về tên các block."""
+    names = unique_names([safe_name(os.path.splitext(os.path.basename(p))[0]).replace(";", " ")
+                          .replace("=", "-").replace(",", " ").replace("`", "'") or "linhkien"
+                          for p in step_paths])
+    parts = [load_step_part(p, up) for p in step_paths]
+    doc = ezdxf.new("R2018", units=4)
+    doc.appids.new(APPID)
+    doc.layers.new(EDGE_LAYER, dxfattribs={"color": 8})
+    x = 0.0
+    for path, name, part in zip(step_paths, names, parts):
+        layer = f"PHOI {round(part.height, 2):g}"
+        if layer not in doc.layers:
+            doc.layers.new(layer, dxfattribs={"color": 7})
+        blk = doc.blocks.new(name)
+        polys = sorted(getattr(part.outline, "geoms", [part.outline]), key=lambda g: -g.area)
+        for k, poly in enumerate(polys):
+            line = blk.add_lwpolyline(list(poly.exterior.coords)[:-1], close=True,
+                                      dxfattribs={"layer": layer if k == 0 else EDGE_LAYER})
+            if k == 0:
+                line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, up)])
+                for hole in poly.interiors:
+                    blk.add_lwpolyline(list(hole.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
+        for p, q in _sharp_edges(part.verts, part.tris):
+            blk.add_line(p, q, dxfattribs={"layer": EDGE_LAYER})
+        doc.modelspace().add_blockref(name, (x, 0))
+        x += float(part.verts[:, 0].max()) + 20
+    doc.saveas(out_path)
+    return names
+
+
+def step_link(doc, insert) -> tuple[str, str] | None:
+    """(đường dẫn STEP, mặt hướng lên) nếu block được tạo từ file 3D."""
+    block = doc.blocks.get(insert.dxf.name)
+    for e in block or ():
+        if e.has_xdata(APPID):
+            data = [v for c, v in e.get_xdata(APPID) if c == 1000]
+            if len(data) >= 3 and data[0] == "STEP":
+                return data[1], data[2]
+    return None
+
+
+def find_step_file(stored: str, dxf_path: str) -> str | None:
+    """File STEP theo đường dẫn đã lưu; không còn thì tìm file cùng tên cạnh bản vẽ."""
+    fn = stored.replace("\\", "/").rsplit("/", 1)[-1]
+    for p in (stored, os.path.join(os.path.dirname(os.path.abspath(dxf_path)), fn)):
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def place_step_part(part: StepPart, insert):
+    """Đặt linh kiện theo vị trí/góc xoay/lật của block chèn (giữ kích thước thật).
+
+    Trả về (shape, verts, tris, outline) trong toạ độ bản vẽ và cờ block có bị phóng to/thu nhỏ.
+    """
+    from shapely import affinity
+    gp = _occ()["gp"]
+    m = insert.matrix44()
+    o, px, py = (np.array(tuple(m.transform(p)))[:2] for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0)))
+    ex, ey = px - o, py - o
+    mirrored = ex[0] * ey[1] - ex[1] * ey[0] < 0
+    scaled = abs(np.linalg.norm(ex) - 1) > 1e-6 or abs(np.linalg.norm(ey) - 1) > 1e-6
+    angle = math.atan2(ex[1], ex[0])
+    c, s = math.cos(angle), math.sin(angle)
+    A = np.array([[c, -s], [s, c]]) @ np.diag([1.0, -1.0 if mirrored else 1.0])
+
+    shape = part.shape
+    if mirrored:
+        t = gp.gp_Trsf()
+        t.SetMirror(gp.gp_Ax2(gp.gp_Pnt(0, 0, 0), gp.gp_Dir(0, 1, 0)))
+        shape = _move(shape, t)
+    t = gp.gp_Trsf()
+    t.SetRotation(gp.gp_Ax1(gp.gp_Pnt(0, 0, 0), gp.gp_Dir(0, 0, 1)), angle)
+    shape = _move(shape, t)
+    t = gp.gp_Trsf()
+    t.SetTranslation(gp.gp_Vec(float(o[0]), float(o[1]), 0.0))
+    shape = _move(shape, t)
+
+    verts = part.verts.copy()
+    verts[:, :2] = verts[:, :2] @ A.T + o
+    tris = part.tris[:, ::-1] if mirrored else part.tris
+    outline = affinity.affine_transform(part.outline, [A[0, 0], A[0, 1], A[1, 0], A[1, 1], o[0], o[1]])
+    return shape, verts, tris, outline, scaled
