@@ -67,6 +67,23 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
 Block nhớ đường dẫn file STEP; nếu chuyển file đi, hãy đặt file STEP cùng tên cạnh bản vẽ lắp ghép. Block từ file 3D chỉ
 dùng được trong khung `lapghep`.
 
+## Xuất file 3D thành bản vẽ 2D gia công
+Bấm **3D → bản vẽ 2D**, chọn file `.step`/`.stp`, chọn hướng (mặt trên = mặt trước khi gia công), lưu `..._2d.dxf`.
+File này mở lại bằng phần mềm là dựng được 3D.
+
+| Trên khối 3D | Trên bản vẽ |
+|---|---|
+| Biên ngoài, chiều dày | layer `PHOI <dày>` |
+| Hốc mặt trước / mặt sau | `F<sâu>` / `B<sâu>`; mọi vị trí cùng độ sâu chung 1 layer |
+| Lỗ thủng | `THR` |
+| Vát 45° | `VAT C…` (mặt sau thêm `BOT`) |
+
+Mỗi biên dạng là 1 nét kín. Cung và đường tròn là cung/tròn thật, kể cả khi file 3D chia chúng thành nhiều đoạn
+thẳng. Layer có thêm chữ `TRONG` khi hốc lớn nằm sát mép phôi (để không bị hiểu là phay viền ngoài).
+
+**Không khôi phục được** (file 3D không lưu): tên layer gốc, chữ, kích thước, ghi chú, nét laser, đường dao V. Mặt cong
+3D và mặt nghiêng khác 45° bị bỏ qua, phần mềm báo số mặt đó sau khi xuất.
+
 ## Lắp ghép các linh kiện (khung `lapghep`)
 Gộp thêm vào cùng file DXF một **khung chữ nhật** vẽ trên layer `lapghep` (không phân biệt hoa/thường, dấu). Cũng được nếu đặt cả khung thành **1 block tên `lapghep`** (nét bên trong layer nào cũng được). Trong
 khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = bản vẽ linh kiện, có layer `PHOI <dày>` và

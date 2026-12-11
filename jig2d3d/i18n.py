@@ -236,6 +236,13 @@ ZH = {
     "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc":
         "将 STEP 文件转为 2D 块以复制到装配图中；生成 3D 时仍使用原始实体",
     "Chọn file 3D": "选择 3D 文件",
+    "3D → bản vẽ 2D": "3D → 2D 图纸",
+    "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật":
+        "将 STEP 文件导出为加工 DXF 图纸：相同深度同一图层，轮廓闭合，真实圆弧",
+    "Lưu bản vẽ 2D": "保存 2D 图纸",
+    "Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}": "已导出 {n} 个零件到：\n{fn}\n\n图层：{layers}",
+    "⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên bản vẽ. Hãy kiểm tra lại các vị trí đó.":
+        "⚠ 有 {n} 个曲面或斜面（非 45° 倒角）无法在图纸上表达，请检查这些位置。",
     "Chọn hướng linh kiện ({i}/{n}) – {name}": "选择零件方向（{i}/{n}）– {name}",
     "Bước 1/2: bấm vào mặt quay sang PHẢI (hướng X).": "第 1/2 步：点击朝右的面（X 方向）。",
     "Bước 2/2: bấm vào mặt quay ra SAU, tức phía trên bản vẽ (hướng Y).": "第 2/2 步：点击朝后（图纸上方）的面（Y 方向）。",

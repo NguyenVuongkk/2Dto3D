@@ -1,0 +1,124 @@
+"""File 3D -> bản vẽ 2D: dựng 3D lại từ bản vẽ xuất ra phải đúng khối ban đầu."""
+import math
+
+import ezdxf
+import numpy as np
+import pytest
+
+from jig2d3d.core.model import JigModel
+from jig2d3d.core.step import build_step_shape, save_step, shape_volume
+from jig2d3d.core.step_drawing import simplify_loop, step_to_drawing
+
+
+def rect(msp, x0, y0, x1, y1, layer):
+    msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": layer})
+
+
+def round_trip(tmp_path, draw):
+    """DXF gốc -> STEP -> DXF xuất ngược. Trả về (model gốc, model mới, thể tích gốc, thể tích mới)."""
+    doc = ezdxf.new("R2018", units=4)
+    draw(doc.modelspace())
+    src = str(tmp_path / "goc.dxf")
+    doc.saveas(src)
+    a = JigModel(src)
+    shape = build_step_shape(a)
+    step = str(tmp_path / "CT-01.step")
+    save_step(step, shape, "CT-01")
+    out = str(tmp_path / "nguoc.dxf")
+    step_to_drawing([step], out)
+    b = JigModel(out)
+    return a, b, shape_volume(shape), shape_volume(build_step_shape(b))
+
+
+def entities(model, layer):
+    return [e for e in model.doc.modelspace() if e.dxf.layer == layer]
+
+
+def test_depths_circles_and_through_holes(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        msp.add_circle((25, 25), 12, dxfattribs={"layer": "F2"})       # hốc nông chứa hốc sâu
+        msp.add_circle((25, 25), 6, dxfattribs={"layer": "F5"})
+        rect(msp, 50, 10, 90, 40, "F2")                                # cùng sâu -> cùng layer
+        msp.add_circle((25, 60), 4, dxfattribs={"layer": "THR"})
+        rect(msp, 50, 50, 90, 70, "B3")
+    a, b, va, vb = round_trip(tmp_path, draw)
+    assert not b.errors
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert {n for n in b.layers if b.layers[n].count} == {"PHOI 8", "F2", "F5", "B3", "THR"}
+    assert len(entities(b, "F2")) == 2
+    assert [e.dxftype() for e in entities(b, "F5")] == ["CIRCLE"]
+    assert [e.dxftype() for e in entities(b, "THR")] == ["CIRCLE"]
+    assert entities(b, "F5")[0].dxf.radius == pytest.approx(6)
+
+
+def test_islands_and_lowered_step(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 120, 80, "PHOI 8")
+        rect(msp, 10, 10, 60, 70, "F4")
+        msp.add_circle((35, 40), 8, dxfattribs={"layer": "F4"})        # đảo cao bằng mặt phôi
+        rect(msp, 70, 10, 110, 70, "F5")
+        rect(msp, 80, 30, 100, 50, "F2")                               # bậc nông trong hốc sâu
+    a, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    x0, y0 = a.plate.bounds[:2]
+    for x, y in ((35, 40), (15, 15), (90, 40), (75, 15)):
+        assert b.depth_at(x - x0, y - y0) == pytest.approx(a.depth_at(x, y))
+
+
+def test_rim_pocket(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 6")
+        rect(msp, 4, 4, 96, 76, "F2")                                  # nét viền: phay dải ngoài
+        rect(msp, 30, 30, 60, 50, "F3")
+    _, _, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+
+
+def test_large_pocket_near_edge_stays_inside(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 6")
+        rect(msp, 4, 4, 96, 76, "F2 TRONG")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert "F2 TRONG" in b.layers
+
+
+def test_chamfer_becomes_vat_layer(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 60, 60, "PHOI 6")
+        msp.add_circle((30, 30), 10, dxfattribs={"layer": "THR"})
+        msp.add_circle((30, 30), 10, dxfattribs={"layer": "VAT C1"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert "VAT C1" in b.layers
+    assert vb == pytest.approx(va, rel=1e-5)
+
+
+def test_faceted_circle_is_restored(tmp_path):
+    """File 3D chia đường tròn thành nhiều đoạn thẳng -> bản vẽ xuất ra là đường tròn thật."""
+    def draw(msp):
+        rect(msp, 0, 0, 60, 60, "PHOI 6")
+        t = np.linspace(0, 2 * math.pi, 72, endpoint=False)
+        msp.add_lwpolyline([(30 + 10 * math.cos(a), 30 + 10 * math.sin(a)) for a in t], close=True,
+                           dxfattribs={"layer": "F3"})
+    _, b, _, _ = round_trip(tmp_path, draw)
+    [c] = entities(b, "F3")
+    assert c.dxftype() == "CIRCLE" and c.dxf.radius == pytest.approx(10, abs=0.02)
+
+
+def test_rounded_slot_keeps_arcs(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 80, 40, "PHOI 6")
+        msp.add_lwpolyline([(20, 10, 0), (60, 10, 1), (60, 30, 0), (20, 30, 1)], format="xyb", close=True,
+                           dxfattribs={"layer": "F3"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [slot] = entities(b, "F3")
+    assert sum(1 for *_, bulge in slot.get_points("xyb") if abs(bulge) > 0.1) >= 2
+
+
+@pytest.mark.parametrize("sides", [4, 6, 8])
+def test_real_polygons_are_not_turned_into_circles(sides):
+    p = [(10 * math.cos(2 * math.pi * i / sides), 10 * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
+    segs = [("L", p[i], p[(i + 1) % sides]) for i in range(sides)]
+    assert [s[0] for s in simplify_loop(segs)] == ["L"] * sides

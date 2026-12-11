@@ -76,6 +76,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_import3d.setText, "Nhập 3D → block 2D")
         self.tx.add(self.act_import3d.setToolTip,
                     "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc")
+        self.act_drawing = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_ArrowBack), "", self.step_to_2d)
+        self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
+        self.tx.add(self.act_drawing.setToolTip,
+                    "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
         self.act_quote = tb.addAction(st.standardIcon(QtWidgets.QStyle.SP_FileDialogInfoView), "",
                                       self.quote_open)
         self.tx.add(self.act_quote.setText, "Báo giá pallet")
@@ -388,6 +392,44 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, APP, tr(
                 "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung "
                 "'lapghep' của bản vẽ lắp ghép.", n=len(names), fn=out))
+
+    def step_to_2d(self):
+        """File STEP -> bản vẽ DXF gia công (layer PHOI / F / B / THR / VAT)."""
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, tr("Chọn file 3D"), str(self.settings.value("step_dir", "")), "STEP (*.step *.stp)")
+        if not files:
+            return
+        folder = os.path.dirname(files[0])
+        self.settings.setValue("step_dir", folder)
+        from .orient_dialog import ask_orientations
+        orients = ask_orientations(self, files)
+        if orients is None:
+            return
+        stem = os.path.splitext(os.path.basename(files[0]))[0] if len(files) == 1 else "linhkien3d"
+        out, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("Lưu bản vẽ 2D"), os.path.join(folder, stem + "_2d.dxf"), "DXF (*.dxf)")
+        if not out:
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        error = ""
+        try:
+            from ..core.step_drawing import step_to_drawing
+            parts, layers = step_to_drawing(files, out, orients)
+        except Exception as e:
+            traceback.print_exc()
+            error = str(e)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if error:
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(error)))
+            return
+        text = tr("Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}", n=len(parts), fn=out,
+                  layers=", ".join(n for n in layers if n != "TEN"))
+        skipped = sum(p.skipped for p in parts)
+        if skipped:
+            text += "\n\n" + tr("⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên "
+                                 "bản vẽ. Hãy kiểm tra lại các vị trí đó.", n=skipped)
+        QtWidgets.QMessageBox.information(self, APP, text)
 
     def quote_open(self):
         from .quote_dialog import QuoteDialog

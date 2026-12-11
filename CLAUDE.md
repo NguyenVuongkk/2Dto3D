@@ -54,6 +54,8 @@ Luồng: `main_window.import_3d` → `orient_dialog.ask_orientations` (hỏi hư
 
 Test: `tests/test_step_part.py` (tự dựng file STEP có mặt cong bằng OCP).
 
+**Bản vẽ gia công từ STEP** (`core/step_drawing.py`, nút "3D → bản vẽ 2D" → `main_window.step_to_2d`) là chức năng khác với block ở trên: sinh DXF theo đúng quy ước layer để `JigModel` đọc lại được. Viền phôi + `THR` lấy từ hợp các lát cắt ngang; `F`/`B` lấy từ mặt phẳng ngang (lỗ trong đáy hốc được lấp trừ khi chứa đảo cao bằng mặt phôi, bậc thấp để `_find_steps` nhận); mặt 45° thành `VAT`; `simplify_loop` gộp đoạn thẳng vụn thành cung. Đổi quy tắc đọc layer/lồng nhau thì kiểm cả chiều này: `tests/test_step_drawing.py` so thể tích DXF → STEP → DXF → STEP.
+
 ## Ràng buộc giữa nhiều file
 - Mô hình lưới (`solid.py`) và STEP chính xác (`step.py`) dựng khối **độc lập** từ cùng một `JigModel` – đổi cách hiểu vùng phay/bậc/vát phải kiểm cả hai (`step._layer_solids` dùng chung `nest_groups`).
 - `part_model` và `block_model` tạo model con bằng `copy.copy` rồi gọi `analyze()`: mọi kết quả phân tích mới phải được khởi tạo lại trong `analyze()`, nếu không các linh kiện sẽ dùng chung dữ liệu.
