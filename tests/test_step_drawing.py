@@ -122,3 +122,32 @@ def test_real_polygons_are_not_turned_into_circles(sides):
     p = [(10 * math.cos(2 * math.pi * i / sides), 10 * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
     segs = [("L", p[i], p[(i + 1) % sides]) for i in range(sides)]
     assert [s[0] for s in simplify_loop(segs)] == ["L"] * sides
+
+
+def test_shallow_circles_cut_by_deeper_pocket_become_full_circles(tmp_path):
+    """Phần tròn nông bị hốc sâu cắt mất -> vẽ lại đủ đường tròn (dao phay được, khối không đổi)."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 100, "PHOI 8")
+        r, k = 8, math.tan(math.pi / 8)                                # hốc sâu chữ nhật bo góc
+        msp.add_lwpolyline([(28, 20, 0), (62, 20, k), (62 + r, 28, 0), (70, 72, k), (62, 80, 0),
+                            (28, 80, k), (20, 72, 0), (20, 28, k)], format="xyb", close=True,
+                           dxfattribs={"layer": "F5"})
+        msp.add_circle((20, 65), 8, dxfattribs={"layer": "F2"})        # vắt qua cạnh trái
+        msp.add_circle((68, 70), 8, dxfattribs={"layer": "F2"})        # vắt qua góc bo
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    found = entities(b, "F2")
+    assert [e.dxftype() for e in found] == ["CIRCLE", "CIRCLE"]
+    assert [e.dxf.radius for e in found] == pytest.approx([8, 8])
+
+
+def test_shallow_rectangle_corner_is_restored(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        rect(msp, 10, 10, 50, 40, "F2")
+        msp.add_circle((50, 40), 12, dxfattribs={"layer": "F5"})       # nuốt mất 1 góc chữ nhật
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [r] = entities(b, "F2")
+    pts = r.get_points("xyb")
+    assert len(pts) == 4 and all(abs(p[2]) < 1e-9 for p in pts)

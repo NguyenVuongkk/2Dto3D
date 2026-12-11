@@ -78,6 +78,9 @@ File này mở lại bằng phần mềm là dựng được 3D.
 | Lỗ thủng | `THR` |
 | Vát 45° | `VAT C…` (mặt sau thêm `BOT`) |
 
+Hốc nông bị hốc sâu hơn cắt ngang (vd hình tròn vắt qua mép hốc sâu) được vẽ lại **trọn hình tròn / trọn góc chữ
+nhật** cho dễ phay; phần vẽ thêm nằm trong hốc sâu nên khối sau gia công không đổi.
+
 Mỗi biên dạng là 1 nét kín. Cung và đường tròn là cung/tròn thật, kể cả khi file 3D chia chúng thành nhiều đoạn
 thẳng. Layer có thêm chữ `TRONG` khi hốc lớn nằm sát mép phôi (để không bị hiểu là phay viền ngoài).
 

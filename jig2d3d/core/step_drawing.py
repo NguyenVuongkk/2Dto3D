@@ -7,7 +7,7 @@ cung/tròn là cung/tròn thật (kể cả khi file 3D chia chúng thành nhi�
 Cách lấy hình:
   - viền phôi + lỗ thủng: gộp các lát cắt ngang ở giữa mọi khoảng cao độ;
   - hốc: các mặt phẳng ngang nằm giữa 2 mặt phôi. Lỗ nằm trong đáy hốc được lấp kín, trừ khi bên trong còn
-    phần cao bằng mặt phôi (đảo);
+    phần cao bằng mặt phôi (đảo). Biên bị hốc sâu hơn cắt ngang được vẽ lại trọn vẹn (complete_loop);
   - vát: mặt nghiêng 45°, nét vẽ là cạnh phía thành đứng.
 Chữ, đường dao V và mặt cong 3D không có trong bản vẽ xuất ra.
 """
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import ezdxf
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from .batch import safe_name, unique_names
@@ -188,6 +188,84 @@ def _merge(a, b):
         if u @ v > 0 and abs(u[0] * v[1] - u[1] * v[0]) < 1e-6 * np.linalg.norm(u) * np.linalg.norm(v):
             return ("L", a[1], b[2])
     return None
+
+
+# ------------------------------------------------------------------ dựng lại biên phay được
+def _mid(s):
+    if s[0] == "L":
+        return ((s[1][0] + s[2][0]) / 2, (s[1][1] + s[2][1]) / 2)
+    _, c, r, a0, sweep = s
+    return (c[0] + r * math.cos(a0 + sweep / 2), c[1] + r * math.sin(a0 + sweep / 2))
+
+
+def _line_cross(a, b):
+    """Giao điểm 2 đường thẳng kéo dài của 2 đoạn ('L', p0, p1); song song -> None."""
+    u, v = np.subtract(a[2], a[1]), np.subtract(b[2], b[1])
+    d = u[0] * v[1] - u[1] * v[0]
+    if abs(d) < 1e-6 * np.linalg.norm(u) * np.linalg.norm(v):
+        return None
+    w = np.subtract(b[1], a[1])
+    t = (w[0] * v[1] - w[1] * v[0]) / d
+    return (a[1][0] + t * u[0], a[1][1] + t * u[1])
+
+
+def complete_loop(loop: Loop, deeper) -> list:
+    """Biên hốc nông bị hốc sâu hơn cắt ngang -> vẽ lại trọn vẹn để dao phay được.
+
+    deeper: vùng (shapely) đằng nào cũng bị phay sâu hơn. Biên mới chỉ được khác biên cũ ở trong vùng đó,
+    nên khối sau phay không đổi. Trả về danh sách nét (1 hốc có thể tách thành nhiều đường tròn).
+    """
+    if deeper.is_empty or loop.segs[0][0] == "C":
+        return [loop]
+    old = loop.polygon()
+    allowed = deeper.buffer(0.03)
+    edge = deeper.boundary
+    # đoạn "thật" là đoạn không chạy dọc theo mép hốc sâu
+    real = [edge.distance(Point(_mid(s))) > FIT_TOL for s in loop.segs]
+    if all(real) or not any(real):
+        return [loop]
+
+    def same_cut(new) -> bool:
+        return new.is_valid and new.symmetric_difference(old).difference(allowed).area < 0.05
+
+    # 1) các cung thật đều là 1 phần của đường tròn trọn vẹn
+    circles: list = []
+    for s, keep in zip(loop.segs, real):
+        if keep and s[0] == "A" and not any(_same_circle(s, c) for c in circles):
+            if Point(s[1]).buffer(s[2], 64).difference(old).difference(allowed).area < 0.05:
+                circles.append(s)
+    if circles:
+        loops = [Loop([("C", s[1], s[2])]) for s in circles]
+        if same_cut(unary_union([lp.polygon() for lp in loops])):
+            return loops
+
+    # 2) thay từng đoạn chạy dọc hốc sâu bằng góc kéo dài (khôi phục góc vuông) hoặc 1 đoạn thẳng
+    k = real.index(True)
+    segs, flags = loop.segs[k:] + loop.segs[:k], real[k:] + real[:k]
+    i = 0
+    while i < len(segs):
+        if flags[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(segs) and not flags[j]:
+            j += 1
+        a, b = segs[i - 1], segs[j % len(segs)]
+        p, q = _end(a), _start(b)
+        options = []
+        if a[0] == "L" and b[0] == "L":
+            x = _line_cross(a, b)
+            if x is not None:
+                options.append([("L", p, x), ("L", x, q)])
+        options.append([("L", p, q)])
+        for new in options:
+            trial = Loop(segs[:i] + new + segs[j:])
+            if len(trial.points()) >= 3 and same_cut(trial.polygon()):
+                segs, flags = trial.segs, flags[:i] + [True] * len(new) + flags[j:]
+                j = i + len(new)
+                break
+        i = j
+    return [Loop(simplify_loop(segs))]
 
 
 # ------------------------------------------------------------------ đọc khối OCC
@@ -383,17 +461,6 @@ def read_drawing(solid, name: str) -> PartDrawing:
         else:
             skipped += 1
 
-    pockets: dict[tuple, list] = {}
-    for (side, depth), items in floors.items():
-        loops = pockets.setdefault((side, depth), [])
-        for outer, inner in items:
-            loops.append(outer)
-            for hole in inner:
-                area = hole.polygon().buffer(0.01)
-                # bên trong còn phần cao bằng mặt phôi -> đảo, giữ nét; không thì là hốc sâu hơn/bậc -> lấp
-                if any(area.contains(s.representative_point()) for s in skins[side]):
-                    loops.append(hole)
-
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     box = Bnd_Box()
@@ -408,6 +475,31 @@ def read_drawing(solid, name: str) -> PartDrawing:
             thr += inner
     if not outline:
         raise ValueError("File 3D không có khối nào.")
+
+    pockets: dict[tuple, list] = {}
+    cut: dict[tuple, list] = {}         # vùng bị phay của từng (mặt, độ sâu)
+    for (side, depth), items in floors.items():
+        loops = pockets.setdefault((side, depth), [])
+        for outer, inner in items:
+            loops.append(outer)
+            islands = []
+            for hole in inner:
+                area = hole.polygon().buffer(0.01)
+                # bên trong còn phần cao bằng mặt phôi -> đảo, giữ nét; không thì là hốc sâu hơn/bậc -> lấp
+                if any(area.contains(s.representative_point()) for s in skins[side]):
+                    loops.append(hole)
+                    islands.append(hole.polygon())
+            cut.setdefault((side, depth), []).append(outer.polygon().difference(unary_union(islands)))
+    through = [lp.polygon() for lp in thr]
+    for (side, depth), loops in pockets.items():
+        deeper = unary_union(through + [g for (s, d), gs in cut.items() if s == side and d > depth for g in gs])
+        done: list = []
+        for lp in loops:
+            for new in complete_loop(lp, deeper):
+                if not any(new.segs[0][0] == "C" == o.segs[0][0] and _same_circle(new.segs[0], o.segs[0])
+                           for o in done):
+                    done.append(new)
+        pockets[(side, depth)] = done
     pts = np.vstack([lp.points() for lp in outline])
     chains = {k: _join(v) for k, v in chamfers.items()}
     return PartDrawing(name, T, outline, thr, pockets, chains, skipped,
