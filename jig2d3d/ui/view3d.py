@@ -12,7 +12,8 @@ from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, den
 from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from . import theme
-from .nav3d import SWNavigator
+from .nav3d import SWNavigator, set_perspective, set_view
+from .viewbar import make_view_bar
 
 # danh sách vật liệu lấy từ core/materials.py (người dùng thêm/bớt trong Cài đặt → Vật liệu)
 MATERIALS = COLOR_MAP      # tên -> màu #RRGGBB
@@ -84,23 +85,21 @@ class View3D(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        self.tx = Bind()
+        self.plotter = QtInteractor(self)
+        lay.addWidget(make_view_bar(self.plotter, self.tx, zoom=1.3))
         bar = QtWidgets.QToolBar()
         bar.setIconSize(QtCore.QSize(16, 16))
         lay.addWidget(bar)
         bar2 = QtWidgets.QToolBar()
         bar2.setIconSize(QtCore.QSize(16, 16))
         lay.addWidget(bar2)
-        self.plotter = QtInteractor(self)
         lay.addWidget(self.plotter.interactor)
+        set_perspective(self.plotter.renderer.GetActiveCamera(), False)
         self.plotter.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
         self.plotter.enable_anti_aliasing("ssaa")
         self.plotter.add_axes(line_width=2, labels_off=False)
 
-        self.tx = Bind()
-        for text, fn in [("ISO", self.view_iso), ("Trên", self.view_top), ("Dưới", self.view_bottom),
-                         ("Trước", self.view_front), ("Phải", self.view_right)]:
-            self.tx.add(bar.addAction(text, fn).setText, text)
-        bar.addSeparator()
         self.act_section = bar.addAction("Mặt cắt")
         self.tx.add(self.act_section.setText, "Mặt cắt")
         self.act_section.setCheckable(True)
@@ -310,6 +309,7 @@ class View3D(QtWidgets.QWidget):
         if self.mesh is None:
             return
         cam = self.plotter.camera_position if keep_camera else None
+        scale, angle = self.plotter.camera.parallel_scale, self.plotter.camera.view_angle
         p = self.plotter
         p.clear_plane_widgets()
         p.clear()
@@ -334,8 +334,9 @@ class View3D(QtWidgets.QWidget):
         self._draw_marks()
         if cam is not None:
             p.camera_position = cam
+            p.camera.parallel_scale, p.camera.view_angle = scale, angle      # giữ cả cỡ hình đang xem
         else:
-            self.view_iso()
+            set_view(p)
 
     # ---------------------------------------------------------- mũi tên lỗi
     def show_marks(self, pts, cur=0):
@@ -378,32 +379,6 @@ class View3D(QtWidgets.QWidget):
             p.add_mesh(arrow, color="#ff2020" if cur else "#ff8a8a", name=name, pickable=False,
                        smooth_shading=True, render=False, reset_camera=False)
             self._mark_names.append(name)
-
-    # -------------------------------------------------------------- góc nhìn
-    def view_iso(self):
-        self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
-        self.plotter.reset_camera()
-        self.plotter.camera.zoom(1.35)
-
-    def _fit(self):
-        self.plotter.reset_camera()
-        self.plotter.camera.zoom(1.3)
-
-    def view_top(self):
-        self.plotter.view_xy()
-        self._fit()
-
-    def view_bottom(self):
-        self.plotter.view_vector((0, 0, -1), viewup=(0, 1, 0))
-        self._fit()
-
-    def view_front(self):
-        self.plotter.view_xz()
-        self._fit()
-
-    def view_right(self):
-        self.plotter.view_yz()
-        self._fit()
 
     def _toggle_measure(self, on):
         if on:

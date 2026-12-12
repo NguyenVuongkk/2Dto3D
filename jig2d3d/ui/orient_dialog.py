@@ -12,6 +12,7 @@ from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix,
 from ..i18n import tr
 from . import theme
 from .asm_panel import make_plotter, poly_and_edges
+from .viewbar import make_view_bar
 
 X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
 FACE_COLOR = (195, 200, 207)
@@ -97,6 +98,7 @@ class OrientDialog(QtWidgets.QDialog):
         views = QtWidgets.QHBoxLayout()
         left = QtWidgets.QVBoxLayout()
         self.plotter, self.nav = make_plotter(self, lambda: tuple(self.center))
+        left.addWidget(make_view_bar(self.plotter, zoom=0.75))
         left.addWidget(self.plotter.interactor, 1)
         left.addWidget(QtWidgets.QLabel(tr("Linh kiện 3D: bấm để chọn mặt, kéo để xoay")))
         views.addLayout(left, 3)

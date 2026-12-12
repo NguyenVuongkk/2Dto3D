@@ -7,6 +7,7 @@
                               lăn ra trước = thu nhỏ, lăn về sau = phóng to; có nút đảo chiều)
   Nhấp đúp chuột giữa / F   : vừa khít mô hình
   Phím mũi tên              : xoay 15° (Shift: 90°); Ctrl + mũi tên: dịch
+Mặc định chiếu vuông góc (không phối cảnh); phối cảnh chỉ bật khi người dùng chọn.
 Chuột trái dành cho chọn điểm / đo / mặt cắt, không xoay.
 
 Phần tính toán camera là hàm thuần (numpy) để dễ kiểm tra; lớp SWNavigator nối với sự kiện Qt.
@@ -20,6 +21,46 @@ import numpy as np
 ROT_DEG_PER_PX = 0.4
 WHEEL_STEP = 1.18          # hệ số phóng cho mỗi nấc con lăn
 DRAG_ZOOM_PER_PX = 0.008   # Shift + kéo: e^(0.008 * px) cho mỗi px
+
+
+VIEW_ANGLE = 30.0          # góc mở của camera khi bật phối cảnh (mặc định của VTK)
+
+# hướng nhìn: (vector từ tâm mô hình tới camera, hướng lên trên màn hình)
+VIEWS = {
+    "TOP": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+    "BOTTOM": ((0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
+    "FRONT": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+    "BACK": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "LEFT": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "RIGHT": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "ISO": ((0.45, -1.0, 1.1), (0.0, 0.0, 1.0)),
+}
+DEFAULT_VIEW = "TOP"
+
+
+def set_view(plotter, key: str = DEFAULT_VIEW, zoom: float = 1.3):
+    """Quay camera về 1 hướng nhìn trong VIEWS và phóng vừa mô hình (giữ nguyên phép chiếu đang chọn)."""
+    vector, up = VIEWS[key]
+    cam = plotter.renderer.GetActiveCamera()
+    cam.SetViewAngle(VIEW_ANGLE)        # zoom ở chế độ phối cảnh làm hẹp góc mở, không để cộng dồn
+    plotter.view_vector(vector, viewup=up)
+    plotter.reset_camera()
+    cam.Zoom(zoom)
+    plotter.render()
+
+
+def set_perspective(cam, on: bool):
+    """Đổi giữa chiếu vuông góc và phối cảnh, giữ nguyên cỡ mô hình trên màn hình."""
+    if bool(on) != bool(cam.GetParallelProjection()):
+        return                          # đang đúng chế độ rồi
+    half = math.tan(math.radians(cam.GetViewAngle()) / 2)
+    if on:
+        fp = np.array(cam.GetFocalPoint())
+        back = _unit(np.array(cam.GetPosition()) - fp)
+        cam.SetPosition(*(fp + back * cam.GetParallelScale() / half))
+    else:
+        cam.SetParallelScale(cam.GetDistance() * half)
+    cam.SetParallelProjection(not on)
 
 
 def _unit(v):
@@ -72,6 +113,16 @@ def zoom_about(pos, fp, point, factor):
     pos, fp, point = (np.asarray(x, float) for x in (pos, fp, point))
     s = 1.0 / factor
     return point + (pos - point) * s, point + (fp - point) * s
+
+
+def zoom_parallel(pos, fp, point, factor):
+    """Như zoom_about cho chiếu vuông góc: camera chỉ trượt ngang, giữ nguyên khoảng cách tới mô hình
+    (cỡ hình do parallel scale quyết định, người gọi chia nó cho factor)."""
+    pos, fp = np.asarray(pos, float), np.asarray(fp, float)
+    _, new_fp = zoom_about(pos, fp, point, factor)
+    dop = _unit(fp - pos)
+    new_fp = new_fp - dop * np.dot(new_fp - fp, dop)
+    return new_fp - (fp - pos), new_fp
 
 
 def wheel_factor(delta, reverse=False):
@@ -146,13 +197,20 @@ class SWNavigator(QtCore.QObject if QtCore else object):
     def do_pan(self, dx, dy):
         pos, fp, up = self._state()
         dist = abs(np.dot(self._pivot() - pos, _unit(fp - pos))) or float(np.linalg.norm(fp - pos))
-        npos, nfp = pan(pos, fp, up, dx, dy, dist, self.cam.GetViewAngle(), self.widget.height())
+        angle = self.cam.GetViewAngle()
+        if self.cam.GetParallelProjection():        # bề cao khung nhìn = 2 x parallel scale, không theo khoảng cách
+            dist = self.cam.GetParallelScale() / math.tan(math.radians(angle) / 2)
+        npos, nfp = pan(pos, fp, up, dx, dy, dist, angle, self.widget.height())
         self._apply(npos, nfp)
 
     def do_zoom(self, factor, at=None):
         pos, fp, up = self._state()
         point = self._pivot() if at is None else self._world_under(at[0], at[1], self._pivot())
-        npos, nfp = zoom_about(pos, fp, point, factor)
+        if self.cam.GetParallelProjection():
+            npos, nfp = zoom_parallel(pos, fp, point, factor)
+            self.cam.SetParallelScale(self.cam.GetParallelScale() / factor)
+        else:
+            npos, nfp = zoom_about(pos, fp, point, factor)
         self._apply(npos, nfp)
 
     # --- sự kiện Qt

@@ -11,6 +11,8 @@ from ..core.assembly import Assembly, explode_offsets, reset_positions, save_pos
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import theme
+from .nav3d import set_view
+from .viewbar import make_view_bar
 from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
@@ -43,35 +45,13 @@ def make_plotter(parent, center):
     """Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks (tôn trọng tuỳ chọn đảo chiều lăn)."""
     from pyvistaqt import QtInteractor
     from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
-    from .nav3d import SWNavigator
+    from .nav3d import SWNavigator, set_perspective
     pl = QtInteractor(parent)
     pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
     pl.add_axes(line_width=2)
+    set_perspective(pl.renderer.GetActiveCamera(), False)
     pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
     return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
-
-
-def view_front_face(pl):
-    """Nhìn thẳng vào mặt trước (mặt F, mặt trên của tấm)."""
-    pl.view_xy()
-    pl.reset_camera()
-    pl.camera.zoom(1.2)
-    pl.render()
-
-
-def view_iso(pl):
-    pl.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
-    pl.reset_camera()
-    pl.render()
-
-
-def add_view_buttons(row: QtWidgets.QHBoxLayout, pl):
-    """Nút đổi góc nhìn cho các khung 3D xem trước."""
-    for text, fn in ((tr("Mặt trước"), view_front_face), ("ISO", view_iso)):
-        b = QtWidgets.QPushButton(text)
-        b.setAutoDefault(False)         # Enter trong ô nhập không được bấm nhầm
-        b.clicked.connect(lambda _=False, fn=fn: fn(pl))
-        row.addWidget(b)
 
 
 CHROME_COMBO = 44     # lề + nút thả xuống của ô chọn trong bảng (theme.py: padding 6 + 18, viền 2)
@@ -295,6 +275,7 @@ class AssemblyView(QtWidgets.QWidget):
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         self.plotter, self.nav = make_plotter(self, self._center)
+        v.addWidget(make_view_bar(self.plotter))
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
         self._active_hit: tuple[str, str] | None = None
@@ -320,7 +301,6 @@ class AssemblyView(QtWidgets.QWidget):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
         row2.addStretch(1)
-        add_view_buttons(row2, self.plotter)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
         pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
         self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
@@ -341,8 +321,7 @@ class AssemblyView(QtWidgets.QWidget):
         saved = QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_explode", round(DEFAULT_EXPLODE * 100))
         self.sl.setValue(int(saved))
         self.place()
-        self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
-        self.plotter.reset_camera()
+        set_view(self.plotter, zoom=1.2)
 
     def _center(self):
         if not self.asm.parts:

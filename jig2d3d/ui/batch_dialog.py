@@ -15,9 +15,10 @@ from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
 from ..i18n import tr
 from . import theme
-from .asm_panel import (AssemblyEditor, AssemblyView, MaterialBox, add_view_buttons, make_plotter,
-                        poly_and_edges)
+from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
+from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
+from .viewbar import make_view_bar
 
 THUMB = (320, 240)      # ảnh dựng cho mỗi linh kiện
 CARD = (150, 112)       # ảnh nhỏ trên thẻ
@@ -126,6 +127,7 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
         return
     try:
         pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
+        set_perspective(pl.renderer.GetActiveCamera(), False)
         for b in items:
             if b.verts is None:
                 continue
@@ -136,9 +138,7 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
                 pl.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25, ambient=0.15,
                             show_scalar_bar=False)
                 pl.add_mesh(edges, color="#111111", line_width=2)
-                pl.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
-                pl.reset_camera()
-                pl.camera.zoom(1.3)
+                set_view(pl)
                 img = np.ascontiguousarray(pl.screenshot(return_img=True)[..., :3])
                 h, w = img.shape[:2]
                 b.image = QtGui.QImage(img.data, w, h, 3 * w, QtGui.QImage.Format_RGB888).copy()
@@ -257,13 +257,9 @@ class PartDialog(QtWidgets.QDialog):
             self.plotter.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25,
                                   ambient=0.15, show_scalar_bar=False)
             self.plotter.add_mesh(edges, color="#111111", line_width=1.5)
-            self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
-            self.plotter.reset_camera()
+            v.addWidget(make_view_bar(self.plotter))
             v.addWidget(self.plotter.interactor, 1)
-            views = QtWidgets.QHBoxLayout()
-            views.addStretch(1)
-            add_view_buttons(views, self.plotter)
-            v.addLayout(views)
+            set_view(self.plotter, zoom=1.2)
 
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel(tr("Tên file STEP (không gồm .step)")))

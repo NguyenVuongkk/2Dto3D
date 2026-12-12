@@ -292,3 +292,25 @@ def test_i18n_complete_coverage():
         assert not re.search("[ạảấầẩậắằẳặẹẻẽếềểễệịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ]", out), out
     finally:
         i18n.set_lang("vi")
+
+
+def test_parallel_projection_and_six_views():
+    """Chiếu vuông góc: 6 hướng nhìn thẳng tuyệt đối; đổi phối cảnh và phóng to giữ đúng khung hình."""
+    from vtkmodules.vtkRenderingCore import vtkCamera
+
+    from jig2d3d.ui import nav3d
+
+    for key, (vector, up) in nav3d.VIEWS.items():
+        if key != "ISO":
+            assert sorted(map(abs, vector)) == [0, 0, 1] and np.dot(vector, up) == 0
+    cam = vtkCamera()
+    cam.SetPosition(0, 0, 100)
+    nav3d.set_perspective(cam, False)
+    half = np.tan(np.radians(cam.GetViewAngle()) / 2)
+    assert cam.GetParallelProjection() and cam.GetParallelScale() == pytest.approx(100 * half)
+    cam.SetParallelScale(50)
+    nav3d.set_perspective(cam, True)
+    assert not cam.GetParallelProjection() and cam.GetDistance() == pytest.approx(50 / half)
+    # phóng 2 lần quanh điểm (10, 0): điểm đó đứng yên trên màn hình, camera không tiến vào mô hình
+    pos, fp = nav3d.zoom_parallel((0, 0, 100), (0, 0, 0), (10, 0, 5), 2.0)
+    assert np.allclose(fp, (5, 0, 0)) and np.allclose(pos, (5, 0, 100))
