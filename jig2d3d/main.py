@@ -93,6 +93,10 @@ def main():
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     setup_logging()
+    # pythonw.exe (chạy không bảng đen) để stdout/stderr là None → gán tạm để thư viện in chữ không bị lỗi
+    for nm in ("stdout", "stderr"):
+        if getattr(sys, nm) is None:
+            setattr(sys, nm, open(os.devnull, "w"))
     from PySide6 import QtGui, QtWidgets
     from jig2d3d.ui.main_window import MainWindow
     from jig2d3d.ui.theme import apply_theme

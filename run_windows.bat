@@ -6,4 +6,10 @@ if not exist .venv (
   .venv\Scripts\python -m pip install --upgrade pip
   .venv\Scripts\pip install -r requirements.txt
 )
-.venv\Scripts\python run.py %*
+if /i "%~1"=="--debug" (
+  REM Chế độ gỡ lỗi: giữ bảng đen để xem thông báo
+  .venv\Scripts\python run.py %2 %3 %4
+) else (
+  REM Chạy không hiện bảng đen
+  start "" .venv\Scripts\pythonw.exe run.py %*
+)
