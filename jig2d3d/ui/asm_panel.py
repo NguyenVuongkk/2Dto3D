@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import re
 import traceback
 
 import numpy as np
@@ -18,7 +17,8 @@ from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
-from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf, part_code, total_mass_text
+from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
+                      total_mass_text)
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
 
@@ -135,6 +135,7 @@ class PartTable(QtWidgets.QTableWidget):
     moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
+    resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
 
     def __init__(self, asm: Assembly):
         # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
@@ -142,10 +143,12 @@ class PartTable(QtWidgets.QTableWidget):
         for q in asm.parts:
             groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
                                q.alias), []).append(q)
-        self.groups = sorted(groups.values(), key=lambda g: -g[0].z1)      # trên xuống dưới
+        self.groups = list(groups.values())
         super().__init__(0, len(HEADERS))
         self.asm = asm
-        self._sort: tuple[int, bool] | None = None                # (cột, giảm dần) người dùng đang sắp
+        col_down = asm.sort
+        self._sort = col_down if col_down and 0 <= col_down[0] < len(HEADERS) else None
+        self._order_groups()
         self.setHorizontalHeaderLabels([tr(t) for t in HEADERS])
         self.verticalHeader().setVisible(False)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -158,6 +161,7 @@ class PartTable(QtWidgets.QTableWidget):
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self._fill()
         self._fit_columns()
+        self._show_sort()
         hh.setSectionsClickable(True)
         hh.setToolTip(tr("Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều"))
         hh.sectionClicked.connect(self.sort_by)
@@ -170,6 +174,7 @@ class PartTable(QtWidgets.QTableWidget):
         self.setRowCount(0)
         self.setRowCount(len(self.groups))
         self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
+        self.asm.order = [q for g in self.groups for q in g]     # bảng PDF đi theo thứ tự này
         self.rows: list[tuple] = []
         self.colors: list[PaletteButton] = []
         self.aliases: list[QtWidgets.QLineEdit] = []
@@ -208,10 +213,22 @@ class PartTable(QtWidgets.QTableWidget):
     def sort_by(self, col: int):
         """Sắp theo cột vừa bấm; bấm lại cột đó thì đảo chiều."""
         down = self._sort is not None and self._sort[0] == col and not self._sort[1]
-        self._sort = (col, down)
+        self._sort = self.asm.sort = (col, down)
+        current = self.parts[self.currentRow()] if self.currentRow() >= 0 else None
+        self._order_groups()
+        self._fill()
+        self._show_sort()
+        if current is not None:
+            self.selectRow(self.parts.index(current))
+        self.resorted.emit()
 
-        def natural(text: str):
-            return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text.casefold())]
+    def _order_groups(self):
+        """Thứ tự dòng: mặc định mã KTD trước; đang sắp theo cột thì các dòng bằng nhau giữ thứ tự mặc định.
+        Sắp theo cột tên linh kiện thì mã KTD vẫn đứng trên ở cả hai chiều."""
+        self.groups.sort(key=lambda g: default_key(g[0]))
+        if self._sort is None:
+            return
+        col, down = self._sort
 
         def key(grp):
             p = grp[0]
@@ -227,14 +244,17 @@ class PartTable(QtWidgets.QTableWidget):
                 lambda: sum(q.mass_g for q in grp),
             )[col]()
 
-        current = self.parts[self.currentRow()] if self.currentRow() >= 0 else None
         self.groups.sort(key=key, reverse=down)
-        self._fill()
+        if col == 0:
+            self.groups.sort(key=lambda g: not is_priority(g[0]))
+
+    def _show_sort(self):
+        if self._sort is None:
+            return
+        col, down = self._sort
         hh = self.horizontalHeader()
         hh.setSortIndicatorShown(True)
         hh.setSortIndicator(col, QtCore.Qt.DescendingOrder if down else QtCore.Qt.AscendingOrder)
-        if current is not None:
-            self.selectRow(self.parts.index(current))
 
     def _check_changed(self, it):
         """Tích / bỏ tích ở cột tên: áp cho cả nhóm giống nhau, hình 3D đổi theo."""
@@ -531,6 +551,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.table.moved.connect(self._moved)
         self.table.picked.connect(view.select)
         self.table.shown_changed.connect(self._shown_changed)
+        self.table.resorted.connect(self._material_changed)
         v.addWidget(self.table, 3)
         reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
         reset.clicked.connect(self._reset)

@@ -58,6 +58,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bảng lắp ghép (và PDF) đổi theo, và ngược lại. Thẻ
   được ghép với linh kiện lắp ghép theo tên block / mã bản vẽ, tên không khớp thì so hình.
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
+- **Thứ tự linh kiện**: mặc định mã có chữ **KTD** đứng trước (theo số -01, -02…), các linh kiện khác ở cuối;
+  bấm tiêu đề cột để sắp lại. Bảng trong PDF đi đúng thứ tự đang hiện, thứ tự đã sắp được nhớ theo file DXF.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
   và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi tên thay thế,
   không có thì ghi mã bản vẽ.

@@ -8,6 +8,7 @@ nên giữ được tiếng Việt / 中文 và sắc nét khi phóng to.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 from PySide6 import QtCore, QtGui
@@ -22,6 +23,7 @@ QUALITY = 2                 # hình trong PDF nét gấp mấy lần khung trên
 EDGE_WIDTH = 2              # bề dày nét cạnh, tính theo khung RENDER
 VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
+PRIORITY_CODE = "KTD"       # linh kiện có chữ này trong tên đứng trước trong bảng
 ROW_H = 58                  # chiều cao 1 dòng bảng thông số
 ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy ít nhất chừng này (theo khung RENDER)
 MAX_ROWS_BELOW = 8          # tối đa chừng này dòng linh kiện thì bảng ở dưới hình; nhiều hơn -> bảng bên phải
@@ -144,6 +146,20 @@ def drawing_code(p) -> str:
     return (p.named or p.bn).code or p.block
 
 
+def natural(text: str) -> list:
+    """Khoá so sánh chữ lẫn số: '-2' đứng trước '-10', không phân biệt hoa/thường."""
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text.casefold())]
+
+
+def is_priority(p) -> bool:
+    return PRIORITY_CODE.casefold() in p.block.casefold()
+
+
+def default_key(p) -> tuple:
+    """Thứ tự mặc định của bảng: mã KTD trước (theo số), rồi tới các linh kiện còn lại."""
+    return (not is_priority(p), natural(drawing_code(p)), natural(p.block), natural(p.alias))
+
+
 def part_code(p) -> str:
     """Chữ ghi ở chú thích trên hình: tên thay thế người dùng đặt; không có thì mã bản vẽ."""
     return p.alias or drawing_code(p)
@@ -182,7 +198,8 @@ def bom_rows(asm: Assembly) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, tên, kích thước, vật liệu) gộp lại,
     trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
     groups: dict[tuple, list] = {}
-    for p in sorted(asm.parts, key=lambda p: (drawing_code(p), p.alias)):
+    rank = {id(p): i for i, p in enumerate(asm.order)}          # theo bảng trên màn hình nếu đã có
+    for p in sorted(sorted(asm.parts, key=default_key), key=lambda p: rank.get(id(p), len(rank))):
         groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, ((code, name, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):

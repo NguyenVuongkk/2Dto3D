@@ -165,3 +165,41 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
     box.setCurrentIndex(box.findData(""))              # đổi ở bảng -> thẻ đổi theo
     assert card.b.material == ""
     dlg.done(0)
+
+
+def test_ktd_codes_first_and_pdf_follows_table(tmp_path):
+    """Mặc định mã KTD đứng trước theo số; PDF đi theo thứ tự bảng; thứ tự đã sắp được nhớ theo file DXF."""
+    from jig2d3d.core.assembly import build_assembly, save_positions
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import PartTable
+    from jig2d3d.ui.asm_pdf import bom_rows
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    names = ["CHANCAOSU_Duoi2_0", "CHOT3X15_Chot_6", "KTD1-10_Duoi1_0", "KTD1-01_Base", "KTD1-02_Tren1_0"]
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (900, 0), (900, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    for i, n in enumerate(names):
+        b = doc.blocks.new(n)
+        w = 20 + 5 * i
+        b.add_lwpolyline([(0, 0), (w, 0), (w, 30), (0, 30)], close=True, dxfattribs={"layer": "PHOI 5"})
+        m.add_blockref(n, (10 + 100 * i, 10))
+    p = tmp_path / "o.dxf"
+    doc.saveas(p)
+    asm = build_assembly(JigModel(str(p)))
+
+    def codes():
+        return [r[1] for r in bom_rows(asm)[:-1]]
+
+    want = ["KTD1-01", "KTD1-02", "KTD1-10", "CHANCAOSU", "CHOT3X15"]
+    assert codes() == want
+    t = PartTable(asm)
+    assert [q.named.code for q in t.parts] == want
+    t.sort_by(0)                                              # cột tên: KTD vẫn ở trên
+    assert [q.named.code for q in t.parts] == want
+    t.sort_by(0)
+    flipped = ["KTD1-10", "KTD1-02", "KTD1-01", "CHOT3X15", "CHANCAOSU"]
+    assert [q.named.code for q in t.parts] == flipped and codes() == flipped
+    save_positions(asm)
+    again = build_assembly(JigModel(str(p)))
+    assert again.sort == (0, True)
+    assert [q.named.code for q in PartTable(again).parts] == flipped

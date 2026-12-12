@@ -123,6 +123,8 @@ class Assembly:
     read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
     source: str = ""                                          # đường dẫn DXF
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
+    sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
+    order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
 
     @property
     def errors(self):
@@ -416,6 +418,8 @@ def save_positions(asm: Assembly):
             entry["alias"] = p.alias
         if entry:
             data[key] = entry
+    if asm.sort:
+        data["_sort"] = list(asm.sort)
     path = positions_path(asm)
     if data:
         with open(path, "w", encoding="utf-8") as f:
@@ -431,6 +435,9 @@ def load_positions(asm: Assembly):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+        if "_sort" in data:
+            col, down = data["_sort"]
+            asm.sort = (int(col), bool(down))
         for key, p in _part_keys(asm):
             if key in data:
                 d = data[key]
