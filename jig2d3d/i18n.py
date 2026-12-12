@@ -238,6 +238,8 @@ ZH = {
     "Có {n} linh kiện còn lỗi.": "有 {n} 个零件仍有错误。",
     "Không có linh kiện nào còn lỗi.": "没有零件存在错误。",
     "Xuất STEP": "导出 STEP",
+    "DWG → DXF": "DWG → DXF",
+    "Mở công cụ tự động chuyển DWG sang DXF bằng AutoCAD": "打开 AutoCAD 自动 DWG 转 DXF 工具",
     "Xuất:": "导出范围：",
     "Chỉ bản lắp ráp": "仅装配体",
     "Chỉ linh kiện đã tích chọn": "仅已勾选的零件",

@@ -2,6 +2,12 @@
 
 Phần mềm Windows đọc bản vẽ jig SMT (DXF), tự nhận dạng độ sâu theo tên layer, kiểm tra lỗi bản vẽ và dựng mô hình 3D sau gia công.
 
+## Tự động chuyển DWG → DXF (Windows, cần AutoCAD)
+Mở Jig2D3D thì công cụ này tự chạy (cửa sổ thu nhỏ trên thanh tác vụ); nút **DWG → DXF** đưa cửa sổ lên.
+Mọi file `.dwg` trong thư mục đầu vào (mặc định `Desktop\DON MOI`) được chuyển sang `.dxf` ở thư mục đầu ra, file gốc
+không bị sửa; xoá file `.dwg` thì file `.dxf` tương ứng vào Thùng rác. Đóng Jig2D3D công cụ vẫn chạy tiếp cho tới khi
+đóng cửa sổ của nó.
+
 ## Tải về (không cần cài Python)
 Bản mới nhất (link cố định, không cần đăng nhập):
 https://github.com/NguyenVuongkk/2Dto3D/releases/latest/download/Jig2D3D-windows.zip

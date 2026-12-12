@@ -221,6 +221,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
         tb.addSeparator()
+        self.act_dwg = tb.addAction(load_icon("reload"), "", self.open_dwgdxf)
+        self.tx.add(self.act_dwg.setText, "DWG → DXF")
+        self.tx.add(self.act_dwg.setToolTip, "Mở công cụ tự động chuyển DWG sang DXF bằng AutoCAD")
+        tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
         self.tx.add(self.act_settings.setToolTip, "Cài đặt quy tắc đặt tên layer, tên block và danh sách vật liệu")
@@ -1009,6 +1013,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if job.fail:
             self.show_name_check(msg, model=base)
         return msg.splitlines()[0]
+
+    def open_dwgdxf(self):
+        from .. import dwgdxf
+        try:
+            if not dwgdxf.show_window():
+                dwgdxf.launch()
+        except Exception as e:
+            traceback.print_exc()
+            QtWidgets.QMessageBox.warning(self, APP, str(e))
 
     # ============================================================ bảng layer
     def _fill_table(self):

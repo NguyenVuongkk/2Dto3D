@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from concurrent.futures import ThreadPoolExecutor
 import math
+import os
 import pathlib
 import re
 
@@ -329,3 +330,13 @@ def test_asm_part_files_one_file_per_distinct_part():
     parts[0].block, parts[3].block = "JIG01_BASE", "JIG01_Tren1"
     assert [name for _, name in asm_part_files(parts)] == ["JIG01_BASE", "CHOT", "JIG01_Tren1"]
 
+
+def test_dwgdxf_launch_command(monkeypatch):
+    """Công cụ DWG -> DXF mở thành tiến trình riêng: mã nguồn dùng -m, bản .exe dùng cờ --dwgdxf."""
+    import sys
+
+    dwgdxf = pytest.importorskip("jig2d3d.dwgdxf", reason="cần Windows", exc_type=ImportError)
+    args, cwd = dwgdxf.command(minimized=True)
+    assert args[1:] == ["-m", "jig2d3d.dwgdxf", "--minimized"] and os.path.isdir(os.path.join(cwd, "jig2d3d"))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert dwgdxf.command()[0][1:] == ["--dwgdxf"]

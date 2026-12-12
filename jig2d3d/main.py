@@ -92,6 +92,10 @@ def main():
     os.environ.setdefault("QT_API", "pyside6")
     if "--selftest" in sys.argv:
         sys.exit(selftest())
+    if "--dwgdxf" in sys.argv:                  # tiến trình riêng của công cụ DWG -> DXF
+        from jig2d3d import dwgdxf
+        dwgdxf.main("--minimized" in sys.argv)
+        return
     setup_logging()
     # pythonw.exe (chạy không bảng đen) để stdout/stderr là None → gán tạm để thư viện in chữ không bị lỗi
     for nm in ("stdout", "stderr"):
@@ -113,6 +117,12 @@ def main():
     sys.excepthook = _excepthook
     w = MainWindow()
     w.show()
+    if sys.platform == "win32":                 # DWG -> DXF tự chạy (thu nhỏ) cùng phần mềm
+        try:
+            from jig2d3d import dwgdxf
+            dwgdxf.launch(minimized=True)
+        except Exception:
+            logging.getLogger("jig2d3d").exception("Không mở được công cụ DWG → DXF")
     for a in sys.argv[1:]:
         if a.lower().endswith(".dxf") and os.path.exists(a):
             w.open_file(a)
