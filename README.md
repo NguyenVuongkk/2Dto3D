@@ -53,8 +53,14 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   trên thanh công cụ rồi chọn file.
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
   vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
-- **Màu từng linh kiện**: ô màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) gồm
-  **Tự động** và 9 màu cơ bản AutoCAD (1–9). Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
+- **Màu từng linh kiện**: nút màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) mở
+  bảng **30 màu** kèm mục **Tự động**. Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
+- **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
+- **Tên thay thế** (cột thứ 2 bảng lắp ghép): tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống thì dùng
+  tên mặc định.
+- **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
+- **Sắp xếp bảng lắp ghép**: bấm tiêu đề cột, bấm lần nữa để đảo chiều.
+- **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.
 - Ổn thì chọn phạm vi ở ô **Xuất** rồi bấm **Xuất STEP**, chọn thư mục:
   - **Chỉ bản lắp ráp** (mặc định khi có khung `lapghep`): 1 file STEP lắp ráp, gồm các linh kiện đang tích trong bảng lắp ghép.
   - **Chỉ linh kiện đã tích chọn**: mỗi linh kiện ra 1 file `.step` riêng (theo ô tích trên thẻ; bản vẽ chỉ có khung lắp
@@ -194,6 +200,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |
 | Vát cạnh mặt sau | `VAT C1 BOT` hoặc `BOT VAT C1` | Như trên, ở mặt sau | |
+| Vát bằng dao khác | `VAT V60 C1` (kèm được `BOT`, `0.5+C1`, `DAO VAT`) | Dao mũi 60°: mặt vát nghiêng 30° so với thành đứng, sâu C, rộng C×tan30° (C1 → rộng 0.577). Không ghi `V…` = dao 90° (vát 45°) | Như VAT |
 | | `VAT 2.0+C1 BOT` hoặc `BOT VAT 2.0+C1` | Mép vát sâu 2.0 tính từ mặt sau | |
 | Đảo / chốt | `DAO` | Đảo giữ lại (không vát) | Trùng biên đảo |
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |

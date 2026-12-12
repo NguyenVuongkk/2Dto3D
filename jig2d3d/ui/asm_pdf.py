@@ -13,6 +13,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui
 
 from ..core.assembly import Assembly, explode_offsets
+from ..core.materials import material_label
 from ..i18n import tr
 from .view3d import fmt_mass
 
@@ -139,8 +140,8 @@ def layout_labels(anchors, top: float, bottom: float, row_h: float):
 
 
 def part_code(p) -> str:
-    """Mã bản vẽ = tên block bỏ phần đuôi quy định vị trí lắp và khoảng cách."""
-    return (p.named or p.bn).code or p.block
+    """Tên thay thế người dùng đặt; không có thì mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và khoảng cách."""
+    return p.alias or (p.named or p.bn).code or p.block
 
 
 def _mm(v: float) -> str:
@@ -174,9 +175,9 @@ def bom_rows(asm: Assembly) -> list[list[str]]:
         groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, ((code, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
-        rows.append([str(n), code, x, y, z, tr(material), str(len(parts)),
+        rows.append([str(n), code, x, y, z, material_label(material), str(len(parts)),
                      fmt_mass(sum(p.mass_g for p in parts))])
-    materials = ", ".join(dict.fromkeys(tr(p.material) for p in asm.parts))
+    materials = ", ".join(dict.fromkeys(material_label(p.material) for p in asm.parts))
     rows.append(["", tr("Tổng thể cả bộ"), *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
                  fmt_mass(asm.mass_g)])
     return rows

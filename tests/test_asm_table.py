@@ -34,7 +34,7 @@ def test_part_table_shows_full_codes(tmp_path):
     for r, part in enumerate(t.parts):
         assert t.columnWidth(0) >= fm.horizontalAdvance(part.block)        # không bị cắt thành "…"
     assert not t.horizontalScrollBar().isVisible()
-    assert t.columnWidth(3) < 70 and t.columnWidth(4) < 100                # Cấp, Khe thu gọn
+    assert t.columnWidth(4) < 70 and t.columnWidth(5) < 100                # Cấp, Khe thu gọn
 
 
 def test_part_table_groups_same_parts(tmp_path):
@@ -58,7 +58,7 @@ def test_part_table_groups_same_parts(tmp_path):
     asm = build_assembly(JigModel(str(p)))
     t = PartTable(asm)
     assert t.rowCount() == 2
-    qty = {t.item(r, 0).text(): t.item(r, 1).text() for r in range(2)}
+    qty = {t.item(r, 0).text(): t.item(r, 2).text() for r in range(2)}
     assert qty["NAM5x2_Duoi1_0.6"] == "4" and qty["BASE_10"] == "1"
 
 
@@ -86,3 +86,30 @@ def test_part_table_check_hides_group(tmp_path):
     full = asm.mass_g
     t.item(0, 0).setCheckState(QtCore.Qt.Unchecked)
     assert hits and len(asm.only_shown().parts) == 1 and asm.only_shown().mass_g < full
+
+
+def test_part_table_sort_by_header(tmp_path):
+    """Bấm tiêu đề cột: sắp dòng theo cột đó (ô chọn đi theo dòng), bấm lại thì đảo chiều."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import C_MASS, PartTable
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = ezdxf.new()
+    for n, w in (("P10_BASE", 80), ("P2_Tren1_0", 30)):
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("P10_BASE", (10, 10))
+    m.add_blockref("P2_Tren1_0", (150, 10))
+    p = tmp_path / "s.dxf"
+    doc.saveas(p)
+    t = PartTable(build_assembly(JigModel(str(p))))
+    names = lambda: [t.item(r, 0).text() for r in range(t.rowCount())]
+    t.sort_by(0)
+    assert names() == ["P2_Tren1_0", "P10_BASE"]          # số trong tên so theo giá trị
+    assert t.rows[0][0].currentData() == "TREN"
+    t.sort_by(0)
+    assert names() == ["P10_BASE", "P2_Tren1_0"]
+    t.sort_by(C_MASS)
+    assert names() == ["P2_Tren1_0", "P10_BASE"]

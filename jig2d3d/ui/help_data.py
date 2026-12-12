@@ -64,10 +64,12 @@ LAYER_RULES: list[LayerRuleDoc] = [
     LayerRuleDoc("VAT",
                  ("VAT C<cỡ> · VAT <sâu mép>+C<cỡ> · … BOT", "VAT C<尺寸> · VAT <边缘深>+C<尺寸> · … BOT"),
                  ("Vát 45° cạnh C tại mép phay; nét vát phải trùng mép phay. Số trước `+C` là độ sâu của mép vát; "
-                  "thêm BOT là vát mặt sau.",
-                  "在铣削边缘倒 45° 角 C；倒角线必须与铣削边缘重合。`+C` 前的数字是倒角边缘的深度；加 BOT 表示背面倒角。"),
-                 "VAT C1 · VAT 0.5+C1 · VAT C1 BOT",
-                 ("VAT C1", "VAT 0.5+C1", "VAT C1 BOT", "BOT VAT C1")),
+                  "thêm BOT là vát mặt sau; thêm V<góc> là dao khác (V60: mặt vát nghiêng 30° so với thành, "
+                  "C là độ sâu vát).",
+                  "在铣削边缘倒 45° 角 C；倒角线必须与铣削边缘重合。`+C` 前的数字是倒角边缘的深度；加 BOT 表示背面倒角；"
+                  "加 V<角度> 表示其他刀具（V60：倒角面与侧壁成 30°，C 为倒角深度）。"),
+                 "VAT C1 · VAT 0.5+C1 · VAT C1 BOT · VAT V60 C1",
+                 ("VAT C1", "VAT 0.5+C1", "VAT C1 BOT", "BOT VAT C1", "VAT V60 C1")),
     LayerRuleDoc("VTOOL",
                  ("V<góc> sau <sâu> · BOT V<góc> sau <sâu>", "V<角度> sau <深度> · BOT V<角度> sau <深度>"),
                  ("Đường tâm dao vát V (góc dao 90° / 120°…), mũi dao sâu <sâu> mm; BOT là mặt sau.",

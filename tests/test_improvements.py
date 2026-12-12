@@ -324,7 +324,7 @@ def test_asm_part_files_one_file_per_distinct_part():
     from jig2d3d.core.batch import asm_part_files
 
     def part(code, t, vol):
-        return SimpleNamespace(named=SimpleNamespace(code=code), bn=None, block=code, T=t, volume=vol, color=0)
+        return SimpleNamespace(named=SimpleNamespace(code=code), bn=None, block=code, T=t, volume=vol, color="")
 
     parts = [part("JIG01", 5, 1000), part("JIG01", 5, 1000.2), part("CHOT", 8, 50), part("JIG01", 6, 1200)]
     parts[0].block, parts[3].block = "JIG01_BASE", "JIG01_Tren1"
@@ -343,11 +343,12 @@ def test_dwgdxf_launch_command(monkeypatch):
 
 
 def test_part_color_written_to_step(tmp_path):
-    """Màu chọn cho linh kiện (ACI 1–9) ghi vào file STEP; 0 = tự động, không ghi màu."""
+    """Màu chọn cho linh kiện (bảng 30 màu) ghi vào file STEP; rỗng = tự động, không ghi màu."""
     from jig2d3d.core.batch import export_part_step
     from jig2d3d.core.part_colors import PART_COLORS, part_rgb
 
-    assert list(PART_COLORS) == list(range(1, 10)) and part_rgb(0) is None and part_rgb(1) == (255, 0, 0)
+    assert 20 <= len(set(PART_COLORS)) == len(PART_COLORS) <= 30
+    assert part_rgb("") is None and part_rgb("#ff0000") == (255, 0, 0)
     doc = ezdxf.new()
     doc.modelspace().add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True,
                                     dxfattribs={"layer": "PHOI 5"})
@@ -355,8 +356,71 @@ def test_part_color_written_to_step(tmp_path):
     m = JigModel(str(tmp_path / "m.dxf"))
     for mode in ("exact", "mesh"):
         red, auto = tmp_path / f"red_{mode}.step", tmp_path / f"auto_{mode}.step"
-        assert export_part_step(m, str(red), "A", mode, color=1) == pytest.approx(40 * 30 * 5, abs=0.5)
+        assert export_part_step(m, str(red), "A", mode, color="#ff0000") == pytest.approx(40 * 30 * 5, abs=0.5)
         export_part_step(m, str(auto), "A", mode)
         assert "COLOUR" in red.read_text(errors="ignore")
         assert "COLOUR" not in auto.read_text(errors="ignore")
+
+
+def test_material_chinese_name_and_part_alias(tmp_path):
+    """Tên tiếng Trung của vật liệu hiện khi giao diện 中文; tên thay thế dùng cho chú thích bản vẽ."""
+    from types import SimpleNamespace
+
+    from jig2d3d import i18n
+    from jig2d3d.core import materials as mt
+    from jig2d3d.ui.asm_pdf import part_code
+
+    cfg = mt.default_config()
+    cfg.materials[0].zh = "铝合金"
+    mt.set_materials_path(tmp_path / "vl.json")
+    try:
+        mt.save_config(cfg)
+        assert mt.material_label("Nhôm") == "Nhôm"
+        i18n.set_lang("zh")
+        assert mt.material_label("Nhôm") == "铝合金"
+    finally:
+        i18n.set_lang("vi")
+        mt.set_materials_path(None)
+
+    p = SimpleNamespace(alias="", named=SimpleNamespace(code="A01"), bn=None, block="A01_Tren1_0")
+    assert part_code(p) == "A01"
+    p.alias = "Tấm ép"
+    assert part_code(p) == "Tấm ép"
+
+
+def test_chamfer_with_60_degree_tool(tmp_path):
+    """'VAT V60 C1': mặt vát nghiêng 30° so với thành, sâu C, rộng C·tan30 – cả lưới lẫn STEP."""
+    import math
+
+    from jig2d3d.core.rules import parse_layer
+    from jig2d3d.core.solid import build_solid, mesh_volume
+    from jig2d3d.core.step import build_step_shape, shape_volume
+
+    for name, side in (("vat V60 C1", "F"), ("VAT C1 V60 BOT", "B"), ("VAT 0.5+C1 V60", "F")):
+        r = parse_layer(name)
+        assert (r.kind, r.chamfer, r.angle, r.side) == ("VAT", 1.0, 60.0, side)
+    assert parse_layer("DAO VAT C0.2 V60").angle == 60.0
+    assert parse_layer("VAT C1").angle is None and parse_layer("VAT V90 C1").angle is None
+    assert parse_layer("V60 sau 1").kind == "VTOOL"
+
+    vols = {}
+    for layer in (None, "VAT C1", "VAT V60 C1"):
+        doc = ezdxf.new()
+        msp = doc.modelspace()
+        msp.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+        hole = [(20, 10), (40, 10), (40, 30), (20, 30)]
+        msp.add_lwpolyline(hole, close=True, dxfattribs={"layer": "F2"})
+        if layer:
+            msp.add_lwpolyline(hole, close=True, dxfattribs={"layer": layer})
+        p = tmp_path / "v.dxf"
+        doc.saveas(p)
+        m = JigModel(str(p))
+        v, t, _ = build_solid(m)
+        vols[layer] = (mesh_volume(v, t), shape_volume(build_step_shape(m)))
+    base = vols[None]
+    for i in (0, 1):                                    # lưới, STEP
+        cut45 = base[i] - vols["VAT C1"][i]
+        cut60 = base[i] - vols["VAT V60 C1"][i]
+        assert cut45 == pytest.approx(0.5 * 1 * 1 * 80, rel=0.08)
+        assert cut60 == pytest.approx(cut45 * math.tan(math.radians(30)), rel=0.03)
 

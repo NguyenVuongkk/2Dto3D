@@ -1,12 +1,14 @@
 """Dựng khối 3D từ JigModel bằng phép trừ khối (manifold3d)."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from manifold3d import CrossSection, Manifold, OpType
 from shapely.geometry.polygon import orient
 
 from .materials import DENSITY_MAP
-from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, path_rule
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, half_angle, path_rule
 from .rules import LayerRule
 
 EPS = 0.02
@@ -32,6 +34,14 @@ def _prism(geom, z0, z1, coarse: float = 0.0) -> Manifold:
     return Manifold.extrude(cs, z1 - z0).translate((0, 0, z0))
 
 
+def chamfer_profile(rule: LayerRule, z0: float, dz: float, d: float = EPS):
+    """Tam giác cắt vát theo (khoảng ngang tính từ mép vào vật liệu, z): sâu C, rộng C·tan(nửa góc dao),
+    nhô ra ngoài mép và mặt phôi một chút (d)."""
+    c = rule.chamfer
+    w = c * math.tan(half_angle(rule))
+    return [(-d, z0 - dz * d), (w * (1 + d / c), z0 - dz * d), (-d, z0 + dz * c * (1 + d / w))]
+
+
 def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float):
     c = rule.chamfer or 0
     if c <= 0:
@@ -46,9 +56,7 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float)
         z0, dz = T - rule.offset, -1.0
     else:
         z0, dz = rule.offset, 1.0
-    d = EPS
-    # tam giác cắt (n, z): ngoài mép, phía trên mặt -> vát 45°
-    prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
+    prof = chamfer_profile(rule, z0, dz)
     out = []
     for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
         if n is None:
@@ -148,7 +156,7 @@ def _build_solid(model: JigModel, coarse: float):
         r = model.rule(n)
         if not r.chamfer:
             continue
-        rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
+        rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side, angle=r.angle)
         for p in model.polys.get(n, []):
             chams += _chamfer_solids(model, np.array(p.exterior.coords), rr, T)
     chams += _tool_sweeps(model, T, 24 if coarse else 32, max(coarse, 0.02))

@@ -245,7 +245,7 @@ def part_model(base: JigModel, part: Part) -> JigModel:
     return m
 
 
-def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", color: int = 0) -> float:
+def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", color: str = "") -> float:
     """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V)."""
     if mode == "mesh":
         from .step_mesh import save_step_mesh

@@ -15,7 +15,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from ..i18n import tr
+from ..i18n import get_lang, tr
 
 LOG = logging.getLogger("jig2d3d")
 CONFIG_VERSION = 1
@@ -31,6 +31,7 @@ class Material:
     density: float          # g/cm³
     color: str = FALLBACK_COLOR   # #RRGGBB
     note: str = ""
+    zh: str = ""            # tên hiển thị khi giao diện tiếng Trung; rỗng = dịch sẵn / giữ tên gốc
 
 
 @dataclass
@@ -42,7 +43,8 @@ class MaterialConfig:
         return {
             "version": CONFIG_VERSION,
             "default": self.default,
-            "materials": [{"name": m.name, "density": m.density, "color": m.color, "note": m.note}
+            "materials": [{"name": m.name, "density": m.density, "color": m.color, "note": m.note,
+                           "zh": m.zh}
                           for m in self.materials],
         }
 
@@ -53,7 +55,8 @@ class MaterialConfig:
         mats = []
         for d in data["materials"]:
             mats.append(Material(str(d["name"]).strip(), float(d["density"]),
-                                 str(d.get("color", FALLBACK_COLOR)).strip(), str(d.get("note", ""))))
+                                 str(d.get("color", FALLBACK_COLOR)).strip(), str(d.get("note", "")),
+                                 str(d.get("zh", "")).strip()))
         default = str(data.get("default", mats[0].name if mats else ""))
         return cls(mats, default)
 
@@ -105,6 +108,7 @@ def validate_config(cfg: MaterialConfig) -> list[tuple[int, str]]:
 # ---------------------------------------------------------------- bộ nhớ đệm dùng chung
 DENSITY_MAP: dict[str, float] = {}
 COLOR_MAP: dict[str, str] = {}
+ZH_MAP: dict[str, str] = {}
 _default_name = "Nhôm"
 _config: MaterialConfig | None = None
 _custom_path: str | None = None
@@ -164,9 +168,12 @@ def _apply(cfg: MaterialConfig):
     _config = copy.deepcopy(cfg)
     DENSITY_MAP.clear()
     COLOR_MAP.clear()
+    ZH_MAP.clear()
     for m in cfg.materials:
         DENSITY_MAP[m.name.strip()] = float(m.density)
         COLOR_MAP[m.name.strip()] = m.color
+        if m.zh.strip():
+            ZH_MAP[m.name.strip()] = m.zh.strip()
     by_cf = {n.casefold(): n for n in DENSITY_MAP}
     _default_name = by_cf.get(cfg.default.strip().casefold(), next(iter(DENSITY_MAP)))
 
@@ -197,6 +204,11 @@ def default_name() -> str:
     if _config is None:
         reload()
     return _default_name
+
+
+def material_label(name: str) -> str:
+    """Tên vật liệu để hiển thị theo ngôn ngữ giao diện (dữ liệu lưu vẫn là tên gốc)."""
+    return (get_lang() == "zh" and ZH_MAP.get(name)) or tr(name)
 
 
 def density_of(name: str) -> float:

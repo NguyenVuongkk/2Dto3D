@@ -9,6 +9,8 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   VAT C1            : vát C1 ở mặt trước, phía trong phần phay
   VAT 0.5+C1        : vát C1, mép vát thấp hơn mặt phôi 0.5
   VAT C1 BOT        : vát ở mặt sau
+  VAT V60 C1        : vát bằng dao nhọn 60° (mặt vát nghiêng 30° so với thành đứng), C = độ sâu vát;
+                      thêm V<góc> được cho mọi kiểu VAT / DAO VAT ở trên, không ghi = dao 90° (vát 45°)
   BOT V120 sau 3.0  : đường TÂM dao vát 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau
   V90 sau 1.0       : như trên, dao 90°, mặt trước
   DAO VAT C0.2      : đảo/chốt giữ lại (đỉnh = mặt phôi), vát đỉnh C0.2
@@ -37,7 +39,7 @@ class LayerRule:
     start: float | None = None      # F1.47+... -> 1.47 (đã phay trước)
     chamfer: float | None = None    # VAT/DAO: cạnh vát C
     offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
-    angle: float | None = None      # VTOOL: góc dao (độ)
+    angle: float | None = None      # góc mũi dao (độ): VTOOL bắt buộc; VAT/DAO trống = 90° (vát 45°)
     side: str = "F"                 # VAT/DAO: mặt F hoặc B
     rim: bool | None = None         # F/B: True = phay viền ngoài (ghi VIEN), False = phay trong (ghi TRONG)
     notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
@@ -57,14 +59,18 @@ class LayerRule:
             s = tr("Vát C{c} mặt sau" if self.side == "B" else "Vát C{c} mặt trước", c=fmt(self.chamfer))
             if self.offset:
                 s += tr(", thấp hơn mặt {o}", o=fmt(self.offset))
+            if self.angle:
+                s += tr(", dao V{a}°", a=fmt(self.angle))
             return s
         if k == "VTOOL":
             return tr("Dao vát {a}° mặt sau, mũi sâu {d}" if self.side == "B"
                       else "Dao vát {a}° mặt trước, mũi sâu {d}", a=fmt(self.angle), d=fmt(self.depth))
         if k == "DAO":
+            tool = tr(", dao V{a}°", a=fmt(self.angle)) if self.angle and self.chamfer else ""
             if self.side == "B":
-                return tr("Đảo mặt sau, vát đỉnh C{c}", c=fmt(self.chamfer)) if self.chamfer else tr("Đảo mặt sau")
-            return tr("Đảo, vát đỉnh C{c}", c=fmt(self.chamfer)) if self.chamfer else tr("Đảo")
+                return tr("Đảo mặt sau, vát đỉnh C{c}", c=fmt(self.chamfer)) + tool if self.chamfer \
+                    else tr("Đảo mặt sau")
+            return tr("Đảo, vát đỉnh C{c}", c=fmt(self.chamfer)) + tool if self.chamfer else tr("Đảo")
         return tr(KINDS[k])
 
 
@@ -80,6 +86,14 @@ _FB = re.compile(
 )
 _C = re.compile(rf"C\s*({_NUM})")
 _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
+_TOOL = re.compile(rf"\bV\s*({_NUM})")
+
+
+def _tool_angle(n: str) -> float | None:
+    """Góc mũi dao ghi kèm layer vát ('V60'); không ghi, ghi 90 hoặc ngoài 10–170° -> None (vát 45°)."""
+    m = _TOOL.search(n)
+    a = float(m.group(1)) if m else 90.0
+    return a if 10 <= a <= 170 and a != 90 else None
 
 
 def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> LayerRule:
@@ -110,15 +124,16 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
     if comp.dao_re and comp.dao_re.match(n):
         c = _C.search(n)
         return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,
-                         side="B" if "BOT" in n else "F")
+                         side="B" if "BOT" in n else "F", angle=_tool_angle(n))
     if ((comp.vat_head_re and comp.vat_head_re.match(n))
             or (comp.vat_bot_re and comp.vat_bot_re.match(n))):
         side = "B" if "BOT" in n else "F"
         m2 = _OFF_C.search(n)
         if m2:
-            return LayerRule("VAT", chamfer=float(m2.group(2)), offset=float(m2.group(1)), side=side)
+            return LayerRule("VAT", chamfer=float(m2.group(2)), offset=float(m2.group(1)), side=side,
+                             angle=_tool_angle(n))
         c = _C.search(n)
-        return LayerRule("VAT", chamfer=float(c.group(1)) if c else None, side=side)
+        return LayerRule("VAT", chamfer=float(c.group(1)) if c else None, side=side, angle=_tool_angle(n))
     for side, fb_re in (("F", comp.f_re), ("B", comp.b_re)):
         if fb_re and (m := fb_re.match(n)):
             first, rest, sep, total = m.groups()

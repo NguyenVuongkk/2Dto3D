@@ -113,7 +113,7 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.sp_val.setEnabled(has_val)
         self.cb_side.setEnabled(k in ("VAT", "DAO", "VTOOL"))
         self.sp_offset.setEnabled(k == "VAT")
-        self.sp_angle.setEnabled(k == "VTOOL")
+        self.sp_angle.setEnabled(k in ("VAT", "DAO", "VTOOL"))
         self.cb_rim.setEnabled(k in ("F", "B"))
 
     def _do_reset(self):
@@ -133,10 +133,12 @@ class LayerRuleDialog(QtWidgets.QDialog):
                 r.rim = self.cb_rim.currentData()
         elif k == "VAT":
             r.chamfer = v
+            r.angle = self.sp_angle.value() if self.sp_angle.value() != 90 else None
             r.offset = self.sp_offset.value()
             r.side = self.cb_side.currentData()
         elif k == "DAO":
             r.chamfer = v if v > 0 else None
+            r.angle = self.sp_angle.value() if self.sp_angle.value() != 90 else None
             r.side = self.cb_side.currentData()
         elif k == "VTOOL":
             r.depth = v
@@ -966,6 +968,7 @@ class MainWindow(QtWidgets.QMainWindow):
         title = os.path.basename(base.path)
         while True:
             box = BatchDialog(self, title, items, asm, stem + "_lapghep", note, base=base)
+            box.finished.connect(lambda _: self._follow_renames(box.renames))
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             todo, asm_out = box.export_plan()
@@ -1013,6 +1016,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if job.fail:
             self.show_name_check(msg, model=base)
         return msg.splitlines()[0]
+
+    def _follow_renames(self, renames_list: list):
+        """Vật liệu bị đổi tên trong cửa sổ xem trước: ô vật liệu ở khung 3D chính giữ đúng lựa chọn."""
+        if not renames_list:
+            return
+        name = self.view3d.cb_mat.currentData()
+        for renames in renames_list:
+            name = renames.get(name, name)
+        self.view3d.refresh_materials()
+        i = self.view3d.cb_mat.findData(name)
+        if i >= 0:
+            self.view3d.cb_mat.setCurrentIndex(i)
+        self.settings.setValue("material", self.view3d.cb_mat.currentData())
 
     def open_dwgdxf(self):
         from .. import dwgdxf

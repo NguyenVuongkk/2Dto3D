@@ -127,7 +127,7 @@ def test_settings_dialog_materials_tab():
     assert not dlg.try_save(interactive=False) and not saved
     dlg.t_mat.item(r, MCOL_NAME).setText("Ertalyte")
     dlg.t_mat.item(r, MCOL_DENS).setText("1,38")               # chấp nhận dấu phẩy
-    btn = dlg.t_mat.cellWidget(r, 2)
+    btn = dlg.t_mat.cellWidget(r, 3)
     dlg.set_material_color(btn, "#112233")
     assert dlg.try_save(interactive=False) and saved
     assert PART_DENSITY["Ertalyte"] == 1.38 and mt.COLOR_MAP["Ertalyte"] == "#112233"
@@ -137,7 +137,7 @@ def test_settings_dialog_materials_tab():
     dlg.move_material(-1)
     assert dlg.t_mat.item(r - 1, MCOL_NAME).text() == "Ertalyte"      # đã lên 1 dòng
     last = dlg.t_mat.rowCount() - 1
-    dlg.t_mat.item(last, 3).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
+    dlg.t_mat.item(last, 4).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
     assert dlg.build_material_config().default == dlg.t_mat.item(last, MCOL_NAME).text()
     dlg.t_mat.selectRow(last)
     dlg.remove_material()                                      # xoá dòng mặc định -> dòng đầu thành mặc định

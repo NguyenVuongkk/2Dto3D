@@ -96,7 +96,8 @@ class AsmPart:
     material: str = field(default_factory=default_name)   # tên trong danh sách vật liệu, chọn riêng từng linh kiện
     named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
     shape: object = None                 # khối B-rep gốc (gốc tại góc phôi) nếu block tạo từ file STEP; model = None
-    color: int = 0                       # màu người dùng chọn (ACI 1–9), 0 = tự động
+    color: str = ""                      # màu người dùng chọn "#rrggbb", rỗng = tự động
+    alias: str = ""                      # tên thay thế trong chú thích bản vẽ, rỗng = theo tên block
     shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
 
     @property
@@ -411,6 +412,8 @@ def save_positions(asm: Assembly):
             entry["material"] = p.material
         if p.color:
             entry["color"] = p.color
+        if p.alias:
+            entry["alias"] = p.alias
         if entry:
             data[key] = entry
     path = positions_path(asm)
@@ -435,6 +438,7 @@ def load_positions(asm: Assembly):
                     p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
                 if d.get("color") in PART_COLORS:
                     p.color = d["color"]
+                p.alias = str(d.get("alias", ""))
                 if "material" in d:
                     if d["material"] in PART_DENSITY:
                         p.material = d["material"]

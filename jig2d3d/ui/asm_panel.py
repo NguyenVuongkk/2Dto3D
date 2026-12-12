@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import os
+import re
 import traceback
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
+from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import theme
 from .nav3d import set_view
-from .viewbar import make_view_bar
-from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
+from .viewbar import apply_bg, make_view_bar
+from .material_names import MaterialNamesDialog
+from .palette import PaletteButton
+from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf, part_code
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
 
@@ -29,28 +33,7 @@ EDGE_COLOR = "#0b0d10"
 
 def part_color(p) -> str:
     """Màu hiển thị / xuất của linh kiện: màu người dùng chọn, không chọn thì theo vị trí lắp."""
-    rgb = part_rgb(p.color)
-    return "#%02x%02x%02x" % rgb if rgb else role_color(p)
-
-
-class ColorBox(QtWidgets.QComboBox):
-    """Ô chọn màu 1 linh kiện: Tự động + 9 màu cơ bản của AutoCAD; bỏ qua con lăn để không đổi nhầm."""
-
-    def __init__(self, current: int = 0):
-        super().__init__()
-        self.addItem(tr("Tự động"), 0)
-        for aci, (name, rgb) in PART_COLORS.items():
-            pm = QtGui.QPixmap(14, 14)
-            pm.fill(QtGui.QColor(*rgb))
-            self.addItem(QtGui.QIcon(pm), f"{aci} {tr(name)}", aci)
-        self.setCurrentIndex(self.findData(current))
-        f13 = QtGui.QFont("Segoe UI")
-        f13.setPixelSize(13)
-        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(self.itemText(i)) for i in range(self.count()))
-        self.setMinimumWidth(w + CHROME_COMBO + 20)
-
-    def wheelEvent(self, e):
-        e.ignore()
+    return p.color if part_rgb(p.color) else role_color(p)
 
 
 def role_color(p) -> str:
@@ -74,7 +57,7 @@ def make_plotter(parent, center):
     from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
     from .nav3d import SWNavigator, set_perspective
     pl = QtInteractor(parent)
-    pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
+    apply_bg(pl)
     pl.add_axes(line_width=2)
     set_perspective(pl.renderer.GetActiveCamera(), False)
     pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
@@ -91,12 +74,22 @@ class MaterialBox(QtWidgets.QComboBox):
 
     def __init__(self, current: str):
         super().__init__()
+        self.reload(current)
+
+    def reload(self, current: str):
+        """Nạp lại danh sách (sau khi đổi tên vật liệu) mà không phát tín hiệu."""
+        self.blockSignals(True)
+        self.clear()
         for name in PART_DENSITY:
-            self.addItem(tr(name), name)
+            self.addItem(material_label(name), name)
         self.setCurrentIndex(self.findData(current))
+        self.blockSignals(False)
+        self._fit()
+
+    def _fit(self):
         f13 = QtGui.QFont("Segoe UI")
         f13.setPixelSize(13)
-        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(n)) for n in PART_DENSITY)
+        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(material_label(n)) for n in PART_DENSITY)
         self.setMinimumWidth(w + CHROME_COMBO)
 
     def wheelEvent(self, e):
@@ -129,10 +122,15 @@ class _Spin(QtWidgets.QDoubleSpinBox):
         e.ignore()
 
 
+HEADERS = ("Linh kiện", "Tên thay thế", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")
+C_ALIAS, C_QTY, C_POS, C_COLOR, C_MASS = 1, 2, 3, 7, 8
+
+
 class PartTable(QtWidgets.QTableWidget):
     """Bảng linh kiện trong bộ lắp ghép: đổi vị trí, cấp, khoảng cách, vật liệu từng dòng."""
     changed = QtCore.Signal()      # đổi vật liệu
     painted = QtCore.Signal()      # đổi màu
+    renamed = QtCore.Signal()      # đổi tên thay thế
     moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
@@ -141,25 +139,39 @@ class PartTable(QtWidgets.QTableWidget):
         # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
         groups: dict[tuple, list] = {}
         for q in asm.parts:
-            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color),
-                              []).append(q)
+            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
+                               q.alias), []).append(q)
         self.groups = sorted(groups.values(), key=lambda g: -g[0].z1)      # trên xuống dưới
-        super().__init__(len(self.groups), 8)
+        super().__init__(0, len(HEADERS))
         self.asm = asm
-        self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
-        self.rows: list[tuple] = []
-        self.colors: list[ColorBox] = []
-        self.setHorizontalHeaderLabels([tr(t) for t in (
-            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")])
+        self._sort: tuple[int, bool] | None = None                # (cột, giảm dần) người dùng đang sắp
+        self.setHorizontalHeaderLabels([tr(t) for t in HEADERS])
         self.verticalHeader().setVisible(False)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         hh = self.horizontalHeader()
         hh.setStretchLastSection(False)
-        for c in range(8):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
+        for c in range(len(HEADERS)):            # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self._fill()
+        self._fit_columns()
+        hh.setSectionsClickable(True)
+        hh.setToolTip(tr("Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều"))
+        hh.sectionClicked.connect(self.sort_by)
+        self.itemSelectionChanged.connect(self._selected)
+        self.itemChanged.connect(self._check_changed)
+
+    def _fill(self):
+        """Dựng các dòng theo thứ tự self.groups."""
+        self.blockSignals(True)
+        self.setRowCount(0)
+        self.setRowCount(len(self.groups))
+        self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
+        self.rows: list[tuple] = []
+        self.colors: list[PaletteButton] = []
+        self.aliases: list[QtWidgets.QLineEdit] = []
         for row, p in enumerate(self.parts):
             name_item = QtWidgets.QTableWidgetItem(p.block)
             name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
@@ -167,26 +179,61 @@ class PartTable(QtWidgets.QTableWidget):
             self.setItem(row, 0, name_item)
             qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
             qty.setTextAlignment(QtCore.Qt.AlignCenter)
-            self.setItem(row, 1, qty)
+            self.setItem(row, C_QTY, qty)
+            alias = QtWidgets.QLineEdit(p.alias)
+            alias.setPlaceholderText(part_code(p))
+            alias.setToolTip(tr("Tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống = tên mặc định"))
+            self.setCellWidget(row, C_ALIAS, alias)
+            self.aliases.append(alias)
             pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
             mat = MaterialBox(p.material)
-            for c, w in enumerate((pos, level, gap, mat), start=2):
+            for c, w in enumerate((pos, level, gap, mat), start=C_POS):
                 self.setCellWidget(row, c, w)
-            color = ColorBox(p.color)
-            self.setCellWidget(row, 6, color)
+            color = PaletteButton(p.color)
+            self.setCellWidget(row, C_COLOR, color)
             self.colors.append(color)
-            self.setItem(row, 7, QtWidgets.QTableWidgetItem(self._mass_text(row)))
+            self.setItem(row, C_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
             self.rows.append((pos, level, gap, mat))
             pos.currentIndexChanged.connect(lambda _, r=row: self._move(r))
             level.valueChanged.connect(lambda _, r=row: self._move(r))
             gap.valueChanged.connect(lambda _, r=row: self._move(r))
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
-            color.currentIndexChanged.connect(lambda _, r=row: self._paint(r))
+            color.changed.connect(lambda _, r=row: self._paint(r))
+            alias.textChanged.connect(lambda _, r=row: self._alias(r))
         self.sync()
         self.resizeRowsToContents()
-        self._fit_columns()
-        self.itemSelectionChanged.connect(self._selected)
-        self.itemChanged.connect(self._check_changed)
+        self.blockSignals(False)
+
+    def sort_by(self, col: int):
+        """Sắp theo cột vừa bấm; bấm lại cột đó thì đảo chiều."""
+        down = self._sort is not None and self._sort[0] == col and not self._sort[1]
+        self._sort = (col, down)
+
+        def natural(text: str):
+            return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text.casefold())]
+
+        def key(grp):
+            p = grp[0]
+            return (
+                lambda: natural(p.block),
+                lambda: natural(p.alias or part_code(p)),
+                lambda: len(grp),
+                lambda: (("TREN", "BASE", "DUOI", "CHOT").index(p.bn.pos), p.bn.level),
+                lambda: p.bn.level,
+                lambda: p.bn.gap,
+                lambda: natural(material_label(p.material)),
+                lambda: PART_COLORS.index(p.color) if p.color in PART_COLORS else -1,
+                lambda: sum(q.mass_g for q in grp),
+            )[col]()
+
+        current = self.parts[self.currentRow()] if self.currentRow() >= 0 else None
+        self.groups.sort(key=key, reverse=down)
+        self._fill()
+        hh = self.horizontalHeader()
+        hh.setSortIndicatorShown(True)
+        hh.setSortIndicator(col, QtCore.Qt.DescendingOrder if down else QtCore.Qt.AscendingOrder)
+        if current is not None:
+            self.selectRow(self.parts.index(current))
 
     def _check_changed(self, it):
         """Tích / bỏ tích ở cột tên: áp cho cả nhóm giống nhau, hình 3D đổi theo."""
@@ -211,18 +258,18 @@ class PartTable(QtWidgets.QTableWidget):
         fb = QtGui.QFont(f13)
         fb.setBold(True)
         fmb = QtGui.QFontMetrics(fb)
-        head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in (
-            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")]
+        head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in HEADERS]
         pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
         gap_txt = "-2000.00"
         want = [
             max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL + 22,         # + ô tích
+            130,                                                              # cột tên thay thế
             fm.horizontalAdvance("0000") + CHROME_CELL,
             pos.minimumWidth() if pos else 0,
             fm.horizontalAdvance("20") + CHROME_SPIN + 8,
             fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
             mat.minimumWidth() if mat else 0,
-            self.colors[0].minimumWidth() if self.colors else 0,
+            fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
         ]
         self._col_w = [max(a, b) for a, b in zip(want, head)]
@@ -260,13 +307,23 @@ class PartTable(QtWidgets.QTableWidget):
     def _pick(self, row: int):
         for q in self.groups[row]:
             q.material = self.rows[row][3].currentData()
-        self.item(row, 7).setText(self._mass_text(row))
+        self.item(row, C_MASS).setText(self._mass_text(row))
         self.changed.emit()
 
     def _paint(self, row: int):
         for q in self.groups[row]:
-            q.color = self.colors[row].currentData()
+            q.color = self.colors[row].color
         self.painted.emit()
+
+    def _alias(self, row: int):
+        for q in self.groups[row]:
+            q.alias = self.aliases[row].text().strip()
+        self.renamed.emit()
+
+    def reload_materials(self):
+        for (*_, mat), p in zip(self.rows, self.parts):
+            mat.reload(p.material)
+        self._fit_columns()
 
     def _selected(self):
         rows = self.selectionModel().selectedRows()
@@ -315,7 +372,8 @@ class AssemblyView(QtWidgets.QWidget):
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         self.plotter, self.nav = make_plotter(self, self._center)
-        v.addWidget(make_view_bar(self.plotter))
+        self.bar = make_view_bar(self.plotter)
+        v.addWidget(self.bar)
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
         self._active_hit: tuple[str, str] | None = None
@@ -436,6 +494,7 @@ class AssemblyView(QtWidgets.QWidget):
 
 class AssemblyEditor(QtWidgets.QWidget):
     """Cột bên phải: kích thước, khối lượng, bảng đổi vị trí, danh sách lỗi."""
+    materials_renamed = QtCore.Signal(dict)      # {tên cũ: tên mới}
 
     def __init__(self, asm: Assembly, view: AssemblyView):
         super().__init__()
@@ -457,19 +516,37 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.table.changed.connect(self._material_changed)
         self.table.painted.connect(self._material_changed)        # cùng được lưu theo file DXF
         self.table.painted.connect(view.restyle)
+        self.table.renamed.connect(self._material_changed)
         self.table.moved.connect(self._moved)
         self.table.picked.connect(view.select)
         self.table.shown_changed.connect(self._shown_changed)
         v.addWidget(self.table, 3)
         reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
         reset.clicked.connect(self._reset)
-        v.addWidget(reset)
+        names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
+        names.clicked.connect(self._rename_materials)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(reset, 1)
+        row.addWidget(names)
+        v.addLayout(row)
         self.issues = QtWidgets.QListWidget()
         self.issues.setWordWrap(True)
         self.issues.itemClicked.connect(self._issue_clicked)
         v.addWidget(self.issues, 1)
         self.save_error = ""
         self.refresh()
+
+    def _rename_materials(self):
+        dlg = MaterialNamesDialog(self)
+        if dlg.exec():
+            self.apply_renames(dlg.renames)
+
+    def apply_renames(self, renames: dict):
+        for q in self.asm.parts:
+            q.material = renames.get(q.material, q.material)
+        self.table.reload_materials()
+        self._material_changed()
+        self.materials_renamed.emit(renames)
 
     def _shown_changed(self):
         self.view.restyle()

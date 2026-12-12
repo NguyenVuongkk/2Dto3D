@@ -17,10 +17,11 @@ from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
 from ..i18n import tr
 from . import theme
-from .asm_panel import AssemblyEditor, AssemblyView, ColorBox, MaterialBox, make_plotter, poly_and_edges
+from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
+from .palette import PaletteButton
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
-from .viewbar import make_view_bar
+from .viewbar import apply_bg, make_view_bar, view_bg
 
 THUMB = (320, 240)      # ảnh dựng cho mỗi linh kiện
 CARD = (150, 112)       # ảnh nhỏ trên thẻ
@@ -39,7 +40,7 @@ class Built:
     material: str = field(default_factory=default_name)
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
-    color: int = 0               # màu người dùng chọn (ACI 1–9), 0 = tự động
+    color: str = ""              # màu người dùng chọn "#rrggbb", rỗng = tự động
 
     @property
     def model_colors(self) -> dict:
@@ -132,7 +133,7 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
         traceback.print_exc()
         return
     try:
-        pl.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
+        apply_bg(pl)
         set_perspective(pl.renderer.GetActiveCamera(), False)
         for b in items:
             if b.verts is None:
@@ -180,6 +181,9 @@ def _state_name(b: Built) -> str:
     return "ok"
 
 
+STRIP = 34                   # bề rộng dải nút thu / mở bảng bên phải
+
+
 class PartCard(QtWidgets.QFrame):
     """Thẻ nhỏ: ô chọn xuất + ảnh xem trước + tên linh kiện. Bấm vào để phóng to."""
     clicked = QtCore.Signal()
@@ -190,7 +194,7 @@ class PartCard(QtWidgets.QFrame):
         self.b = b
         self.setObjectName("partCard")
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setFixedWidth(CARD[0] + 34)     # đủ rộng cho ô màu '5 Xanh dương'
+        self.setFixedWidth(CARD[0] + 16)
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(4)
@@ -205,10 +209,10 @@ class PartCard(QtWidgets.QFrame):
         v.addWidget(img, 0, QtCore.Qt.AlignHCenter)
         self.img = img
         self.thumb_style = (default_name(), True)     # (vật liệu, tô theo độ sâu) để vẽ lại ảnh khi đổi màu
-        self.color = ColorBox(b.color)
-        self.color.setMinimumWidth(0)
+        self.color = PaletteButton(b.color)
         self.color.setEnabled(not b.error)
-        self.color.currentIndexChanged.connect(self._paint)
+        self.color.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.color.changed.connect(self._paint)
         v.addWidget(self.color)
         foot = QtWidgets.QHBoxLayout()
         foot.setContentsMargins(0, 0, 0, 0)
@@ -227,7 +231,7 @@ class PartCard(QtWidgets.QFrame):
         self.refresh()
 
     def _paint(self, _=None):
-        self.b.color = self.color.currentData()
+        self.b.color = self.color.color
         self.repaint_thumb()
 
     def repaint_thumb(self):
@@ -300,14 +304,14 @@ class PartDialog(QtWidgets.QDialog):
             box.currentIndexChanged.connect(pick)
             row.addWidget(box)
             row.addWidget(QtWidgets.QLabel(tr("Màu")))
-            colors = ColorBox(b.color)
+            colors = PaletteButton(b.color)
 
             def paint(_):
-                b.color = colors.currentData()
+                b.color = colors.color
                 if self.plotter is not None:
                     self.mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True, b.color)
                     self.plotter.render()
-            colors.currentIndexChanged.connect(paint)
+            colors.changed.connect(paint)
             row.addWidget(colors)
         v.addLayout(row)
         info.setText(_info(b))
@@ -347,7 +351,7 @@ class CardGrid(QtWidgets.QScrollArea):
         self._arrange()
 
     def _arrange(self):
-        cols = max(1, (self.viewport().width() - 10) // (CARD[0] + 40))
+        cols = max(1, (self.viewport().width() - 10) // (CARD[0] + 22))
         if cols == self.cols:
             return
         self.cols = cols
@@ -370,6 +374,7 @@ class BatchDialog(QtWidgets.QDialog):
         self.items = items
         self.asm = asm if asm is not None and asm.parts else None
         self.view = None
+        self.renames: list[dict] = []        # đổi tên vật liệu trong lúc xem, cửa sổ chính cập nhật theo
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1500, 900)
@@ -400,11 +405,18 @@ class BatchDialog(QtWidgets.QDialog):
                 tabs = QtWidgets.QTabWidget()
                 tabs.addTab(editor, tr("Lắp ghép"))
                 tabs.addTab(CardGrid(self.cards), tr("Linh kiện ({n})", n=len(items)))
-                split.addWidget(tabs)
+                panel = tabs
             else:
-                split.addWidget(editor)
+                panel = editor
+            split.addWidget(self._side_panel(panel, need))
             split.setStretchFactor(0, 1)
             split.setSizes([1900 - need, need])
+            split.setCollapsible(1, False)
+            self.split, self.editor = split, editor
+            editor.materials_renamed.connect(self._materials_renamed)
+            self.view.bar.bg.changed.connect(lambda _: self._repaint_thumbs())
+            hidden = str(QtCore.QSettings("jig2d3d", "jig2d3d").value("panel_hidden", "false")).lower() == "true"
+            self.set_panel_visible(not hidden)
             lay.addWidget(split, 1)
         else:
             lay.addWidget(CardGrid(self.cards), 1)
@@ -459,13 +471,61 @@ class BatchDialog(QtWidgets.QDialog):
         for btn in self.findChildren(QtWidgets.QPushButton):
             btn.setAutoDefault(False)
 
+    def _side_panel(self, panel: QtWidgets.QWidget, need: int) -> QtWidgets.QWidget:
+        """Bảng bên phải kèm dải nút cao hết khung: ▶ thu bảng vào, ◀ mở ra."""
+        self.panel, self.panel_need = panel, need
+        self.side = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.side)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self.btn_panel = QtWidgets.QPushButton()
+        self.btn_panel.setFixedWidth(STRIP)
+        self.btn_panel.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Expanding)
+        self.btn_panel.setStyleSheet("padding: 0; font-size: 22px;")
+        self.btn_panel.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_panel.clicked.connect(lambda: self.set_panel_visible(self.panel.isHidden(), remember=True))
+        row.addWidget(self.btn_panel)
+        row.addWidget(panel, 1)
+        return self.side
+
+    def set_panel_visible(self, on: bool, remember: bool = False):
+        self.panel.setVisible(on)
+        self.btn_panel.setText("▶" if on else "◀")
+        self.btn_panel.setToolTip(tr("Thu gọn bảng") if on else tr("Mở bảng"))
+        if on:
+            want = self.panel_need + STRIP + 4
+            self.side.setMaximumWidth(16777215)          # QWIDGETSIZE_MAX
+            self.side.setMinimumWidth(want)
+            total = sum(self.split.sizes())
+            if total > want:
+                self.split.setSizes([total - want, want])
+        else:
+            self.side.setMinimumWidth(STRIP)
+            self.side.setMaximumWidth(STRIP)
+            total = sum(self.split.sizes()) or 1900      # trả chỗ trống cho hình 3D
+            self.split.setSizes([total - STRIP, STRIP])
+        if remember:
+            QtCore.QSettings("jig2d3d", "jig2d3d").setValue("panel_hidden", not on)
+
+    def _materials_renamed(self, renames: dict):
+        for b in self.items:
+            b.material = renames.get(b.material, b.material)
+        for card in self.cards:
+            card.thumb_style = (renames.get(card.thumb_style[0], card.thumb_style[0]), card.thumb_style[1])
+            card.refresh()
+        self.renames.append(renames)
+
+    def _repaint_thumbs(self):
+        for card in self.cards:
+            card.repaint_thumb()
+
     def _enlarge(self, card: PartCard):
-        before = card.b.color
+        before, bg = card.b.color, view_bg()
         PartDialog(self, card.b).exec()
+        if view_bg() != bg:
+            self._repaint_thumbs()
         if card.b.color != before:
-            card.color.blockSignals(True)
-            card.color.setCurrentIndex(card.color.findData(card.b.color))
-            card.color.blockSignals(False)
+            card.color.set_color(card.b.color)
             card.repaint_thumb()
         card.refresh()
 

@@ -9,7 +9,7 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
 from ..core.part_colors import part_rgb
-from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, density_of
+from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, density_of, material_label
 from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from . import theme
@@ -59,7 +59,7 @@ def aci_rgb(aci: int):
     return (r.r, r.g, r.b)
 
 
-def face_colors(labels, layer_colors, material: str, by_depth: bool, color: int = 0):
+def face_colors(labels, layer_colors, material: str, by_depth: bool, color: str = ""):
     """Màu từng mặt tam giác (RGB uint8) theo độ sâu layer hoặc theo vật liệu."""
     mat = np.array(part_rgb(color) or QtGui.QColor(color_of(material)).getRgb()[:3], float)
     by_depth = by_depth and not part_rgb(color)           # đã chọn màu riêng thì tô 1 màu cả linh kiện
@@ -100,7 +100,6 @@ class View3D(QtWidgets.QWidget):
         lay.addWidget(bar2)
         lay.addWidget(self.plotter.interactor)
         set_perspective(self.plotter.renderer.GetActiveCamera(), False)
-        self.plotter.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
         self.plotter.enable_anti_aliasing("ssaa")
         self.plotter.add_axes(line_width=2, labels_off=False)
 
@@ -193,7 +192,7 @@ class View3D(QtWidgets.QWidget):
     def retranslate(self):
         self.tx.apply()
         for i in range(self.cb_mat.count()):
-            self.cb_mat.setItemText(i, tr(self.cb_mat.itemData(i)))
+            self.cb_mat.setItemText(i, material_label(self.cb_mat.itemData(i)))
         self.cb_sec_axis.setToolTip(tr("Trục mặt cắt"))
         self._update_mass()
 
@@ -203,7 +202,7 @@ class View3D(QtWidgets.QWidget):
         self.cb_mat.blockSignals(True)
         self.cb_mat.clear()
         for name in MATERIALS:
-            self.cb_mat.addItem(tr(name), name)      # dữ liệu = tên gốc để lưu cài đặt
+            self.cb_mat.addItem(material_label(name), name)      # dữ liệu = tên gốc để lưu cài đặt
         i = self.cb_mat.findData(cur)
         self.cb_mat.setCurrentIndex(i if i >= 0 else max(0, self.cb_mat.findData(default_name())))
         self.cb_mat.blockSignals(False)

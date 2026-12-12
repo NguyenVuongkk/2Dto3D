@@ -834,7 +834,8 @@ class JigModel:
         """Các mặt vát: [(layer, mặt, nửa góc rad, độ sâu mũi, độ sâu mép trên, MultiLineString)].
 
         VTOOL: dao V thật từ mặt phôi (z_top = 0) xuống zt = depth.
-        VAT Cc (+offset): mặt vát 45° chỉ nằm từ z_top = offset tới zt = offset + c (không kéo lên mặt phôi).
+        VAT Cc (+offset): mặt vát chỉ nằm từ z_top = offset tới zt = offset + c (không kéo lên mặt phôi),
+        nghiêng so với thành đứng nửa góc dao (mặc định 45°).
         """
         out = []
         for n in self.layers_of("VTOOL"):
@@ -853,7 +854,7 @@ class JigModel:
                     if pr is not None:
                         by_off.setdefault(pr.offset, []).append(pts)
             for off, ls in by_off.items():
-                out.append((n, r.side, np.pi / 4, off + r.chamfer, off, MultiLineString(ls)))
+                out.append((n, r.side, half_angle(r), off + r.chamfer, off, MultiLineString(ls)))
         return out
 
     def _check_step_chamfer(self, T):
@@ -1082,6 +1083,11 @@ class JigModel:
     @property
     def errors(self):
         return [i for i in self.issues if i.level == "error"]
+
+
+def half_angle(rule: LayerRule) -> float:
+    """Góc (rad) giữa mặt vát và thành đứng = nửa góc mũi dao; không ghi dao thì 45°."""
+    return math.radians((rule.angle or 90.0) / 2)
 
 
 def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
