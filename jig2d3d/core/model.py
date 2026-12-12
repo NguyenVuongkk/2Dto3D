@@ -1,6 +1,8 @@
 """Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
 from __future__ import annotations
 
+import traceback
+
 from collections import deque
 from dataclasses import dataclass, field, replace
 import math
@@ -17,6 +19,8 @@ from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
+ENGRAVE_DEPTH = 0.1     # laser khắc chìm vào mặt phôi (mm)
+ENGRAVE_WIDTH = 0.15    # bề rộng rãnh khắc của nét vẽ đơn trên layer LASER (mm)
 CURVE_TYPES = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
 
 
@@ -971,22 +975,45 @@ class JigModel:
 
     def laser_paths(self, layer: str) -> list[np.ndarray]:
         """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""
+        return [s.pts for s in self.shapes.get(layer, [])] + [v for group in self._laser_texts(layer) for v in group]
+
+    def _text_entities(self, layer: str) -> list:
+        """TEXT/MTEXT của 1 layer: chữ rời và chữ nằm trong block (trừ block của bộ lắp ghép)."""
+        src = getattr(self, "_laser_entities", None)
+        if src is not None:
+            return [e for e in src if e.dxf.layer == layer]
+        out = []
+        asm = {id(e) for e in getattr(self, "asm_inserts", [])}
+
+        def walk(entities, inherit, depth):
+            for e in entities:
+                kind = e.dxftype()
+                name = inherit if inherit and e.dxf.layer == "0" else e.dxf.layer
+                if kind in ("TEXT", "MTEXT"):
+                    if name == layer:
+                        out.append(e)
+                elif kind == "INSERT" and depth < 8 and id(e) not in asm:
+                    try:
+                        walk(e.virtual_entities(), name, depth + 1)
+                    except Exception:
+                        pass
+
+        walk(self.doc.modelspace(), None, 0)
+        return out
+
+    def _laser_texts(self, layer: str) -> list[list[np.ndarray]]:
+        """Đường bao chữ, mỗi TEXT/MTEXT một nhóm (để biết nét nào là lỗ của chữ 'O', 'A'…)."""
         if not hasattr(self, "_laser_cache"):
             self._laser_cache = {}
         if layer in self._laser_cache:
             return self._laser_cache[layer]
-        out = [s.pts for s in self.shapes.get(layer, [])]
+        out: list[list[np.ndarray]] = []
         try:
             from ezdxf.addons import MTextExplode, text2path
-            src = getattr(self, "_laser_entities", None)
-            if src is not None:
-                raw_ents = [e for e in src if e.dxf.layer == layer]
-            else:
-                raw_ents = list(self.doc.modelspace().query(f'TEXT MTEXT[layer=="{layer}"]'))
-            texts = []
             tmp_blocks = []
             try:
-                for idx, e in enumerate(raw_ents):
+                for idx, e in enumerate(self._text_entities(layer)):
+                    texts = [e]
                     if e.dxftype() == "MTEXT":
                         tmp_name = f"JIG_TMP_{id(self)}_{idx}_{e.dxf.get('handle', '0')}"
                         if tmp_name in self.doc.blocks:
@@ -995,22 +1022,46 @@ class JigModel:
                         tmp_blocks.append(tmp_name)
                         with MTextExplode(blk) as xpl:
                             xpl.explode(e, destroy=False)
-                        texts += [v for v in blk if v.dxftype() == "TEXT"]
-                    else:
-                        texts.append(e)
-                for e in texts:
-                    for p in text2path.make_paths_from_entity(e):
-                        v = _to_xy(p.flattening(distance=0.02))
-                        if len(v) > 1:
-                            out.append(v)
+                        texts = [v for v in blk if v.dxftype() == "TEXT"]
+                    group = []
+                    for t in texts:
+                        for path in text2path.make_paths_from_entity(t):
+                            for sp in path.sub_paths():
+                                v = _to_xy(sp.flattening(distance=0.02, segments=3))     # ít đoạn: STEP nhẹ
+                                if len(v) > 1:
+                                    group.append(v)
+                    if group:
+                        out.append(group)
             finally:
                 for tmp_name in tmp_blocks:
                     if tmp_name in self.doc.blocks:
                         self.doc.blocks.delete_block(tmp_name, safe=False)
         except Exception:
-            pass
+            traceback.print_exc()
         self._laser_cache[layer] = out
         return out
+
+    def engrave_region(self, side: str = "F"):
+        """Vùng bị laser khắc chìm trên mặt F / B: ruột chữ (chẵn-lẻ) và rãnh theo các nét vẽ."""
+        parts = []
+        for n in self.layers_of("LASER"):
+            if (self.rule(n).side or "F") != side:
+                continue
+            lines = [s.pts for s in self.shapes.get(n, [])]
+            for group in self._laser_texts(n):
+                fill = Polygon()
+                for v in group:
+                    if len(v) >= 4 and np.linalg.norm(v[0] - v[-1]) < 0.01:
+                        ring = make_valid(Polygon(v))
+                        fill = fill.symmetric_difference(unary_union(_polys(ring)))
+                    else:
+                        lines.append(v)              # font nét đơn: đường hở
+                parts.append(fill)
+            parts += [LineString(v).buffer(ENGRAVE_WIDTH / 2, quad_segs=2) for v in lines if len(v) > 1]
+        if not parts or self.plate is None:
+            return Polygon()
+        region = unary_union(parts).intersection(self.plate).simplify(0.015)     # mỗi đoạn = 1 mặt STEP
+        return unary_union([p for p in _polys(region) if p.area > 1e-3])
 
     def _check_laser(self):
         cut = [self.regions[n] for n in self.layers_of("F", "THR") if n in self.regions]

@@ -191,7 +191,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
 | | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90 sau 1.0`… đều được | |
-| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Chỉ hiển thị, kiểm tra chữ nằm trên vùng phay | Chữ / nét |
+| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15), kiểm tra chữ nằm trên vùng phay | Chữ / nét |
 | Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
 
@@ -230,7 +230,7 @@ Quy tắc nét kín cùng layer:
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau (tính cả vát) và độ dày còn lại tại điểm đó.
    - Có các nút góc nhìn, mặt cắt (trục X/Y/Z), chế độ trong suốt nhìn xuyên, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
-4. **Lưu STEP**: khối đặc mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... Chữ laser không đưa vào STEP.
+4. **Lưu STEP**: khối đặc mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... Chữ / nét laser khắc chìm 0.1 mm vào khối.
    - Bản vẽ không có dao vát V: STEP chính xác, cung tròn thật.
    - Có dao vát V thì chọn 1 trong 2:
      - **Đầy đủ vát V**: có đủ mọi chi tiết; mặt cong chia thành nhiều mặt phẳng nhỏ, file lớn hơn.

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from .model import JigModel, chamfer_sides, nest_groups, path_rule
+from shapely.geometry.polygon import orient
+
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, nest_groups, path_rule
 from .rules import LayerRule
 
 TOL_EDGE = 0.02
@@ -117,6 +119,28 @@ def _layer_solids(o, model: JigModel, layer, z0, z1, steps=None):
     return out
 
 
+def _engrave(o, model: JigModel, shape, T: float):
+    """Khắc chìm chữ / nét laser vào mặt phôi (mọi nét cắt trong 1 phép trừ)."""
+    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+
+    def wire(ring, z):
+        poly = BB.BRepBuilderAPI_MakePolygon()
+        for x, y in list(ring.coords)[:-1]:
+            poly.Add(gp.gp_Pnt(float(x), float(y), float(z)))
+        poly.Close()
+        return poly.Wire()
+
+    prisms = []
+    for side, z0, z1 in (("F", T - ENGRAVE_DEPTH, T + 1), ("B", -1.0, ENGRAVE_DEPTH)):
+        for p in _polys(model.engrave_region(side)):
+            p = orient(p, 1.0)                # ngoài CCW, lỗ CW
+            face = BB.BRepBuilderAPI_MakeFace(wire(p.exterior, z0), True)
+            for hole in p.interiors:
+                face.Add(wire(hole, z0))
+            prisms.append(BP.BRepPrimAPI_MakePrism(face.Face(), gp.gp_Vec(0, 0, z1 - z0)).Shape())
+    return _bool(o, "BRepAlgoAPI_Cut", [shape], prisms) if prisms else shape
+
+
 def _seg_dist(p, pts):
     a, b = pts[:-1], pts[1:]
     ab = b - a
@@ -177,6 +201,7 @@ def build_step_shape(model: JigModel, log=None):
         log(f"Vát {nch} cạnh")
     if nfail:
         log(f"Không vát được {nfail} nhóm cạnh")
+    shape = _engrave(o, model, shape, T)          # sau cùng để không làm lệch việc tìm cạnh vát
 
     x0, y0, _, _ = model.plate.bounds
     tr = gp.gp_Trsf()

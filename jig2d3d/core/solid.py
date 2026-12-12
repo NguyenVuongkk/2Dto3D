@@ -6,7 +6,7 @@ from manifold3d import CrossSection, Manifold, OpType
 from shapely.geometry.polygon import orient
 
 from .materials import DENSITY_MAP
-from .model import JigModel, _polys, chamfer_sides, path_rule
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, path_rule
 from .rules import LayerRule
 
 EPS = 0.02
@@ -155,6 +155,12 @@ def _build_solid(model: JigModel, coarse: float):
     if chams:
         plate = plate - Manifold.batch_boolean(chams, OpType.Add)
 
+    # khắc laser chìm nông; không làm thô theo coarse để chữ nhỏ không méo
+    for side, z0, z1 in (("F", T - ENGRAVE_DEPTH, T + 1), ("B", -1, ENGRAVE_DEPTH)):
+        region = model.engrave_region(side)
+        if not region.is_empty:
+            plate = plate - _prism(region, z0, z1)
+
     mesh = plate.to_mesh()
     verts = np.array(mesh.vert_properties, dtype=float)[:, :3]
     tris = np.array(mesh.tri_verts, dtype=np.int64)
@@ -174,18 +180,22 @@ def _label_faces(model: JigModel, verts, tris):
     zc = p[:, :, 2].mean(axis=1)
     fdep = {n: model.rule(n).depth for n in model.layers_of("F") if n in model.regions}
     bdep = {n: model.rule(n).depth for n in model.layers_of("B") if n in model.regions}
+    fz = T - ENGRAVE_DEPTH if not model.engrave_region("F").is_empty else None     # đáy nét khắc
+    bz = ENGRAVE_DEPTH if not model.engrave_region("B").is_empty else None
     labels = []
     for z, k in zip(zc, nz):
         if k > 0.99:
             if abs(z - T) < 1e-3:
                 labels.append("@TOP")
                 continue
-            lab = next((n for n, d in fdep.items() if abs(T - d - z) < 1e-3), "@STEP")
+            lab = next((n for n, d in fdep.items() if abs(T - d - z) < 1e-3),
+                       "@LASER" if fz is not None and abs(z - fz) < 1e-3 else "@STEP")
         elif k < -0.99:
             if abs(z) < 1e-3:
                 labels.append("@BOTTOM")
                 continue
-            lab = next((n for n, d in bdep.items() if abs(d - z) < 1e-3), "@STEP")
+            lab = next((n for n, d in bdep.items() if abs(d - z) < 1e-3),
+                       "@LASER" if bz is not None and abs(z - bz) < 1e-3 else "@STEP")
         elif 0.05 < abs(k) < 0.99:
             lab = "@CHAMFER"
         else:

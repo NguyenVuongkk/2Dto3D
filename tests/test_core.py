@@ -854,3 +854,31 @@ def test_arrow_tip_stays_away_from_covering_part():
     x, y = (int(v) for v in anchor_points(ids, 2, {})[0])
     r = ANCHOR_INSET - 1
     assert np.all(ids[y - r:y + r + 1, x] == 1) and np.all(ids[y, x - r:x + r + 1] == 1)
+
+
+def test_laser_text_engraved_in_solid_and_step(tmp_path):
+    """Chữ (cả trong block) và nét trên layer khắc laser (KHAC) khắc chìm 0.1 mm, lưới và STEP khớp nhau."""
+    from jig2d3d.core.model import ENGRAVE_DEPTH, ENGRAVE_WIDTH
+    from jig2d3d.core.solid import build_solid, mesh_volume
+    from jig2d3d.core.step import build_step_shape, shape_volume
+
+    doc = ezdxf.new(setup=True)
+    msp = doc.modelspace()
+    rect(msp, "PHOI 5", 0, 0, 100, 60)
+    msp.add_text("JIG-08", height=8, dxfattribs={"layer": "KHAC", "insert": (10, 10)})
+    msp.add_line((10, 30), (60, 30), dxfattribs={"layer": "KHAC"})
+    doc.blocks.new("MA").add_text("AB", height=8, dxfattribs={"layer": "KHAC"})
+    msp.add_blockref("MA", (10, 40))
+    path = tmp_path / "khac.dxf"
+    doc.saveas(path)
+    m = JigModel(str(path))
+    region = m.engrave_region("F")
+    line = 50 * ENGRAVE_WIDTH
+    assert region.area > line + 20                              # có ruột chữ, không chỉ nét kẻ
+    assert any(p.bounds[1] >= 39 for p in region.geoms)         # chữ nằm trong block
+    verts, tris, labels = build_solid(m)
+    expect = 100 * 60 * 5 - region.area * ENGRAVE_DEPTH
+    assert abs(mesh_volume(verts, tris) - expect) < 0.05
+    assert "@LASER" in labels
+    assert abs(shape_volume(build_step_shape(m)) - expect) < 0.05
+

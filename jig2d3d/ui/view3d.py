@@ -66,7 +66,9 @@ def face_colors(labels, layer_colors, material: str, by_depth: bool):
     for i, lab in enumerate(labels):
         c = cache.get(lab)
         if c is None:
-            if lab in ("@TOP", "@BOTTOM") or not by_depth:
+            if lab == "@LASER":
+                c = mat * 0.3                      # đáy nét khắc: tối hơn để đọc được chữ
+            elif lab in ("@TOP", "@BOTTOM") or not by_depth:
                 c = mat
             elif lab in ("@WALL", "@CHAMFER", "@STEP"):
                 c = mat * 0.75 + 20
