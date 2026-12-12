@@ -821,10 +821,8 @@ def test_pdf_table_and_codes(tmp_path):
     set_position(a, part["A06_Duoi2_0"], "TREN", 3)
     assert part_code(part["A06_Duoi2_0"]) == "A06"
     rows = bom_rows(a)
-    assert [r[1] for r in rows[:-1]] == ["A01", "A02", "A03", "A04", "A05", "A06", "P1"]
+    assert [r[1] for r in rows] == ["A01", "A02", "A03", "A04", "A05", "A06", "P1"]
     assert rows[0][2:6] == ["", "100", "80", "10"] and rows[0][6] == "Nhôm" and rows[0][8].endswith("g")
-    assert rows[-1][1] == "Tổng thể cả bộ" and rows[-1][7] == "7"
-    assert rows[-1][3:6] == [f"{round(v, 2):g}" for v in a.size]
     part["A06_Duoi2_0"].alias = "定位销"                  # tên thay thế vào cột riêng, mã bản vẽ giữ nguyên
     row = next(r for r in bom_rows(a) if r[1] == "A06")
     assert row[2] == "定位销" and part_code(part["A06_Duoi2_0"]) == "定位销"

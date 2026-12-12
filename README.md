@@ -150,8 +150,10 @@ phóng bằng chuột) với:
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: khổ A4, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
-  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách), tiêu đề, kích thước tổng thể và **bảng thông số**
-  (mã bản vẽ, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng; dòng cuối là tổng thể cả bộ). Linh kiện giống
+  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách) hoặc tên thay thế. Tiêu đề **BẢN VẼ LẮP GHÉP
+  VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
+  chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
+  gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Phần mềm **tự chọn khổ dọc hay ngang** và chỗ đặt bảng (dưới hình / bên phải) sao cho hình 3D
   to nhất; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị cắt. Thường là 1 trang; bảng quá dài làm
   hình bé đi nhiều thì bảng chuyển sang trang sau. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;

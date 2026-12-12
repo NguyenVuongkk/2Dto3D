@@ -424,7 +424,7 @@ def test_blank_material_writes_nothing(tmp_path):
 
     from jig2d3d.core.assembly import build_assembly, save_positions
     from jig2d3d.ui.asm_panel import MaterialBox
-    from jig2d3d.ui.asm_pdf import bom_rows
+    from jig2d3d.ui.asm_pdf import bom_rows, heading_text
 
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     box = MaterialBox("")
@@ -446,7 +446,8 @@ def test_blank_material_writes_nothing(tmp_path):
     rows = bom_rows(asm)
     blank = next(r for r in rows if r[1] == "B")
     assert blank[6] == "" and blank[8] == ""
-    assert rows[-1][6] and ", " not in rows[-1][6] and rows[-1][8].startswith("≥ ")
+    head = heading_text(asm, "m")[1]
+    assert "(100%)" in head[1] and "≥ " in head[2]
     save_positions(asm)
     again = build_assembly(JigModel(str(p)))
     assert next(q for q in again.parts if q.block == "B_Tren1_0").material == ""

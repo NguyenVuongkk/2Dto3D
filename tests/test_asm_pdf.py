@@ -63,7 +63,7 @@ def test_orientation_follows_picture(pic, portrait):
     """Hình cao -> khổ dọc, hình rộng -> khổ ngang; bảng không đè lên vùng hình."""
     from jig2d3d.ui.asm_pdf import M, choose_page, text_px
     dev = _device()
-    page = choose_page(dev, text_px(dev), pic, [ROW] * 8, ("BẢN VẼ", "Kích thước"), (400, 400, 90, 4))
+    page = choose_page(dev, text_px(dev), pic, [ROW] * 8, ("BẢN VẼ", ["Kích thước"]), (400, 400, 90, 4))
     assert page.portrait == portrait and page.mode == "bottom"
     assert page.area.bottom() <= page.size[1] - M - page.table.height
     assert page.table.width <= page.size[0] - 2 * M
@@ -74,7 +74,7 @@ def test_long_table_moves_to_next_page():
     dev = _device()
     px = text_px(dev)
     rows = [ROW] * 60
-    assert choose_page(dev, px, (550, 1000), rows, ("BẢN VẼ", "Kích thước"), (400, 400, 90, 4)).mode == "next"
+    assert choose_page(dev, px, (550, 1000), rows, ("BẢN VẼ", ["Kích thước"]), (400, 400, 90, 4)).mode == "next"
     table = layout_table(dev, px, COLUMNS, rows, 2830)
     pages = table_pages(table, 1960)
     assert len(pages) > 1 and all(p[0] == 0 for p in pages)
@@ -94,3 +94,20 @@ def test_pdf_export(tmp_path, n):
     import re
     pages = len(re.findall(rb"/Type\s*/Page[^s]", data))
     assert pages == 1 if n < 10 else pages >= 1
+
+
+def test_heading_project_code_and_materials():
+    """Mã hạng mục theo số KTD nhiều mã bản vẽ nhất; 2 vật liệu nặng nhất, phần còn lại = 100 - phần đầu."""
+    from types import SimpleNamespace as NS
+    from jig2d3d.ui.asm_pdf import material_share, project_code
+
+    def part(code, material="Nhôm", g=100.0, pos="TREN"):
+        return NS(named=NS(code=code), bn=NS(pos=pos), block=code, material=material, mass_g=g)
+
+    parts = [part("KTD002122-01", "Nhôm", 700, "BASE"), part("KTD002122-02", "SUS304", 200),
+             *(part("KTD000999-07", "POM", 50) for _ in range(5)), part("CHOT3X15", "", 0)]
+    assert project_code(parts) == "KTD002122"          # linh kiện dùng chung nhiều chiếc không lấn át
+    text = material_share(parts)
+    assert "(61%)" in text and "(39%)" in text          # 700 / 1150; POM 250 đứng thứ 2
+    assert text.index("(61%)") < text.index("(39%)")
+    assert project_code([part("CHOT3X15")]) == "" and material_share([part("A", "", 0)]) == "—"

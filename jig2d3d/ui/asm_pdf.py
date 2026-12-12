@@ -1,5 +1,6 @@
 """Xuất bản vẽ lắp ráp PDF: hình chiếu trục đo đã nổ, mũi tên chỉ vào từng linh kiện (ghi mã bản vẽ),
-bảng kích thước – vật liệu – trọng lượng (đơn vị mm).
+bảng kích thước – vật liệu – trọng lượng (đơn vị mm). Đầu trang ghi mã hạng mục, kích thước tổng, 2 vật liệu
+chính và khối lượng cả bộ.
 
 Khổ A4, tự chọn dọc / ngang và chỗ đặt bảng sao cho hình 3D to nhất (plan_page). Chữ cao 3,5 mm khi in;
 ô và nhãn dài thì xuống dòng, không cắt, không đè nhau.
@@ -202,9 +203,55 @@ def total_mass_text(parts) -> str:
     return "≥ " + text if text and any(not p.material for p in parts) else text
 
 
+def project_code(parts) -> str:
+    """Mã hạng mục 'KTDxxxxxx' có nhiều mã bản vẽ nhất trong bộ (linh kiện dùng chung lấy từ hạng mục khác
+    không lấn át); bằng nhau thì theo tấm BASE, rồi theo số chi tiết. Không có mã KTD nào thì ''."""
+    codes: dict[str, set] = {}
+    count: dict[str, int] = {}
+    base = set()
+    for p in parts:
+        code = drawing_code(p)
+        m = re.search(PRIORITY_CODE + r"[-_ ]?(\d+)", code, re.IGNORECASE)
+        if not m:
+            continue
+        key = PRIORITY_CODE + m[1]
+        codes.setdefault(key, set()).add(code.casefold())
+        count[key] = count.get(key, 0) + 1
+        if p.bn.pos == "BASE":
+            base.add(key)
+    return max(codes, key=lambda k: (len(codes[k]), k in base, count[k]), default="")
+
+
+def material_share(parts) -> str:
+    """2 vật liệu nặng nhất: 'A (x%) + B (100-x%)'; vật liệu khác không tính, linh kiện để trống bỏ qua."""
+    mass: dict[str, float] = {}
+    for p in parts:
+        if p.material and p.mass_g > 0:
+            mass[p.material] = mass.get(p.material, 0.0) + p.mass_g
+    if not mass:
+        return "—"
+    top = sorted(mass, key=lambda m: -mass[m])
+    if len(top) == 1:
+        return f"{material_label(top[0])} (100%)"
+    first = min(99, round(100 * mass[top[0]] / sum(mass.values())))
+    return f"{material_label(top[0])} ({first}%) + {material_label(top[1])} ({100 - first}%)"
+
+
+def heading_text(asm: Assembly, title: str) -> tuple[str, list[str]]:
+    """(tiêu đề trang, các mục của dòng thông tin chung)."""
+    code = project_code(asm.parts)
+    head = tr("BẢN VẼ LẮP GHÉP VÀ BOM HẠNG MỤC {code}", code=code or title)
+    x, y, z = (f"{round(v, 2):g}" for v in asm.size)
+    kg = f"{sum(p.mass_g for p in asm.parts) / 1000:.3f} kg"
+    if any(not p.material for p in asm.parts):
+        kg = "≥ " + kg                  # phần để trống vật liệu chưa được cộng
+    return head, [tr("Kích thước tổng: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z),
+                  tr("Vật liệu: {m}", m=material_share(asm.parts)), tr("Trọng lượng: {m}", m=kg)]
+
+
 def bom_rows(asm: Assembly) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, tên, kích thước, vật liệu) gộp lại,
-    trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
+    trọng lượng là của cả số lượng."""
     groups: dict[tuple, list] = {}
     rank = {id(p): i for i, p in enumerate(asm.order)}          # theo bảng trên màn hình nếu đã có
     for p in sorted(sorted(asm.parts, key=default_key), key=lambda p: rank.get(id(p), len(rank))):
@@ -213,9 +260,6 @@ def bom_rows(asm: Assembly) -> list[list[str]]:
     for n, ((code, name, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
         rows.append([str(n), code, name, x, y, z, material_label(material), str(len(parts)),
                      fmt_mass(sum(p.mass_g for p in parts))])
-    materials = ", ".join(dict.fromkeys(material_label(p.material) for p in asm.parts if p.material))
-    rows.append(["", tr("Tổng thể cả bộ"), "", *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
-                 total_mass_text(asm.parts)])
     return rows
 
 
@@ -265,7 +309,7 @@ def compact_rows(rows):
 
 @dataclass
 class Table:
-    """Bảng đã tính bố cục: dòng 0 là tiêu đề, dòng cuối là tổng cả bộ."""
+    """Bảng đã tính bố cục: dòng 0 là tiêu đề."""
     widths: list[float]
     cells: list[list[list[str]]]     # [dòng][cột] -> các dòng chữ
     heights: list[float]
@@ -282,7 +326,7 @@ class Table:
 def layout_table(device, px: int, header, rows, max_w: float) -> Table | None:
     """Cột rộng vừa đủ chữ; quá `max_w` thì bóp dần cột rộng nhất (chữ xuống dòng). Không nổi -> None."""
     lines = [[tr(h) for h in header]] + rows
-    bold = {0, len(lines) - 1}
+    bold = {0}
     fms = [QtGui.QFontMetricsF(_font(px, b), device) for b in (False, True)]
     want, soft, least = [], [], []     # soft: đủ cho các dòng linh kiện không phải ngắt
     for c in range(len(header)):
@@ -291,13 +335,13 @@ def layout_table(device, px: int, header, rows, max_w: float) -> Table | None:
         for r, row in enumerate(lines):
             fm = fms[r in bold]
             w = max(w, fm.horizontalAdvance(row[c]))
-            if 0 < r < len(lines) - 1:
+            if r > 0:
                 own = max(own, fm.horizontalAdvance(row[c]))
             m = max([m] + [fm.horizontalAdvance(t.rstrip()) for t in _TOKEN.findall(row[c])])
         want.append(math.ceil(w) + 2 * PAD_X + 2)
         least.append(math.ceil(min(m, w)) + 2 * PAD_X + 2)
         soft.append(max(least[-1], math.ceil(own) + 2 * PAD_X + 2))
-    for floor in (soft, least):              # ngắt tiêu đề / dòng tổng trước, dòng linh kiện sau cùng
+    for floor in (soft, least):              # ngắt tiêu đề trước, dòng linh kiện sau cùng
         while sum(want) > max_w:
             c = max(range(len(want)), key=lambda i: want[i] - floor[i])
             if want[c] <= floor[c]:
@@ -353,9 +397,15 @@ def plan_page(device, px: int, portrait: bool, mode: str, pic: tuple[int, int], 
             return None
         right = W - M - table.width - 30
     head, top = [], float(M)
-    for text, size, bold in ((heading[0], round(px * 1.3), True), (heading[1], px, False)):
+    for segments, size, bold in (([heading[0]], round(px * 1.3), True), (heading[1], px, False)):
         fm = QtGui.QFontMetricsF(_font(size, bold), device)
-        parts = wrap_text(fm, text, right - M)
+        parts: list[str] = []
+        for seg in segments:            # các mục nằm chung dòng nếu vừa, không thì xuống dòng cả mục
+            joined = f"{parts[-1]}      {seg}" if parts else seg
+            if parts and fm.horizontalAdvance(joined) <= right - M:
+                parts[-1] = joined
+            else:
+                parts += wrap_text(fm, seg, right - M)
         head.append((size, bold, parts))
         top += len(parts) * math.ceil(fm.lineSpacing())
     top += 20
@@ -391,7 +441,7 @@ def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: flo
     black = QtGui.QColor("#111111")
     y = top
     for r in range(len(table.cells)) if order is None else order:
-        bold = r in (0, len(table.cells) - 1)
+        bold = r == 0
         h = table.heights[r]
         if bold:
             pt.fillRect(QtCore.QRectF(left, y, table.width, h), QtGui.QColor("#e8ecf0"))
@@ -457,9 +507,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     widths = [max((fm.horizontalAdvance(t) for i in idx for t in texts[i]), default=0) + 12
               for idx in (order[:half], order[half:])]
     label_h = max(len(t) for t in texts) * line_h + 18
-    sx, sy, sz = (f"{round(v, 2):g}" for v in asm.size)
-    heading = (tr("BẢN VẼ LẮP RÁP – {name}", name=title),
-               tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=sx, y=sy, z=sz))
+    heading = heading_text(asm, title)
     rows = bom_rows(asm)
     page = choose_page(pdf, px, (cw, ch), rows, heading, (widths[0], widths[1], label_h, half))
     pdf.setPageOrientation(QtGui.QPageLayout.Portrait if page.portrait else QtGui.QPageLayout.Landscape)

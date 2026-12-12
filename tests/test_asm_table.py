@@ -188,7 +188,7 @@ def test_ktd_codes_first_and_pdf_follows_table(tmp_path):
     asm = build_assembly(JigModel(str(p)))
 
     def codes():
-        return [r[1] for r in bom_rows(asm)[:-1]]
+        return [r[1] for r in bom_rows(asm)]
 
     want = ["KTD1-01", "KTD1-02", "KTD1-10", "CHANCAOSU", "CHOT3X15"]
     assert codes() == want
