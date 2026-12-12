@@ -1,6 +1,7 @@
 """Xuất hàng loạt: dựng 3D từng linh kiện, hộp thoại xem trước (không có bản vẽ 2D), xuất STEP tự động."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import traceback
 from dataclasses import dataclass, field
@@ -9,7 +10,8 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, build_assembly, save_assembly_step
-from ..core.batch import Part, export_part_step, part_model, safe_name, unique_names
+from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_step, part_model, safe_name,
+                          unique_names)
 from ..core.model import JigModel
 from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
@@ -85,7 +87,8 @@ class ExportJob(QtCore.QThread):
         for i, (b, path, name) in enumerate(self.jobs):
             self.progress.emit(i, name)
             try:
-                vol = export_part_step(b.model, path, name, self.mode)
+                write = export_part_step if isinstance(b, Built) else export_asm_part
+                vol = write(b.model if isinstance(b, Built) else b, path, name, self.mode)
                 self.ok.append((path, vol))
             except Exception as e:
                 traceback.print_exc()
@@ -326,13 +329,15 @@ class CardGrid(QtWidgets.QScrollArea):
 
 
 class BatchDialog(QtWidgets.QDialog):
-    """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' để xuất tất cả."""
+    """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' theo phạm vi đã chọn:
+    chỉ bản lắp ráp (mặc định), chỉ linh kiện đã tích chọn, hoặc toàn bộ."""
 
     def __init__(self, parent, title: str, items: list[Built],
                  asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None):
         super().__init__(parent)
         self.base_model = base
         self.items = items
+        self.asm = asm if asm is not None and asm.parts else None
         self.view = None
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
@@ -400,7 +405,16 @@ class BatchDialog(QtWidgets.QDialog):
                                           for c in self.cards])
             row.addWidget(b_all)
             row.addWidget(b_ok)
-        ok = QtWidgets.QPushButton(tr("Xuất STEP đã chọn") if items else tr("Xuất STEP tất cả"))
+        row.addWidget(QtWidgets.QLabel(tr("Xuất:")))
+        self.cb_scope = QtWidgets.QComboBox()
+        if self.asm is not None:                      # mục đầu là mặc định, không nhớ lựa chọn lần trước
+            self.cb_scope.addItem(tr("Chỉ bản lắp ráp"), "asm")
+        self.cb_scope.addItem(tr("Chỉ linh kiện đã tích chọn"), "parts")
+        self.cb_scope.addItem(tr("Toàn bộ"), "all")
+        self.cb_scope.setMinimumWidth(max(self.cb_scope.fontMetrics().horizontalAdvance(self.cb_scope.itemText(i))
+                                          for i in range(self.cb_scope.count())) + 70)
+        row.addWidget(self.cb_scope)
+        ok = QtWidgets.QPushButton(tr("Xuất STEP"))
         theme.set_prop(ok, primary=True)
         ok.setAutoDefault(False)
         ok.clicked.connect(self.accept)
@@ -423,10 +437,24 @@ class BatchDialog(QtWidgets.QDialog):
         raw = [safe_name(b.name or b.part.name) or b.part.default for b in self.items]
         return unique_names(raw)
 
-    def selected_pairs(self) -> list[tuple[Built, str]]:
-        """Các linh kiện đã tích chọn kèm tên file cuối cùng."""
-        return [(b, nm) for b, nm in zip(self.items, self.names())
-                if b.selected and b.model is not None and not b.error]
+    def export_plan(self) -> tuple[list, Assembly | None]:
+        """([(linh kiện, tên file)], bộ lắp ghép cần ghi hoặc None) theo phạm vi đang chọn.
+
+        'Linh kiện' là các thẻ nhỏ; bản vẽ không có thẻ nào (chỉ có khung lắp ghép) thì là các dòng trong
+        bảng lắp ghép. 'Toàn bộ' bỏ qua mọi ô tích."""
+        scope = self.cb_scope.currentData()
+        everything = scope == "all"
+        asm = self.asm
+        if asm is not None and everything:
+            asm = dataclasses.replace(asm, parts=[dataclasses.replace(p, shown=True) for p in asm.parts])
+        if scope == "asm":
+            return [], asm if any(p.shown for p in asm.parts) else None
+        if self.items:
+            files = [(b, nm) for b, nm in zip(self.items, self.names())
+                     if (b.selected or everything) and b.model is not None and not b.error]
+        else:
+            files = asm_part_files([p for p in asm.parts if p.shown]) if asm is not None else []
+        return files, asm if everything else None
 
     def done(self, r):
         if self.view is not None:

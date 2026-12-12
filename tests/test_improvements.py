@@ -314,3 +314,18 @@ def test_parallel_projection_and_six_views():
     # phóng 2 lần quanh điểm (10, 0): điểm đó đứng yên trên màn hình, camera không tiến vào mô hình
     pos, fp = nav3d.zoom_parallel((0, 0, 100), (0, 0, 0), (10, 0, 5), 2.0)
     assert np.allclose(fp, (5, 0, 0)) and np.allclose(pos, (5, 0, 100))
+
+
+def test_asm_part_files_one_file_per_distinct_part():
+    """Xuất riêng linh kiện của bộ lắp ghép: chi tiết giống nhau 1 file, tên theo mã bản vẽ, không trùng."""
+    from types import SimpleNamespace
+
+    from jig2d3d.core.batch import asm_part_files
+
+    def part(code, t, vol):
+        return SimpleNamespace(named=SimpleNamespace(code=code), bn=None, block=code, T=t, volume=vol)
+
+    parts = [part("JIG01", 5, 1000), part("JIG01", 5, 1000.2), part("CHOT", 8, 50), part("JIG01", 6, 1200)]
+    parts[0].block, parts[3].block = "JIG01_BASE", "JIG01_Tren1"
+    assert [name for _, name in asm_part_files(parts)] == ["JIG01_BASE", "CHOT", "JIG01_Tren1"]
+

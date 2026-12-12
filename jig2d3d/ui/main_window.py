@@ -964,16 +964,17 @@ class MainWindow(QtWidgets.QMainWindow):
             box = BatchDialog(self, title, items, asm, stem + "_lapghep", note, base=base)
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
-            todo = box.selected_pairs()
-            bad = sum(1 for b, _ in todo if b.model.errors) + (1 if asm is not None and asm.errors else 0)
-            if not todo and not (asm is not None and asm.parts):
+            todo, asm_out = box.export_plan()
+            models = [b.model for b, _ in todo if b.model is not None]
+            bad = sum(1 for m in models if m.errors) + (1 if asm_out is not None and asm_out.errors else 0)
+            if not todo and asm_out is None:
                 QtWidgets.QMessageBox.warning(self, APP, tr("Chưa chọn linh kiện nào để xuất."))
                 continue
             if bad and not self._ask(tr("Có {n} linh kiện còn lỗi (viền đỏ). Vẫn xuất? "
                                         "(các nét lỗi sẽ bị bỏ qua, linh kiện không dựng được sẽ bị bỏ)", n=bad)):
                 continue
             mode = "exact"
-            if any(b.model.layers_of("VTOOL") for b, _ in todo) and todo:
+            if any(m.layers_of("VTOOL") for m in models):
                 mode = self._ask_step_mode()
                 if mode is None:
                     continue
@@ -984,7 +985,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 continue
             self.settings.setValue("last_out_dir", d)
             jobs = [(b, os.path.join(d, nm + ".step"), nm) for b, nm in todo]
-            asm_path = os.path.join(d, stem + "_lapghep.step") if (asm is not None and asm.parts) else ""
+            asm_path = os.path.join(d, stem + "_lapghep.step") if asm_out is not None else ""
             exist = [j for j in jobs if os.path.exists(j[1])] + ([1] if asm_path and os.path.exists(asm_path) else [])
             if exist and not self._ask(tr("Có {n} file đã tồn tại trong thư mục. Ghi đè?", n=len(exist))):
                 continue
@@ -994,7 +995,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not total:
             return tr("Không có gì để xuất.")
         dlg = self._progress(tr("Đang xuất STEP..."), total)
-        job = ExportJob(jobs, mode, asm if asm_path else None, asm_path)
+        job = ExportJob(jobs, mode, asm_out, asm_path)
         job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
             tr("Đang xuất STEP: {i}/{n}  {name}", i=i + 1, n=total, name=name))))
         self._wait(job)

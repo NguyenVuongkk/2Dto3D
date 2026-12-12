@@ -255,3 +255,26 @@ def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact") ->
     shape = build_step_shape(pm)
     save_step(path, shape, name)
     return shape_volume(shape)
+
+
+def asm_part_files(parts) -> list[tuple]:
+    """Linh kiện của bộ lắp ghép cần ghi file riêng: [(AsmPart, tên file)], mỗi chi tiết giống nhau 1 file.
+    Tên = mã bản vẽ (tên block bỏ phần quy định vị trí lắp); nhiều chi tiết khác nhau chung mã thì lấy cả tên
+    block cho dễ phân biệt. Xoay khi chèn vẫn là cùng một chi tiết."""
+    uniq: dict[tuple, object] = {}
+    for p in parts:
+        code = (p.named or p.bn).code or p.block
+        uniq.setdefault((code, round(p.T, 2), round(p.volume)), p)
+    codes = [key[0] for key in uniq]
+    names = unique_names([safe_name(code if codes.count(code) == 1 else p.block) or "linh_kien"
+                          for code, p in zip(codes, uniq.values())])
+    return list(zip(uniq.values(), names))
+
+
+def export_asm_part(p, path: str, name: str, mode: str = "exact") -> float:
+    """Ghi STEP riêng 1 linh kiện của bộ lắp ghép (block 2D hoặc khối gốc từ file STEP); trả về thể tích (mm³)."""
+    if p.shape is None:
+        return export_part_step(p.model, path, name, mode)
+    from .step import save_step, shape_volume
+    save_step(path, p.shape, name)
+    return shape_volume(p.shape)
