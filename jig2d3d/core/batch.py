@@ -20,6 +20,7 @@ from shapely.geometry import Polygon, box
 from ..i18n import tr
 
 from .model import JigModel
+from .part_colors import part_rgb
 from .rules import parse_layer
 from .solid import build_solid, mesh_volume
 
@@ -244,16 +245,22 @@ def part_model(base: JigModel, part: Part) -> JigModel:
     return m
 
 
-def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact") -> float:
+def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", color: int = 0) -> float:
     """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V)."""
     if mode == "mesh":
         from .step_mesh import save_step_mesh
         v, t, _ = build_solid(pm, coarse=0.05)
         save_step_mesh(path, v, t, name)
+        if part_rgb(color):
+            from .step import recolor_step
+            recolor_step(path, name, part_rgb(color))
         return mesh_volume(v, t)
-    from .step import build_step_shape, save_step, shape_volume
+    from .step import build_step_shape, save_step, save_step_colored, shape_volume
     shape = build_step_shape(pm)
-    save_step(path, shape, name)
+    if part_rgb(color):
+        save_step_colored(path, shape, name, part_rgb(color))
+    else:
+        save_step(path, shape, name)
     return shape_volume(shape)
 
 
@@ -264,7 +271,7 @@ def asm_part_files(parts) -> list[tuple]:
     uniq: dict[tuple, object] = {}
     for p in parts:
         code = (p.named or p.bn).code or p.block
-        uniq.setdefault((code, round(p.T, 2), round(p.volume)), p)
+        uniq.setdefault((code, round(p.T, 2), round(p.volume), p.color), p)
     codes = [key[0] for key in uniq]
     names = unique_names([safe_name(code if codes.count(code) == 1 else p.block) or "linh_kien"
                           for code, p in zip(codes, uniq.values())])
@@ -274,7 +281,10 @@ def asm_part_files(parts) -> list[tuple]:
 def export_asm_part(p, path: str, name: str, mode: str = "exact") -> float:
     """Ghi STEP riêng 1 linh kiện của bộ lắp ghép (block 2D hoặc khối gốc từ file STEP); trả về thể tích (mm³)."""
     if p.shape is None:
-        return export_part_step(p.model, path, name, mode)
-    from .step import save_step, shape_volume
-    save_step(path, p.shape, name)
+        return export_part_step(p.model, path, name, mode, p.color)
+    from .step import save_step, save_step_colored, shape_volume
+    if part_rgb(p.color):
+        save_step_colored(path, p.shape, name, part_rgb(p.color))
+    else:
+        save_step(path, p.shape, name)
     return shape_volume(p.shape)

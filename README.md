@@ -53,6 +53,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   trên thanh công cụ rồi chọn file.
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
   vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
+- **Màu từng linh kiện**: ô màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) gồm
+  **Tự động** và 9 màu cơ bản AutoCAD (1–9). Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
 - Ổn thì chọn phạm vi ở ô **Xuất** rồi bấm **Xuất STEP**, chọn thư mục:
   - **Chỉ bản lắp ráp** (mặc định khi có khung `lapghep`): 1 file STEP lắp ráp, gồm các linh kiện đang tích trong bảng lắp ghép.
   - **Chỉ linh kiện đã tích chọn**: mỗi linh kiện ra 1 file `.step` riêng (theo ô tích trên thẻ; bản vẽ chỉ có khung lắp

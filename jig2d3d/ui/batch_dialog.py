@@ -17,7 +17,7 @@ from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
 from ..i18n import tr
 from . import theme
-from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
+from .asm_panel import AssemblyEditor, AssemblyView, ColorBox, MaterialBox, make_plotter, poly_and_edges
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
 from .viewbar import make_view_bar
@@ -39,6 +39,7 @@ class Built:
     material: str = field(default_factory=default_name)
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
+    color: int = 0               # màu người dùng chọn (ACI 1–9), 0 = tự động
 
     @property
     def model_colors(self) -> dict:
@@ -87,8 +88,10 @@ class ExportJob(QtCore.QThread):
         for i, (b, path, name) in enumerate(self.jobs):
             self.progress.emit(i, name)
             try:
-                write = export_part_step if isinstance(b, Built) else export_asm_part
-                vol = write(b.model if isinstance(b, Built) else b, path, name, self.mode)
+                if isinstance(b, Built):
+                    vol = export_part_step(b.model, path, name, self.mode, b.color)
+                else:
+                    vol = export_asm_part(b, path, name, self.mode)
                 self.ok.append((path, vol))
             except Exception as e:
                 traceback.print_exc()
@@ -137,7 +140,7 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
             try:
                 pl.clear()
                 mesh, edges = poly_and_edges(b.verts, b.tris)
-                mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, material, by_depth)
+                mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, material, by_depth, b.color)
                 pl.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25, ambient=0.15,
                             show_scalar_bar=False)
                 pl.add_mesh(edges, color="#111111", line_width=2)
@@ -187,7 +190,7 @@ class PartCard(QtWidgets.QFrame):
         self.b = b
         self.setObjectName("partCard")
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setFixedWidth(CARD[0] + 16)
+        self.setFixedWidth(CARD[0] + 34)     # đủ rộng cho ô màu '5 Xanh dương'
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(4)
@@ -199,7 +202,14 @@ class PartCard(QtWidgets.QFrame):
                 *CARD, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
         else:
             img.setText("—")
-        v.addWidget(img)
+        v.addWidget(img, 0, QtCore.Qt.AlignHCenter)
+        self.img = img
+        self.thumb_style = (default_name(), True)     # (vật liệu, tô theo độ sâu) để vẽ lại ảnh khi đổi màu
+        self.color = ColorBox(b.color)
+        self.color.setMinimumWidth(0)
+        self.color.setEnabled(not b.error)
+        self.color.currentIndexChanged.connect(self._paint)
+        v.addWidget(self.color)
         foot = QtWidgets.QHBoxLayout()
         foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(4)
@@ -215,6 +225,16 @@ class PartCard(QtWidgets.QFrame):
         foot.addWidget(self.title, 1)
         v.addLayout(foot)
         self.refresh()
+
+    def _paint(self, _=None):
+        self.b.color = self.color.currentData()
+        self.repaint_thumb()
+
+    def repaint_thumb(self):
+        render_thumbs([self.b], *self.thumb_style)
+        if self.b.image is not None:
+            self.img.setPixmap(QtGui.QPixmap.fromImage(self.b.image).scaled(
+                *CARD, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
 
     def _on_check(self, on: bool):
         self.b.selected = on
@@ -256,7 +276,8 @@ class PartDialog(QtWidgets.QDialog):
             center = (b.verts.min(axis=0) + b.verts.max(axis=0)) / 2
             self.plotter, self.nav = make_plotter(self, lambda: tuple(center))
             mesh, edges = poly_and_edges(b.verts, b.tris)
-            mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True)
+            mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True, b.color)
+            self.mesh = mesh
             self.plotter.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25,
                                   ambient=0.15, show_scalar_bar=False)
             self.plotter.add_mesh(edges, color="#111111", line_width=1.5)
@@ -278,6 +299,16 @@ class PartDialog(QtWidgets.QDialog):
                 info.setText(_info(b))
             box.currentIndexChanged.connect(pick)
             row.addWidget(box)
+            row.addWidget(QtWidgets.QLabel(tr("Màu")))
+            colors = ColorBox(b.color)
+
+            def paint(_):
+                b.color = colors.currentData()
+                if self.plotter is not None:
+                    self.mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True, b.color)
+                    self.plotter.render()
+            colors.currentIndexChanged.connect(paint)
+            row.addWidget(colors)
         v.addLayout(row)
         info.setText(_info(b))
         info.setWordWrap(True)
@@ -316,7 +347,7 @@ class CardGrid(QtWidgets.QScrollArea):
         self._arrange()
 
     def _arrange(self):
-        cols = max(1, (self.viewport().width() - 10) // (CARD[0] + 22))
+        cols = max(1, (self.viewport().width() - 10) // (CARD[0] + 40))
         if cols == self.cols:
             return
         self.cols = cols
@@ -429,7 +460,13 @@ class BatchDialog(QtWidgets.QDialog):
             btn.setAutoDefault(False)
 
     def _enlarge(self, card: PartCard):
+        before = card.b.color
         PartDialog(self, card.b).exec()
+        if card.b.color != before:
+            card.color.blockSignals(True)
+            card.color.setCurrentIndex(card.color.findData(card.b.color))
+            card.color.blockSignals(False)
+            card.repaint_thumb()
         card.refresh()
 
     def names(self) -> list[str]:

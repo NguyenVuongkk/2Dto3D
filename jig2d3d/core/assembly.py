@@ -28,6 +28,7 @@ from shapely.geometry import Polygon
 
 from .batch import outer_plates
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
+from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
 from .rules import parse_layer
 from .materials import default_name, density_of
@@ -95,6 +96,7 @@ class AsmPart:
     material: str = field(default_factory=default_name)   # tên trong danh sách vật liệu, chọn riêng từng linh kiện
     named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
     shape: object = None                 # khối B-rep gốc (gốc tại góc phôi) nếu block tạo từ file STEP; model = None
+    color: int = 0                       # màu người dùng chọn (ACI 1–9), 0 = tự động
     shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
 
     @property
@@ -407,6 +409,8 @@ def save_positions(asm: Assembly):
             entry.update({"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap})
         if p.material != default_name():
             entry["material"] = p.material
+        if p.color:
+            entry["color"] = p.color
         if entry:
             data[key] = entry
     path = positions_path(asm)
@@ -429,6 +433,8 @@ def load_positions(asm: Assembly):
                 d = data[key]
                 if "pos" in d and d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
                     p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
+                if d.get("color") in PART_COLORS:
+                    p.color = d["color"]
                 if "material" in d:
                     if d["material"] in PART_DENSITY:
                         p.material = d["material"]
@@ -496,13 +502,13 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
             if id(p.model) not in cache:
                 cache[id(p.model)] = build_step_shape(p.model)
             shape = cache[id(p.model)]
-        items.append((shape, (p.x0, p.y0, p.z0), p.name))
+        items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
     from OCP.BRep import BRep_Builder
     from OCP.TopoDS import TopoDS_Compound
     comp = TopoDS_Compound()
     bb = BRep_Builder()
     bb.MakeCompound(comp)
-    for sh, (x0, y0, z0), _ in items:
+    for sh, (x0, y0, z0), *_ in items:
         bb.Add(comp, _shifted(sh, x0, y0, z0))
     vol = shape_volume(comp)
     try:
@@ -525,22 +531,27 @@ def _write_named(path, items, name, _fn):
     from OCP.TDocStd import TDocStd_Document
     from OCP.TopLoc import TopLoc_Location
     from OCP.XCAFApp import XCAFApp_Application
-    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+    from OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool
+
+    from .step import quantity_color
     _fn(Interface_Static, "SetCVal")("write.step.unit", "MM")
     app = _fn(XCAFApp_Application, "GetApplication")()
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
     app.InitDocument(doc)
     st = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main())
+    colors = _fn(XCAFDoc_DocumentTool, "ColorTool")(doc.Main())
     top = st.NewShape()
     _fn(TDataStd_Name, "Set")(top, TCollection_ExtendedString(name))
     # linh kiện cùng khối + cùng tên dùng chung 1 PRODUCT với nhiều TopLoc_Location (nhỏ file, đúng BOM trong CAD)
-    protos: dict[tuple[int, str], object] = {}
-    for sh, (x0, y0, z0), nm in items:
-        pkey = (id(sh), nm)
+    protos: dict[tuple, object] = {}
+    for sh, (x0, y0, z0), nm, rgb in items:
+        pkey = (id(sh), nm, rgb)
         lab = protos.get(pkey)
         if lab is None:
             lab = st.AddShape(sh, False)
             _fn(TDataStd_Name, "Set")(lab, TCollection_ExtendedString(nm))
+            if rgb:
+                colors.SetColor(lab, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
             protos[pkey] = lab
         tr = gp_Trsf()
         tr.SetTranslation(gp_Vec(float(x0), float(y0), float(z0)))

@@ -324,7 +324,7 @@ def test_asm_part_files_one_file_per_distinct_part():
     from jig2d3d.core.batch import asm_part_files
 
     def part(code, t, vol):
-        return SimpleNamespace(named=SimpleNamespace(code=code), bn=None, block=code, T=t, volume=vol)
+        return SimpleNamespace(named=SimpleNamespace(code=code), bn=None, block=code, T=t, volume=vol, color=0)
 
     parts = [part("JIG01", 5, 1000), part("JIG01", 5, 1000.2), part("CHOT", 8, 50), part("JIG01", 6, 1200)]
     parts[0].block, parts[3].block = "JIG01_BASE", "JIG01_Tren1"
@@ -340,3 +340,23 @@ def test_dwgdxf_launch_command(monkeypatch):
     assert args[1:] == ["-m", "jig2d3d.dwgdxf", "--minimized"] and os.path.isdir(os.path.join(cwd, "jig2d3d"))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert dwgdxf.command()[0][1:] == ["--dwgdxf"]
+
+
+def test_part_color_written_to_step(tmp_path):
+    """Màu chọn cho linh kiện (ACI 1–9) ghi vào file STEP; 0 = tự động, không ghi màu."""
+    from jig2d3d.core.batch import export_part_step
+    from jig2d3d.core.part_colors import PART_COLORS, part_rgb
+
+    assert list(PART_COLORS) == list(range(1, 10)) and part_rgb(0) is None and part_rgb(1) == (255, 0, 0)
+    doc = ezdxf.new()
+    doc.modelspace().add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True,
+                                    dxfattribs={"layer": "PHOI 5"})
+    doc.saveas(tmp_path / "m.dxf")
+    m = JigModel(str(tmp_path / "m.dxf"))
+    for mode in ("exact", "mesh"):
+        red, auto = tmp_path / f"red_{mode}.step", tmp_path / f"auto_{mode}.step"
+        assert export_part_step(m, str(red), "A", mode, color=1) == pytest.approx(40 * 30 * 5, abs=0.5)
+        export_part_step(m, str(auto), "A", mode)
+        assert "COLOUR" in red.read_text(errors="ignore")
+        assert "COLOUR" not in auto.read_text(errors="ignore")
+

@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
+from ..core.part_colors import part_rgb
 from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, density_of
 from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
@@ -58,9 +59,10 @@ def aci_rgb(aci: int):
     return (r.r, r.g, r.b)
 
 
-def face_colors(labels, layer_colors, material: str, by_depth: bool):
+def face_colors(labels, layer_colors, material: str, by_depth: bool, color: int = 0):
     """Màu từng mặt tam giác (RGB uint8) theo độ sâu layer hoặc theo vật liệu."""
-    mat = np.array(QtGui.QColor(color_of(material)).getRgb()[:3], float)
+    mat = np.array(part_rgb(color) or QtGui.QColor(color_of(material)).getRgb()[:3], float)
+    by_depth = by_depth and not part_rgb(color)           # đã chọn màu riêng thì tô 1 màu cả linh kiện
     cols = np.empty((len(labels), 3))
     cache = {}
     for i, lab in enumerate(labels):

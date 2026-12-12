@@ -363,6 +363,43 @@ def save_step(path: str, shape, name: str = "JIG"):
         raise RuntimeError("Ghi file STEP thất bại")
 
 
+def quantity_color(rgb):
+    from OCP.Quantity import Quantity_Color, Quantity_TypeOfColor
+    return Quantity_Color(*(v / 255 for v in rgb), Quantity_TypeOfColor.Quantity_TOC_sRGB)
+
+
+def save_step_colored(path: str, shape, name: str, rgb):
+    """Ghi STEP 1 chi tiết kèm màu (XCAF) để phần mềm CAD mở ra đúng màu đã chọn."""
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.XCAFApp import XCAFApp_Application
+    from OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool
+    o = _occ()
+    _fn(o["Interface"].Interface_Static, "SetCVal")("write.step.unit", "MM")
+    app = _fn(XCAFApp_Application, "GetApplication")()
+    doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
+    app.InitDocument(doc)
+    label = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main()).AddShape(shape, False)
+    _fn(TDataStd_Name, "Set")(label, TCollection_ExtendedString(name))
+    colors = _fn(XCAFDoc_DocumentTool, "ColorTool")(doc.Main())
+    colors.SetColor(label, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
+    w = STEPCAFControl_Writer()
+    w.Transfer(doc, o["STEPControl"].STEPControl_AsIs)
+    if w.Write(path) != o["IFSelect"].IFSelect_RetDone:
+        raise RuntimeError("Ghi file STEP thất bại")
+
+
+def recolor_step(path: str, name: str, rgb):
+    """Thêm màu cho file STEP đã ghi (dùng cho STEP dạng lưới vát V)."""
+    from OCP.STEPControl import STEPControl_Reader
+    r = STEPControl_Reader()
+    r.ReadFile(path)
+    r.TransferRoots()
+    save_step_colored(path, r.OneShape(), name, rgb)
+
+
 def shape_volume(shape) -> float:
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps

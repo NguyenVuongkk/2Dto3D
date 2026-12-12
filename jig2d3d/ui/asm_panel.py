@@ -8,6 +8,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
+from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import theme
@@ -24,6 +25,32 @@ ROLE_COLORS = {
     "CHOT": "#e06666",
 }
 EDGE_COLOR = "#0b0d10"
+
+
+def part_color(p) -> str:
+    """Màu hiển thị / xuất của linh kiện: màu người dùng chọn, không chọn thì theo vị trí lắp."""
+    rgb = part_rgb(p.color)
+    return "#%02x%02x%02x" % rgb if rgb else role_color(p)
+
+
+class ColorBox(QtWidgets.QComboBox):
+    """Ô chọn màu 1 linh kiện: Tự động + 9 màu cơ bản của AutoCAD; bỏ qua con lăn để không đổi nhầm."""
+
+    def __init__(self, current: int = 0):
+        super().__init__()
+        self.addItem(tr("Tự động"), 0)
+        for aci, (name, rgb) in PART_COLORS.items():
+            pm = QtGui.QPixmap(14, 14)
+            pm.fill(QtGui.QColor(*rgb))
+            self.addItem(QtGui.QIcon(pm), f"{aci} {tr(name)}", aci)
+        self.setCurrentIndex(self.findData(current))
+        f13 = QtGui.QFont("Segoe UI")
+        f13.setPixelSize(13)
+        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(self.itemText(i)) for i in range(self.count()))
+        self.setMinimumWidth(w + CHROME_COMBO + 20)
+
+    def wheelEvent(self, e):
+        e.ignore()
 
 
 def role_color(p) -> str:
@@ -105,6 +132,7 @@ class _Spin(QtWidgets.QDoubleSpinBox):
 class PartTable(QtWidgets.QTableWidget):
     """Bảng linh kiện trong bộ lắp ghép: đổi vị trí, cấp, khoảng cách, vật liệu từng dòng."""
     changed = QtCore.Signal()      # đổi vật liệu
+    painted = QtCore.Signal()      # đổi màu
     moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
@@ -113,21 +141,23 @@ class PartTable(QtWidgets.QTableWidget):
         # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
         groups: dict[tuple, list] = {}
         for q in asm.parts:
-            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material), []).append(q)
+            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color),
+                              []).append(q)
         self.groups = sorted(groups.values(), key=lambda g: -g[0].z1)      # trên xuống dưới
-        super().__init__(len(self.groups), 7)
+        super().__init__(len(self.groups), 8)
         self.asm = asm
         self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
         self.rows: list[tuple] = []
+        self.colors: list[ColorBox] = []
         self.setHorizontalHeaderLabels([tr(t) for t in (
-            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")])
+            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")])
         self.verticalHeader().setVisible(False)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         hh = self.horizontalHeader()
         hh.setStretchLastSection(False)
-        for c in range(7):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
+        for c in range(8):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         for row, p in enumerate(self.parts):
@@ -142,12 +172,16 @@ class PartTable(QtWidgets.QTableWidget):
             mat = MaterialBox(p.material)
             for c, w in enumerate((pos, level, gap, mat), start=2):
                 self.setCellWidget(row, c, w)
-            self.setItem(row, 6, QtWidgets.QTableWidgetItem(self._mass_text(row)))
+            color = ColorBox(p.color)
+            self.setCellWidget(row, 6, color)
+            self.colors.append(color)
+            self.setItem(row, 7, QtWidgets.QTableWidgetItem(self._mass_text(row)))
             self.rows.append((pos, level, gap, mat))
             pos.currentIndexChanged.connect(lambda _, r=row: self._move(r))
             level.valueChanged.connect(lambda _, r=row: self._move(r))
             gap.valueChanged.connect(lambda _, r=row: self._move(r))
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
+            color.currentIndexChanged.connect(lambda _, r=row: self._paint(r))
         self.sync()
         self.resizeRowsToContents()
         self._fit_columns()
@@ -178,7 +212,7 @@ class PartTable(QtWidgets.QTableWidget):
         fb.setBold(True)
         fmb = QtGui.QFontMetrics(fb)
         head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in (
-            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")]
+            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")]
         pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
         gap_txt = "-2000.00"
         want = [
@@ -188,6 +222,7 @@ class PartTable(QtWidgets.QTableWidget):
             fm.horizontalAdvance("20") + CHROME_SPIN + 8,
             fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
             mat.minimumWidth() if mat else 0,
+            self.colors[0].minimumWidth() if self.colors else 0,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
         ]
         self._col_w = [max(a, b) for a, b in zip(want, head)]
@@ -225,8 +260,13 @@ class PartTable(QtWidgets.QTableWidget):
     def _pick(self, row: int):
         for q in self.groups[row]:
             q.material = self.rows[row][3].currentData()
-        self.item(row, 6).setText(self._mass_text(row))
+        self.item(row, 7).setText(self._mass_text(row))
         self.changed.emit()
+
+    def _paint(self, row: int):
+        for q in self.groups[row]:
+            q.color = self.colors[row].currentData()
+        self.painted.emit()
 
     def _selected(self):
         rows = self.selectionModel().selectedRows()
@@ -243,7 +283,7 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
     QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
     error = ""
     try:
-        export_assembly_pdf(asm, path, name, [role_color(p) for p in asm.parts], explode)
+        export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
     except Exception as e:
         traceback.print_exc()
         error = str(e)
@@ -281,7 +321,7 @@ class AssemblyView(QtWidgets.QWidget):
         self._active_hit: tuple[str, str] | None = None
         for p in asm.parts:
             mesh, edges = poly_and_edges(p.verts + np.array([p.x0, p.y0, 0.0]), p.tris)
-            self.actors.append(self.plotter.add_mesh(mesh, color=role_color(p), smooth_shading=False,
+            self.actors.append(self.plotter.add_mesh(mesh, color=part_color(p), smooth_shading=False,
                                                      specular=0.25, ambient=0.15))
             self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5))
 
@@ -380,7 +420,7 @@ class AssemblyView(QtWidgets.QWidget):
         for p, a, e in zip(self.asm.parts, self.actors, self.edges):
             a.SetVisibility(p.shown)
             hot = p is self.selected
-            color = "#ffe14d" if hot else role_color(p)
+            color = "#ffe14d" if hot else part_color(p)
             a.prop.color = color
             a.prop.opacity = (0.35 if hot else 0.08) if wire else 1.0
             e.prop.color = color if wire else EDGE_COLOR
@@ -415,6 +455,8 @@ class AssemblyEditor(QtWidgets.QWidget):
         v.addWidget(self.mass_lb)
         self.table = PartTable(asm)
         self.table.changed.connect(self._material_changed)
+        self.table.painted.connect(self._material_changed)        # cùng được lưu theo file DXF
+        self.table.painted.connect(view.restyle)
         self.table.moved.connect(self._moved)
         self.table.picked.connect(view.select)
         self.table.shown_changed.connect(self._shown_changed)
