@@ -15,7 +15,8 @@ from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
 from ..i18n import tr
 from . import theme
-from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
+from .asm_panel import (AssemblyEditor, AssemblyView, MaterialBox, add_view_buttons, make_plotter,
+                        poly_and_edges)
 from .view3d import face_colors, mass_str
 
 THUMB = (320, 240)      # ảnh dựng cho mỗi linh kiện
@@ -259,6 +260,10 @@ class PartDialog(QtWidgets.QDialog):
             self.plotter.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
             self.plotter.reset_camera()
             v.addWidget(self.plotter.interactor, 1)
+            views = QtWidgets.QHBoxLayout()
+            views.addStretch(1)
+            add_view_buttons(views, self.plotter)
+            v.addLayout(views)
 
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel(tr("Tên file STEP (không gồm .step)")))

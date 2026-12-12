@@ -51,6 +51,29 @@ def make_plotter(parent, center):
     return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
 
 
+def view_front_face(pl):
+    """Nhìn thẳng vào mặt trước (mặt F, mặt trên của tấm)."""
+    pl.view_xy()
+    pl.reset_camera()
+    pl.camera.zoom(1.2)
+    pl.render()
+
+
+def view_iso(pl):
+    pl.view_vector((0.45, -1.0, 1.1), viewup=(0, 0, 1))
+    pl.reset_camera()
+    pl.render()
+
+
+def add_view_buttons(row: QtWidgets.QHBoxLayout, pl):
+    """Nút đổi góc nhìn cho các khung 3D xem trước."""
+    for text, fn in ((tr("Mặt trước"), view_front_face), ("ISO", view_iso)):
+        b = QtWidgets.QPushButton(text)
+        b.setAutoDefault(False)         # Enter trong ô nhập không được bấm nhầm
+        b.clicked.connect(lambda _=False, fn=fn: fn(pl))
+        row.addWidget(b)
+
+
 CHROME_COMBO = 44     # lề + nút thả xuống của ô chọn trong bảng (theme.py: padding 6 + 18, viền 2)
 CHROME_SPIN = 32      # lề + cặp nút tăng/giảm của ô số trong bảng
 CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
@@ -297,6 +320,7 @@ class AssemblyView(QtWidgets.QWidget):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
         row2.addStretch(1)
+        add_view_buttons(row2, self.plotter)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
         pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
         self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))

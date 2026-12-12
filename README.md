@@ -43,7 +43,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
   trên thanh công cụ rồi chọn file.
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
-  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
+  vẽ 2D. Khung 3D phóng to và khung bộ lắp ghép có nút **Mặt trước** (nhìn thẳng vào mặt F) và **ISO**. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
 - Ổn thì bấm **Xuất STEP đã chọn**, chọn thư mục; mỗi linh kiện ra 1 file `.step`.
 - **Tên file** = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi (chữ thuộc viền phôi nằm ngay phía trên nó, cách tối
   đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy **tên block** (nếu linh kiện vẽ thành block), không phải
