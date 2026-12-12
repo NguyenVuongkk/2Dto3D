@@ -119,7 +119,8 @@ phóng bằng chuột) với:
 - nút **Xuất bản vẽ lắp ráp PDF**: 1 trang A4 ngang, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách), tiêu đề, kích thước tổng thể và **bảng thông số**
   (mã bản vẽ, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng; dòng cuối là tổng thể cả bộ). Linh kiện giống
-  nhau gộp 1 dòng; hơn 11 dòng thì bảng sang trang riêng;
+  nhau gộp 1 dòng. PDF **luôn đúng 1 trang**: từ 8 linh kiện trở xuống bảng nằm dưới hình; nhiều hơn thì bảng gọn
+  (D × R × C gộp 1 cột) nằm bên phải trang, hình 3D ở bên trái. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;
 - tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở** (hỗ trợ cả khe âm khi lắp lọt vào hốc hoặc chốt thụt), **vật liệu** từng linh
   kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Bấm vào dòng lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
   lên trên tấm nền). Phần vị trí và vật liệu đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;

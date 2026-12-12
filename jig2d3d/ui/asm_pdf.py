@@ -23,11 +23,14 @@ VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.6       # mức tách đặt sẵn khi người dùng chưa chọn lần nào
 ROW_H = 58                  # chiều cao 1 dòng bảng thông số
 ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy ít nhất chừng này (theo khung RENDER)
-MAX_ROWS_WITH_PICTURE = 12  # nhiều hơn thì bảng sang trang riêng
-ROWS_PER_PAGE = 30
+MAX_ROWS_BELOW = 8          # tối đa chừng này dòng linh kiện thì bảng ở dưới hình; nhiều hơn -> bảng bên phải
+SIDE_LABEL_W = 430          # bề rộng cột nhãn mỗi bên khi bảng nằm bên phải trang
 # (tiêu đề cột, bề rộng)
 COLUMNS = (("STT", 130), ("Mã bản vẽ", 760), ("Dài (mm)", 260), ("Rộng (mm)", 260), ("Cao (mm)", 260),
            ("Vật liệu", 420), ("SL", 130), ("Trọng lượng", 330))
+# bảng gọn đặt bên phải trang (~35% bề rộng): Dài/Rộng/Cao gộp 1 cột, STT và SL thu hẹp
+COLUMNS_COMPACT = (("STT", 70), ("Mã bản vẽ", 430), ("D × R × C (mm)", 270), ("Vật liệu", 150),
+                   ("SL", 60), ("Trọng lượng", 160))
 
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
@@ -162,33 +165,82 @@ def bom_rows(asm: Assembly) -> list[list[str]]:
     return rows
 
 
-def _draw_table(pt: QtGui.QPainter, pdf, rows, left: float, top: float, bold_last: bool):
+def _breakable(text: str) -> str:
+    """Chèn chỗ được phép ngắt dòng sau '-', '_', '.', '/' (mã bản vẽ không có dấu cách)."""
+    for ch in "-_./":
+        text = text.replace(ch, ch + "\u200b")
+    return text
+
+
+def fit_text(font: QtGui.QFont, pdf, text: str, width: float, max_px: int, min_px: int):
+    """Chọn cỡ chữ lớn nhất (max_px..min_px) cho `text` vừa 1 dòng trong `width`.
+    Không vừa ở cỡ nhỏ nhất thì ngắt thành nhiều dòng (ở -, _, dấu cách), không bao giờ cắt bằng '…'.
+    Trả về (cỡ chữ, [dòng])."""
+    f = QtGui.QFont(font)
+    for px in range(int(max_px), int(min_px) - 1, -2):
+        f.setPixelSize(px)
+        if QtGui.QFontMetricsF(f, pdf).horizontalAdvance(text) <= width:
+            return px, [text]
+    f.setPixelSize(int(min_px))
+    fm = QtGui.QFontMetricsF(f, pdf)
+    lines, cur = [], ""
+    for tok in _breakable(text).replace("\u200b", "\u200b\x00").split("\x00"):
+        tok = tok.replace("\u200b", "")
+        if cur and fm.horizontalAdvance(cur + tok) > width:
+            lines.append(cur)
+            cur = tok
+        else:
+            cur += tok
+    if cur:
+        lines.append(cur)
+    return int(min_px), lines
+
+
+def table_columns(compact: bool):
+    """Cột bảng: (tiêu đề, bề rộng). Bảng bên phải (compact) gộp Dài/Rộng/Cao thành 1 cột."""
+    if not compact:
+        return list(COLUMNS)
+    return list(COLUMNS_COMPACT)
+
+
+def compact_rows(rows):
+    """Gộp 3 cột kích thước của bom_rows thành 'D × R × C'."""
+    return [[r[0], r[1], f"{r[2]} × {r[3]} × {r[4]}", *r[5:]] for r in rows]
+
+
+def _draw_table(pt: QtGui.QPainter, pdf, rows, left: float, top: float, bold_last: bool,
+                columns=None, row_h: float = ROW_H, font_px: int = 34):
+    columns = columns or COLUMNS
     font = QtGui.QFont("Segoe UI")
-    font.setPixelSize(34)
     black = QtGui.QColor("#111111")
-    width = sum(w for _, w in COLUMNS)
-    lines = [[tr(h) for h, _ in COLUMNS]] + rows
+    width = sum(w for _, w in columns)
+    lines = [[tr(h) for h, _ in columns]] + rows
     for r, row in enumerate(lines):
-        y = top + r * ROW_H
+        y = top + r * row_h
         bold = r == 0 or (bold_last and r == len(lines) - 1)
         font.setBold(bold)
-        pt.setFont(font)
-        fm = QtGui.QFontMetricsF(font, pdf)
         if bold:
-            pt.fillRect(QtCore.QRectF(left, y, width, ROW_H), QtGui.QColor("#e8ecf0"))
+            pt.fillRect(QtCore.QRectF(left, y, width, row_h), QtGui.QColor("#e8ecf0"))
         x = left
-        for text, (_, w) in zip(row, COLUMNS):
-            cell = QtCore.QRectF(x, y, w, ROW_H)
+        for text, (_, w) in zip(row, columns):
+            cell = QtCore.QRectF(x, y, w, row_h)
             pt.setPen(QtGui.QPen(black, 2))
             pt.drawRect(cell)
-            pt.drawText(cell, QtCore.Qt.AlignCenter, fm.elidedText(text, QtCore.Qt.ElideRight, w - 16))
+            px, parts = fit_text(font, pdf, text, w - 16, font_px, max(16, int(font_px * 0.6)))
+            if len(parts) > 1:                       # ngắt dòng: giảm chữ thêm cho vừa chiều cao dòng
+                px = int(min(px, row_h / len(parts) * 0.8))
+            f = QtGui.QFont(font)
+            f.setPixelSize(max(px, 10))
+            pt.setFont(f)
+            pt.drawText(cell, QtCore.Qt.AlignCenter, "\n".join(parts))
             x += w
 
 
 def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
                         explode: float = DEFAULT_EXPLODE):
-    """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang. colors: màu từng linh kiện theo thứ tự asm.parts;
-    explode: mức tách 0..1 người dùng đã chọn."""
+    """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang, LUÔN đúng 1 trang. colors: màu từng linh kiện theo thứ tự
+    asm.parts; explode: mức tách 0..1 người dùng đã chọn. Tối đa MAX_ROWS_BELOW linh kiện thì bảng ở dưới
+    hình; nhiều hơn thì bảng gọn ở bên phải trang, hình 3D + nhãn ở bên trái."""
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
     img, ids, hidden = _render(asm, explode, colors)
@@ -217,33 +269,48 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pt.setRenderHint(QtGui.QPainter.LosslessImageRendering)      # không nén JPEG làm nhoè nét
         W, H, M = 2970, 2100, 80
         black = QtGui.QColor("#111111")
+        pt.setPen(QtGui.QPen(black, 4))
+        pt.drawRect(QtCore.QRectF(M / 2, M / 2, W - M, H - M))          # khung bản vẽ
 
-        def frame():
-            pt.setPen(QtGui.QPen(black, 4))
-            pt.drawRect(QtCore.QRectF(M / 2, M / 2, W - M, H - M))      # khung bản vẽ
-        frame()
         rows = bom_rows(asm)
-        table_left = (W - sum(w for _, w in COLUMNS)) / 2
-        same_page = len(rows) <= MAX_ROWS_WITH_PICTURE
-        table_h = (len(rows) + 1) * ROW_H if same_page else 0
+        side = len(rows) - 1 > MAX_ROWS_BELOW                           # không tính dòng "Tổng thể cả bộ"
+        if side:
+            cols = table_columns(True)
+            rows = compact_rows(rows)
+            table_w = sum(w for _, w in cols)
+            table_left = W - M - 20 - table_w
+            right = table_left - 30                                      # mép phải vùng hình + nhãn
+            table_top = M + 20
+            row_h = min(float(ROW_H), (H - M - 20 - table_top) / (len(rows) + 1))
+            font_px = int(max(16, min(34, row_h * 0.58)))
+            table_h = 0
+            col_w = SIDE_LABEL_W
+        else:
+            cols = table_columns(False)
+            table_w = sum(w for _, w in cols)
+            table_left = (W - table_w) / 2
+            right = W - M
+            row_h, font_px = ROW_H, 34
+            table_h = (len(rows) + 1) * row_h
+            col_w = 560                                                  # bề rộng cột chữ mỗi bên
 
         font = QtGui.QFont("Segoe UI")
         font.setPixelSize(64)
         font.setBold(True)
         pt.setFont(font)
-        pt.drawText(QtCore.QRectF(M, M, W - 2 * M, 90), QtCore.Qt.AlignCenter,
+        head_w = right - M
+        pt.drawText(QtCore.QRectF(M, M, head_w, 90), QtCore.Qt.AlignCenter,
                     tr("BẢN VẼ LẮP RÁP – {name}", name=title))
         font.setPixelSize(38)
         font.setBold(False)
         pt.setFont(font)
         sx, sy, sz = (f"{round(v, 2):g}" for v in asm.size)
-        pt.drawText(QtCore.QRectF(M, M + 95, W - 2 * M, 60), QtCore.Qt.AlignCenter,
+        pt.drawText(QtCore.QRectF(M, M + 95, head_w, 60), QtCore.Qt.AlignCenter,
                     tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=sx, y=sy, z=sz))
 
         top = M + 220
-        bottom = H - M - 40 - (table_h + 40 if same_page else 0)
-        col_w = 560                             # bề rộng cột chữ mỗi bên
-        area = QtCore.QRectF(M + col_w + 40, top, W - 2 * (M + col_w + 40), bottom - top)
+        bottom = H - M - 40 - (table_h + 40 if not side else 0)
+        area = QtCore.QRectF(M + col_w + 40, top, right - M - 2 * (col_w + 40), bottom - top)
         k = min(area.width() / cw, area.height() / ch)
         pic = QtCore.QRectF(area.center().x() - cw * k / 2, area.center().y() - ch * k / 2, cw * k, ch * k)
         pt.drawImage(pic, qimg)
@@ -251,32 +318,34 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pts = [(pic.left() + (x - x0) * zoom * k, pic.top() + (y - y0) * zoom * k) for x, y in anchors]
         places = layout_labels(pts, top, bottom, 80)
         n_side = max(sum(p[0] for p in places), sum(not p[0] for p in places))
-        row_h = min(80.0, (bottom - top) / max(n_side - 1, 1))
-        font.setPixelSize(int(max(18, min(40, row_h * 0.7))))
+        row_lbl = min(80.0, (bottom - top) / max(n_side - 1, 1))
+        base_px = int(max(18, min(40, row_lbl * 0.7)))
         font.setBold(True)
-        pt.setFont(font)
-        fm = QtGui.QFontMetricsF(font, pdf)
         for p, (ax, ay), (left, ly) in zip(asm.parts, pts, places):
-            text = fm.elidedText(part_code(p), QtCore.Qt.ElideMiddle, col_w - 20)
-            tw = fm.horizontalAdvance(text)
-            tx = M + 20 if left else W - M - 20 - tw
+            # mã bản vẽ đọc trọn: giảm chữ (không dưới 28 nếu còn chỗ), dài quá thì xuống dòng, không cắt bằng "…"
+            px, parts = fit_text(font, pdf, part_code(p), col_w - 20, base_px, min(base_px, max(28, 18)))
+            f = QtGui.QFont(font)
+            f.setPixelSize(px)
+            pt.setFont(f)
+            fm = QtGui.QFontMetricsF(f, pdf)
+            tw = max(fm.horizontalAdvance(t) for t in parts)
+            line_h = fm.height()
+            tx = M + 20 if left else right - 20 - tw
             end = tx + tw + 12 if left else tx - 12           # đầu đường dẫn sát chữ
-            elbow = M + col_w if left else W - M - col_w
+            elbow = M + col_w if left else right - col_w
             pt.setPen(QtGui.QPen(black, 3))
-            pt.drawText(QtCore.QPointF(tx, ly + fm.ascent() / 2 - 4), text)
-            pt.drawLine(QtCore.QPointF(tx, ly + fm.ascent() / 2 + 6),
-                        QtCore.QPointF(tx + tw, ly + fm.ascent() / 2 + 6))
+            y_first = ly + fm.ascent() / 2 - 4 - (len(parts) - 1) * line_h / 2
+            for j, t in enumerate(parts):
+                pt.drawText(QtCore.QPointF(tx, y_first + j * line_h), t)
+            y_ul = y_first + (len(parts) - 1) * line_h + 10
+            pt.drawLine(QtCore.QPointF(tx, y_ul), QtCore.QPointF(tx + tw, y_ul))
             pt.drawPolyline([QtCore.QPointF(end, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
             _arrow_head(pt, (elbow, ly), (ax, ay), black)
 
-        if same_page:
-            _draw_table(pt, pdf, rows, table_left, H - M - 20 - table_h, True)
+        if side:
+            _draw_table(pt, pdf, rows, table_left, table_top, True, cols, row_h, font_px)
         else:
-            for i in range(0, len(rows), ROWS_PER_PAGE):
-                pdf.newPage()
-                frame()
-                _draw_table(pt, pdf, rows[i:i + ROWS_PER_PAGE], table_left, M + 20,
-                            i + ROWS_PER_PAGE >= len(rows))
+            _draw_table(pt, pdf, rows, table_left, H - M - 20 - table_h, True, cols, row_h, font_px)
     finally:
         pt.end()
 

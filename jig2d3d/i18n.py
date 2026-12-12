@@ -140,6 +140,8 @@ ZH = {
     "Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.":
         "已生成 3D：{n} 个三角面。点击模型可查看深度。",
     "Đã lưu: {fn}": "已保存：{fn}",
+    "Mở PDF sau khi xuất": "导出后打开 PDF",
+    "D × R × C (mm)": "长 × 宽 × 高 (mm)",
     "Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)":
         "图纸仍有 {n} 个错误。仍要导出 STEP 吗？（有错误的线条将被忽略）",
     "Bản vẽ có đường dao vát V. Chọn kiểu file STEP:": "图纸中含有 V 形倒角刀路。请选择 STEP 类型：",

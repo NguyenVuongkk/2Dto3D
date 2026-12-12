@@ -199,7 +199,7 @@ class PartTable(QtWidgets.QTableWidget):
         self.picked.emit(self.parts[rows[0].row()] if rows else None)
 
 
-def ask_export_pdf(parent, asm: Assembly, name: str, explode: float):
+def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False):
     """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
     settings = QtCore.QSettings("jig2d3d", "jig2d3d")
     start = os.path.join(str(settings.value("pdf_dir", "")), name + ".pdf")
@@ -220,7 +220,9 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float):
     else:
         settings.setValue("pdf_dir", os.path.dirname(path))
         settings.setValue("pdf_explode", round(explode * 100))
-        QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
+        opened = open_after and QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
+        if not opened:               # bật "Mở PDF sau khi xuất" mà mở không được -> vẫn báo đã lưu ở đâu
+            QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
 
 
 def size_text(asm: Assembly) -> str:
@@ -261,8 +263,14 @@ class AssemblyView(QtWidgets.QWidget):
             bar.addWidget(cb)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
         pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
-        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100))
+        self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
+        st = QtCore.QSettings("jig2d3d", "jig2d3d")
+        self.cb_open_pdf.setChecked(str(st.value("pdf_open", "true")).lower() == "true")      # mặc định bật
+        self.cb_open_pdf.toggled.connect(lambda on: QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_open", bool(on)))
+        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100,
+                                                   self.cb_open_pdf.isChecked()))
         pdf.setEnabled(bool(asm.parts))
+        bar.addWidget(self.cb_open_pdf)
         bar.addWidget(pdf)
         v.addLayout(bar)
 
