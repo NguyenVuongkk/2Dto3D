@@ -27,7 +27,8 @@ jobs:
         shell: bash
         run: |
           python -m pytest -q tests -p no:cacheprovider --tb=short > pytest.log 2>&1 || {
-            echo "::error title=pytest::$(grep -E '^(FAILED|ERROR)|^E ' pytest.log | head -15 | tr '\n' '|' | cut -c1-1500)"
+            rc=$?
+            echo "::error title=pytest::exit=$rc $(grep -v '^$' pytest.log | grep -v -E 'Statistics|\*\*\*|Transfer|WorkSession|Step File' | tail -14 | tr '\n' '|' | cut -c1-1800)"
             tail -60 pytest.log
             exit 1
           }
