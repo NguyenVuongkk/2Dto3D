@@ -153,6 +153,12 @@ tròn thật, không có phần vát V).
   - **Kiểm tra & Thử tên**: ô **Thử tên** kiểm tra trực tiếp một tên layer hoặc block bằng hàm phân tích thật ngay khi đang gõ. Khi bấm **Lưu**, phần mềm chặn các lỗi trùng từ khoá, từ khoá rỗng hoặc từ khoá nằm lọt trong từ khoá khác gây nhập nhằng (báo rõ từng dòng bằng tiếng Việt / 中文); lưu xong tự động phân tích lại bản vẽ đang mở và cập nhật bảng Trợ giúp / Đối chiếu tên.
   - **Lưu trữ & Chép sang máy khác**: cấu hình lưu ngoài `.exe` tại `~/.jig2d3d/quy_tac_ten.json` (nếu file thiếu hoặc hỏng, phần mềm tự dùng lại mặc định và báo nhẹ, không crash). Trong hộp thoại có nút **Khôi phục mặc định**, **Xuất ra file…** và **Nạp từ file…** để sao chép bộ quy tắc giữa nhiều máy.
 
+- Tab **Vật liệu** trong **Cài đặt** cho phép tự **thêm / sửa / xoá vật liệu** (tên, khối lượng riêng g/cm³, màu 3D, ghi chú), đổi thứ tự bằng nút *Lên/Xuống*, chọn **vật liệu mặc định** bằng cột *Mặc định*, có *Khôi phục mặc định*, *Xuất ra file…*, *Nạp từ file…*:
+  - Một danh sách duy nhất (`core/materials.py`) dùng cho khung 3D chính, bảng lắp ghép, hộp thoại xuất hàng loạt, tính khối lượng và bảng BOM trong PDF lắp ráp; lưu xong áp dụng ngay (khung 3D chính đổi ngay; hộp thoại đang mở sẵn thì mở lại để thấy danh sách mới).
+  - Khi lưu, phần mềm chặn tên rỗng/trùng (không phân biệt chữ hoa/thường), khối lượng riêng ≤ 0 hoặc > 25 g/cm³, màu sai dạng `#RRGGBB`, hoặc danh sách rỗng.
+  - Xoá một vật liệu đang được dùng trong bản vẽ lắp ghép cũ (`<tên DXF>.lapghep.json`) không làm hỏng bản vẽ: linh kiện đó tự chuyển về vật liệu mặc định và có cảnh báo trong danh sách Issue.
+  - Lưu ngoài `.exe` tại `~/.jig2d3d/vat_lieu.json`; file thiếu hoặc hỏng thì dùng danh sách mặc định (Nhôm, Nhôm anode cafe/đen, Durostone, FR4, Bakelite, Thép, SUS304…).
+
 ## Quy ước tên layer (mặc định)
 
 Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.

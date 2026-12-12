@@ -223,7 +223,7 @@ class MainWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
-        self.tx.add(self.act_settings.setToolTip, "Cài đặt quy tắc đặt tên layer và tên block")
+        self.tx.add(self.act_settings.setToolTip, "Cài đặt quy tắc đặt tên layer, tên block và danh sách vật liệu")
         self.act_help = tb.addAction(load_icon("help"), "", self.open_help)
         self.tx.add(self.act_help.setText, "Trợ giúp")
         self.tx.add(self.act_help.setToolTip, "Hướng dẫn sử dụng, quy tắc đặt tên layer và block (F1)")
@@ -436,7 +436,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg.activateWindow()
 
     def _on_naming_rules_saved(self):
-        """Áp dụng ngay bộ quy tắc tên mới cho bản vẽ đang mở, Trợ giúp và hộp thoại Đối chiếu tên."""
+        """Áp dụng ngay cài đặt mới (quy tắc tên, vật liệu) cho bản vẽ đang mở, Trợ giúp và hộp thoại Đối chiếu tên."""
+        self.view3d.refresh_materials()
         if self.model is not None:
             vis = {}
             for r in range(self.table.rowCount()):

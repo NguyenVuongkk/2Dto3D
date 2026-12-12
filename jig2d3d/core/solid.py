@@ -5,6 +5,7 @@ import numpy as np
 from manifold3d import CrossSection, Manifold, OpType
 from shapely.geometry.polygon import orient
 
+from .materials import DENSITY_MAP
 from .model import JigModel, _polys, chamfer_sides, path_rule
 from .rules import LayerRule
 
@@ -220,15 +221,8 @@ def mesh_volume(verts, tris) -> float:
     return float(abs(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) / 6)
 
 
-# vật liệu chọn được cho từng linh kiện -> khối lượng riêng (g/cm³)
-PART_DENSITY = {
-    "Nhôm": 2.70,
-    "Bakelite": 1.40,
-    "FR4": 1.85,
-    "Durostone": 1.90,
-    "SUS304": 7.93,
-}
-DEFAULT_MATERIAL = "Nhôm"
+# vật liệu chọn được -> khối lượng riêng (g/cm³): lấy từ core/materials.py (người dùng tự thêm/bớt trong Cài đặt)
+PART_DENSITY = DENSITY_MAP
 
 
 def mass_g(volume_mm3: float, density: float) -> float:

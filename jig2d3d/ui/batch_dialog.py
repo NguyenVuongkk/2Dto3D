@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -11,7 +11,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core.assembly import Assembly, build_assembly, save_assembly_step
 from ..core.batch import Part, export_part_step, part_model, safe_name, unique_names
 from ..core.model import JigModel
-from ..core.solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mesh_volume
+from ..core.materials import default_name
+from ..core.solid import build_solid, mesh_volume
 from ..i18n import tr
 from . import theme
 from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
@@ -31,7 +32,7 @@ class Built:
     error: str = ""
     volume: float = 0.0          # mm³
     image: QtGui.QImage | None = None
-    material: str = DEFAULT_MATERIAL
+    material: str = field(default_factory=default_name)
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
 

@@ -1,4 +1,4 @@
-"""Hộp thoại Cài đặt quy tắc đặt tên layer và tên block (GD18).
+"""Hộp thoại Cài đặt: quy tắc đặt tên layer, tên block (GD18) và danh sách vật liệu (GD19).
 
 Thiết kế cho người dùng không biết lập trình: bảng bấm-sửa trực tiếp (Từ khoá | Loại | Cách viết mẫu | Ghi chú),
 không dùng biểu thức regex; ô "Thử tên" kiểm tra trực tiếp bằng chính `parse_layer` / `parse_block_name`;
@@ -10,6 +10,7 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core import materials as mt
 from ..core.assembly import parse_block_name
 from ..core.naming_config import (
     BLOCK_ROLES,
@@ -33,6 +34,8 @@ from ..i18n import tr
 from . import theme
 
 COL_KW, COL_TYPE, COL_SYNTAX, COL_NOTE = range(4)
+MCOL_NAME, MCOL_DENS, MCOL_COLOR, MCOL_DEF, MCOL_NOTE = range(5)
+TAB_LAYER, TAB_BLOCK, TAB_MAT = range(3)
 
 _DEFAULT_NOTES = (
     {r.note.strip() for r in default_config().layer_rules if r.note.strip()}
@@ -104,16 +107,23 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.btn_default = QtWidgets.QPushButton()
         self.btn_import = QtWidgets.QPushButton()
         self.btn_export = QtWidgets.QPushButton()
-        for b in (self.btn_add, self.btn_del, self.btn_default, self.btn_import, self.btn_export):
+        self.btn_up = QtWidgets.QPushButton()
+        self.btn_down = QtWidgets.QPushButton()
+        for b in (self.btn_add, self.btn_del, self.btn_default, self.btn_import, self.btn_export,
+                  self.btn_up, self.btn_down):
             b.setAutoDefault(False)
             b.setDefault(False)
         self.btn_add.clicked.connect(self.add_row)
         self.btn_del.clicked.connect(self.remove_selected_rows)
         self.btn_default.clicked.connect(lambda: self.restore_defaults(confirm=True))
+        self.btn_up.clicked.connect(lambda: self.move_material(-1))
+        self.btn_down.clicked.connect(lambda: self.move_material(1))
         self.btn_import.clicked.connect(self._import_dialog)
         self.btn_export.clicked.connect(self._export_dialog)
         bar.addWidget(self.btn_add)
         bar.addWidget(self.btn_del)
+        bar.addWidget(self.btn_up)
+        bar.addWidget(self.btn_down)
         bar.addWidget(self.btn_default)
         bar.addStretch(1)
         bar.addWidget(self.btn_import)
@@ -141,8 +151,20 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.t_block = self._make_table()
         vb.addWidget(self.t_block, 1)
 
+        w_mat = QtWidgets.QWidget()
+        vm = QtWidgets.QVBoxLayout(w_mat)
+        vm.setContentsMargins(8, 8, 8, 8)
+        vm.setSpacing(6)
+        self.lbl_mat_hint = QtWidgets.QLabel()
+        self.lbl_mat_hint.setWordWrap(True)
+        theme.set_prop(self.lbl_mat_hint, role="muted")
+        vm.addWidget(self.lbl_mat_hint)
+        self.t_mat = self._make_mat_table()
+        vm.addWidget(self.t_mat, 1)
+
         self.tabs.addTab(w_layer, "")
         self.tabs.addTab(w_block, "")
+        self.tabs.addTab(w_mat, "")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
 
@@ -151,6 +173,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         probe_row.setSpacing(8)
         self.lbl_probe = QtWidgets.QLabel()
         theme.set_prop(self.lbl_probe, role="heading")
+        self._probe_widgets = [self.lbl_probe]
         self.probe_edit = QtWidgets.QLineEdit()
         self.probe_edit.setClearButtonEnabled(True)
         self.probe_edit.textChanged.connect(self._update_probe)
@@ -160,6 +183,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.lbl_probe_out.setWordWrap(True)
         self.lbl_probe_out.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         probe_row.addWidget(self.lbl_probe_out, 3)
+        self._probe_widgets += [self.probe_edit, self.lbl_probe_out]
         root.addLayout(probe_row)
 
         # ---- Dòng trạng thái kiểm tra lỗi trùng / rỗng / nhập nhằng
@@ -183,7 +207,9 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         root.addLayout(foot)
 
         self.load_config_into_tables(initial_config if initial_config is not None else get_config())
+        self.load_materials_into_table(mt.get_config())
         self.retranslate()
+        self._on_tab_changed()
 
     def _make_table(self) -> QtWidgets.QTableWidget:
         t = QtWidgets.QTableWidget(0, 4)
@@ -313,6 +339,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
 
     # ------------------------------------------------------------------ thao tác dòng & file
     def add_row(self) -> int:
+        if self.tabs.currentIndex() == TAB_MAT:
+            return self.add_material()
         self._loading = True
         try:
             if self.tabs.currentIndex() == 0:
@@ -330,6 +358,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         return r
 
     def remove_selected_rows(self):
+        if self.tabs.currentIndex() == TAB_MAT:
+            return self.remove_material()
         t = self.t_layer if self.tabs.currentIndex() == 0 else self.t_block
         rows = sorted({idx.row() for idx in t.selectedIndexes()}, reverse=True)
         if not rows and t.currentRow() >= 0:
@@ -345,6 +375,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self._refresh_all()
 
     def restore_defaults(self, confirm: bool = False):
+        if self.tabs.currentIndex() == TAB_MAT:
+            return self.restore_material_defaults(confirm)
         if confirm:
             box = QtWidgets.QMessageBox(self)
             box.setWindowTitle(tr("Cài đặt quy tắc đặt tên"))
@@ -376,6 +408,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         return []
 
     def _import_dialog(self):
+        if self.tabs.currentIndex() == TAB_MAT:
+            return self._import_materials_dialog()
         fn, _ = QtWidgets.QFileDialog.getOpenFileName(
             self, tr("Nạp quy tắc tên từ file"), "", "JSON (*.json)")
         if not fn:
@@ -385,6 +419,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, tr("Cài đặt quy tắc đặt tên"), warn)
 
     def _export_dialog(self):
+        if self.tabs.currentIndex() == TAB_MAT:
+            return self._export_materials_dialog()
         cfg = self.build_config()
         issues = validate_config(cfg)
         if issues:
@@ -424,8 +460,14 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self._refresh_all()
 
     def _on_tab_changed(self):
+        is_mat = self.tabs.currentIndex() == TAB_MAT
+        for w in self._probe_widgets:
+            w.setVisible(not is_mat)
+        self.btn_up.setVisible(is_mat)
+        self.btn_down.setVisible(is_mat)
         self._update_probe_placeholder()
         self._update_probe()
+        self._refresh_validation()
 
     def _refresh_all(self):
         self._loading = True
@@ -445,7 +487,10 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self._refresh_validation()
         self._update_probe()
 
-    def _refresh_validation(self) -> list[ValidationIssue]:
+    def _refresh_validation(self, force_naming: bool = False) -> list[ValidationIssue]:
+        if self.tabs.currentIndex() == TAB_MAT and not force_naming:
+            self._refresh_mat_validation()
+            return []
         cfg = self.build_config()
         issues = validate_config(cfg)
         bad_layer = {i.row for i in issues if i.tab == "layer"}
@@ -546,8 +591,20 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             t.scrollToItem(t.item(issue.row, COL_KW))
 
     def try_save(self, interactive: bool = True) -> bool:
-        """Kiểm tra lỗi và lưu vào `~/.jig2d3d/quy_tac_ten.json`. Có lỗi nặng thì chặn lưu và trả về False."""
-        issues = self._refresh_validation()
+        """Kiểm tra lỗi rồi lưu quy tắc tên (`~/.jig2d3d/quy_tac_ten.json`) và vật liệu (`vat_lieu.json`).
+        Có lỗi nặng ở bên nào thì chặn lưu cả hai và trả về False."""
+        mat_errs = mt.validate_config(self.build_material_config())
+        if mat_errs:
+            self.tabs.setCurrentIndex(TAB_MAT)
+            self._refresh_mat_validation()
+            self._focus_mat_row(mat_errs[0][0])
+            if interactive:
+                QtWidgets.QMessageBox.warning(
+                    self, tr("Cài đặt"),
+                    tr("Không thể lưu vì còn lỗi trong bảng vật liệu:\n\n{errs}",
+                       errs="\n".join(m for _, m in mat_errs[:8])))
+            return False
+        issues = self._refresh_validation(force_naming=True)
         if issues:
             self._focus_issue(issues[0])
             if interactive:
@@ -557,6 +614,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
                        errs="\n".join(i.message for i in issues[:8])))
             return False
         save_config(self.build_config())
+        mt.save_config(self.build_material_config())
         if self._on_saved is not None:
             self._on_saved()
         return True
@@ -566,7 +624,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             self.accept()
 
     def retranslate(self):
-        self.setWindowTitle(tr("Cài đặt quy tắc đặt tên"))
+        self.setWindowTitle(tr("Cài đặt"))
         self.lbl_intro.setText(tr(
             "Chỉ cần gõ từ khoá nhận dạng (không phân biệt chữ hoa/thường, có dấu hay không dấu). "
             "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số khe hở được giữ cố định để đảm bảo an toàn."
@@ -578,6 +636,16 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.btn_export.setText(tr("Xuất ra file…"))
         self.tabs.setTabText(0, tr("Tên layer"))
         self.tabs.setTabText(1, tr("Tên block"))
+        self.tabs.setTabText(2, tr("Vật liệu"))
+        self.btn_up.setText(tr("Lên"))
+        self.btn_down.setText(tr("Xuống"))
+        self.lbl_mat_hint.setText(tr(
+            "Khối lượng riêng tính bằng g/cm³ (nhôm 2.70, thép 7.85). Bấm ô màu để chọn màu 3D. "
+            "Tích cột Mặc định cho vật liệu dùng khi linh kiện chưa chọn. "
+            "Xoá vật liệu đang dùng trong bản vẽ lắp ghép cũ thì linh kiện đó tự chuyển về vật liệu mặc định."))
+        self.t_mat.setHorizontalHeaderLabels([
+            tr("Tên vật liệu"), tr("Khối lượng riêng (g/cm³)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
+        ])
         self.lbl_block_gap.setText(tr(
             "Quy tắc đọc số khe hở (cố định): ghi số mm ở cuối tên block sau dấu '_' "
             "(dùng dấu chấm thập phân, hỗ trợ cả số âm như _-0.5; Tấm nền không cần ghi khe hở)."
@@ -614,3 +682,239 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.btn_cancel.setText(tr("Huỷ"))
         self._refresh_all()
         self._fit_columns()
+        self._fit_mat_columns()
+
+    # ------------------------------------------------------------------ tab Vật liệu (GD19)
+    def _make_mat_table(self) -> QtWidgets.QTableWidget:
+        t = QtWidgets.QTableWidget(0, 5)
+        t.verticalHeader().setVisible(True)
+        t.verticalHeader().setDefaultSectionSize(32)
+        t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        t.setEditTriggers(
+            QtWidgets.QAbstractItemView.DoubleClicked
+            | QtWidgets.QAbstractItemView.EditKeyPressed
+            | QtWidgets.QAbstractItemView.SelectedClicked
+        )
+        t.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        hh = t.horizontalHeader()
+        for c in (MCOL_NAME, MCOL_DENS, MCOL_COLOR, MCOL_DEF):
+            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
+        hh.setSectionResizeMode(MCOL_NOTE, QtWidgets.QHeaderView.Stretch)
+        t.itemChanged.connect(self._on_mat_edited)
+        return t
+
+    def _fit_mat_columns(self):
+        fm = self.t_mat.fontMetrics()
+        self.t_mat.setColumnWidth(MCOL_NAME, 210)
+        self.t_mat.setColumnWidth(MCOL_DENS, max(170, fm.horizontalAdvance(tr("Khối lượng riêng (g/cm³)")) + 30))
+        self.t_mat.setColumnWidth(MCOL_COLOR, 150)
+        self.t_mat.setColumnWidth(MCOL_DEF, max(90, fm.horizontalAdvance(tr("Mặc định")) + 30))
+
+    @staticmethod
+    def _color_icon(hexcolor: str) -> QtGui.QIcon:
+        pm = QtGui.QPixmap(28, 14)
+        c = QtGui.QColor(hexcolor)
+        pm.fill(c if c.isValid() else QtGui.QColor(theme.BORDER))
+        return QtGui.QIcon(pm)
+
+    def load_materials_into_table(self, cfg: mt.MaterialConfig):
+        self._loading = True
+        try:
+            self.t_mat.setRowCount(0)
+            dflt = cfg.default.strip().casefold()
+            for m in cfg.materials:
+                self._append_mat_row(m.name, m.density, m.color, m.name.strip().casefold() == dflt, m.note)
+        finally:
+            self._loading = False
+        self._refresh_mat_validation()
+
+    def _append_mat_row(self, name: str, density: float, color: str, is_default: bool, note: str) -> int:
+        r = self.t_mat.rowCount()
+        self.t_mat.insertRow(r)
+        self.t_mat.setItem(r, MCOL_NAME, QtWidgets.QTableWidgetItem(name))
+        it_d = QtWidgets.QTableWidgetItem(f"{density:g}")
+        it_d.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.t_mat.setItem(r, MCOL_DENS, it_d)
+        btn = QtWidgets.QPushButton(color)
+        btn.setIcon(self._color_icon(color))
+        btn.setProperty("hex", color)
+        btn.setAutoDefault(False)
+        btn.clicked.connect(lambda _=False, b=btn: self._pick_color(b))
+        self.t_mat.setCellWidget(r, MCOL_COLOR, btn)
+        it_f = QtWidgets.QTableWidgetItem()
+        it_f.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsUserCheckable)
+        it_f.setCheckState(QtCore.Qt.Checked if is_default else QtCore.Qt.Unchecked)
+        it_f.setTextAlignment(QtCore.Qt.AlignCenter)
+        self.t_mat.setItem(r, MCOL_DEF, it_f)
+        self.t_mat.setItem(r, MCOL_NOTE, QtWidgets.QTableWidgetItem(note))
+        return r
+
+    def _pick_color(self, btn: QtWidgets.QPushButton):
+        c = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(btn.property("hex")), self, tr("Chọn màu 3D"))
+        if c.isValid():
+            self.set_material_color(btn, c.name())
+
+    def set_material_color(self, btn: QtWidgets.QPushButton, hexcolor: str):
+        btn.setProperty("hex", hexcolor)
+        btn.setText(hexcolor)
+        btn.setIcon(self._color_icon(hexcolor))
+        self._refresh_mat_validation()
+
+    def build_material_config(self) -> mt.MaterialConfig:
+        mats: list[mt.Material] = []
+        default = ""
+        for r in range(self.t_mat.rowCount()):
+            name = (self.t_mat.item(r, MCOL_NAME).text() if self.t_mat.item(r, MCOL_NAME) else "").strip()
+            try:
+                dens = float((self.t_mat.item(r, MCOL_DENS).text() or "0").strip().replace(",", "."))
+            except ValueError:
+                dens = 0.0
+            btn = self.t_mat.cellWidget(r, MCOL_COLOR)
+            color = str(btn.property("hex")) if btn is not None else mt.FALLBACK_COLOR
+            note = (self.t_mat.item(r, MCOL_NOTE).text() if self.t_mat.item(r, MCOL_NOTE) else "").strip()
+            mats.append(mt.Material(name, dens, color, note))
+            if self.t_mat.item(r, MCOL_DEF).checkState() == QtCore.Qt.Checked and not default:
+                default = name
+        if not default and mats:
+            default = mats[0].name
+        return mt.MaterialConfig(mats, default)
+
+    def _on_mat_edited(self, item: QtWidgets.QTableWidgetItem):
+        if self._loading:
+            return
+        if item.column() == MCOL_DEF and item.checkState() == QtCore.Qt.Checked:
+            self._loading = True        # chỉ 1 vật liệu mặc định
+            try:
+                for r in range(self.t_mat.rowCount()):
+                    other = self.t_mat.item(r, MCOL_DEF)
+                    if other is not item:
+                        other.setCheckState(QtCore.Qt.Unchecked)
+            finally:
+                self._loading = False
+        elif item.column() == MCOL_DEF:
+            self._loading = True        # bỏ tích hết -> giữ nguyên dòng này là mặc định
+            try:
+                item.setCheckState(QtCore.Qt.Checked)
+            finally:
+                self._loading = False
+        self._refresh_mat_validation()
+
+    def _refresh_mat_validation(self) -> list[tuple[int, str]]:
+        cfg = self.build_material_config()
+        errs = mt.validate_config(cfg)
+        bad = {i for i, _ in errs}
+        self._loading = True
+        try:
+            for r in range(self.t_mat.rowCount()):
+                for c in (MCOL_NAME, MCOL_DENS):
+                    it = self.t_mat.item(r, c)
+                    if it is not None:
+                        it.setForeground(QtGui.QColor(theme.ERROR if r in bad else theme.TEXT))
+        finally:
+            self._loading = False
+        if self.tabs.currentIndex() != TAB_MAT:
+            return errs
+        if errs:
+            lines = [m for _, m in errs[:4]]
+            if len(errs) > 4:
+                lines.append(tr("… và {n} lỗi khác.", n=len(errs) - 4))
+            self.lbl_status.setText("\n".join(lines))
+            theme.set_prop(self.lbl_status, tone="error", weight="bold")
+        else:
+            self.lbl_status.setText(tr("✓ Danh sách vật liệu hợp lệ ({n} vật liệu).", n=len(cfg.materials)))
+            theme.set_prop(self.lbl_status, tone="success", weight="")
+        return errs
+
+    def _focus_mat_row(self, row: int):
+        if 0 <= row < self.t_mat.rowCount():
+            self.t_mat.selectRow(row)
+            self.t_mat.scrollToItem(self.t_mat.item(row, MCOL_NAME))
+
+    def add_material(self) -> int:
+        self._loading = True
+        try:
+            r = self._append_mat_row("", 1.0, mt.FALLBACK_COLOR, self.t_mat.rowCount() == 0, "")
+        finally:
+            self._loading = False
+        self._refresh_mat_validation()
+        self.t_mat.selectRow(r)
+        self.t_mat.scrollToItem(self.t_mat.item(r, MCOL_NAME))
+        self.t_mat.editItem(self.t_mat.item(r, MCOL_NAME))
+        return r
+
+    def remove_material(self):
+        rows = sorted({i.row() for i in self.t_mat.selectedIndexes()}, reverse=True)
+        if not rows and self.t_mat.currentRow() >= 0:
+            rows = [self.t_mat.currentRow()]
+        if not rows:
+            return
+        was_default = any(self.t_mat.item(r, MCOL_DEF).checkState() == QtCore.Qt.Checked for r in rows)
+        self._loading = True
+        try:
+            for r in rows:
+                self.t_mat.removeRow(r)
+            if was_default and self.t_mat.rowCount():     # xoá vật liệu mặc định -> dòng đầu thành mặc định
+                self.t_mat.item(0, MCOL_DEF).setCheckState(QtCore.Qt.Checked)
+        finally:
+            self._loading = False
+        self._refresh_mat_validation()
+
+    def move_material(self, delta: int):
+        r = self.t_mat.currentRow()
+        r2 = r + delta
+        if r < 0 or not (0 <= r2 < self.t_mat.rowCount()):
+            return
+        cfg = self.build_material_config()
+        cfg.materials[r], cfg.materials[r2] = cfg.materials[r2], cfg.materials[r]
+        self.load_materials_into_table(cfg)
+        self.t_mat.selectRow(r2)
+
+    def restore_material_defaults(self, confirm: bool = False):
+        if confirm:
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle(tr("Cài đặt"))
+            box.setIcon(QtWidgets.QMessageBox.Question)
+            box.setText(tr("Khôi phục danh sách vật liệu về mặc định ban đầu?"))
+            yes = box.addButton(tr("Có"), QtWidgets.QMessageBox.YesRole)
+            box.addButton(tr("Không"), QtWidgets.QMessageBox.NoRole)
+            box.exec()
+            if box.clickedButton() is not yes:
+                return
+        self.load_materials_into_table(mt.default_config())
+
+    def import_materials_from_path(self, path: str) -> str:
+        cfg, warn = mt.load_from_file(path, warn_if_missing=True)
+        if warn:
+            return warn
+        self.load_materials_into_table(cfg)
+        return ""
+
+    def _import_materials_dialog(self):
+        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Nạp danh sách vật liệu từ file"), "", "JSON (*.json)")
+        if not fn:
+            return
+        warn = self.import_materials_from_path(fn)
+        if warn:
+            QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), warn)
+
+    def _export_materials_dialog(self):
+        cfg = self.build_material_config()
+        errs = mt.validate_config(cfg)
+        if errs:
+            self._focus_mat_row(errs[0][0])
+            QtWidgets.QMessageBox.warning(
+                self, tr("Cài đặt"),
+                tr("Chưa thể xuất file vì còn lỗi trong bảng vật liệu:\n\n{errs}",
+                   errs="\n".join(m for _, m in errs[:8])))
+            return
+        fn, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, tr("Xuất danh sách vật liệu ra file"),
+            os.path.join(os.path.expanduser("~"), "vat_lieu.json"), "JSON (*.json)")
+        if not fn:
+            return
+        try:
+            mt.export_to_file(cfg, fn)
+            QtWidgets.QMessageBox.information(self, tr("Cài đặt"), tr("Đã lưu: {fn}", fn=fn))
+        except OSError as exc:
+            QtWidgets.QMessageBox.critical(self, tr("Cài đặt"), tr("Không ghi được file:\n{e}", e=exc))

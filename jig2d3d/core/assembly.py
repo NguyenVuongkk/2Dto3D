@@ -30,7 +30,8 @@ from .batch import outer_plates
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
 from .rules import parse_layer
-from .solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mass_g, mesh_volume
+from .materials import default_name, density_of
+from .solid import PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
 MIN_INTERFERE = 2.0       # mm³ – thể tích chạm nhau tối thiểu mới báo (bỏ sai số tạo lưới)
@@ -91,13 +92,13 @@ class AsmPart:
     T: float
     z0: float = 0.0
     z1: float = 0.0
-    material: str = DEFAULT_MATERIAL     # 1 khoá của PART_DENSITY, người dùng chọn riêng từng linh kiện
+    material: str = field(default_factory=default_name)   # tên trong danh sách vật liệu, chọn riêng từng linh kiện
     named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
     shape: object = None                 # khối B-rep gốc (gốc tại góc phôi) nếu block tạo từ file STEP; model = None
 
     @property
     def mass_g(self) -> float:
-        return mass_g(self.volume, PART_DENSITY[self.material])
+        return mass_g(self.volume, density_of(self.material))
 
     @property
     def name(self) -> str:
@@ -396,7 +397,7 @@ def save_positions(asm: Assembly):
         entry = {}
         if p.bn != p.named:
             entry.update({"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap})
-        if p.material != DEFAULT_MATERIAL:
+        if p.material != default_name():
             entry["material"] = p.material
         if entry:
             data[key] = entry
@@ -420,8 +421,13 @@ def load_positions(asm: Assembly):
                 d = data[key]
                 if "pos" in d and d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
                     p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
-                if "material" in d and d["material"] in PART_DENSITY:
-                    p.material = d["material"]
+                if "material" in d:
+                    if d["material"] in PART_DENSITY:
+                        p.material = d["material"]
+                    else:
+                        asm.read_issues.append(Issue(
+                            "warning", f"Vật liệu '{d['material']}' của {p.block} không còn trong danh sách "
+                                       f"(Cài đặt → Vật liệu), dùng vật liệu mặc định '{default_name()}'."))
     except (OSError, ValueError, KeyError, TypeError):
         asm.read_issues.append(Issue("warning", "File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block."))
 

@@ -8,37 +8,20 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
-from ..core.solid import PART_DENSITY, mass_g, mesh_volume
+from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, density_of
+from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from . import theme
 from .nav3d import SWNavigator
 
-MATERIALS = {
-    "Nhôm": "#c3c8cf",
-    "Nhôm anode cafe": "#6b4a32",
-    "Nhôm anode đen": "#3a3d42",
-    "Durostone (xanh)": "#2f4a66",
-    "Durostone (đen)": "#2b2b2b",
-    "FR4": "#c9b45a",
-    "Bakelite": "#b5652b",
-    "Thép": "#8f969e",
-}
-
-
-# khối lượng riêng (g/cm³) – giá trị trung bình thường dùng
-DENSITY = {
-    **PART_DENSITY,
-    "Nhôm anode cafe": 2.70,
-    "Nhôm anode đen": 2.70,
-    "Durostone (xanh)": 1.90,
-    "Durostone (đen)": 1.90,
-    "Thép": 7.85,
-}
+# danh sách vật liệu lấy từ core/materials.py (người dùng thêm/bớt trong Cài đặt → Vật liệu)
+MATERIALS = COLOR_MAP      # tên -> màu #RRGGBB
+DENSITY = DENSITY_MAP      # tên -> khối lượng riêng g/cm³ (cùng một dict với solid.PART_DENSITY)
 
 
 def mass_str(volume_mm3: float, material: str) -> str:
     """Khối lượng chi tiết theo vật liệu, vd '126.4 g' hoặc '1.254 kg'."""
-    return fmt_mass(mass_g(volume_mm3, DENSITY.get(material, 2.70)))
+    return fmt_mass(mass_g(volume_mm3, density_of(material)))
 
 
 def fmt_mass(g: float) -> str:
@@ -47,7 +30,7 @@ def fmt_mass(g: float) -> str:
 
 def mass_text(volume_mm3: float, material: str) -> str:
     """Chuỗi hiển thị khối lượng chi tiết theo vật liệu."""
-    rho = DENSITY.get(material, 2.70)
+    rho = density_of(material)
     m = mass_str(volume_mm3, material)
     return tr("Khối lượng: {m}  (V = {v} cm³, ρ = {r} g/cm³)", m=m, v=f"{volume_mm3 / 1000:.2f}", r=f"{rho:.2f}")
 
@@ -76,7 +59,7 @@ def aci_rgb(aci: int):
 
 def face_colors(labels, layer_colors, material: str, by_depth: bool):
     """Màu từng mặt tam giác (RGB uint8) theo độ sâu layer hoặc theo vật liệu."""
-    mat = np.array(QtGui.QColor(MATERIALS[material]).getRgb()[:3], float)
+    mat = np.array(QtGui.QColor(color_of(material)).getRgb()[:3], float)
     cols = np.empty((len(labels), 3))
     cache = {}
     for i, lab in enumerate(labels):
@@ -163,9 +146,7 @@ class View3D(QtWidgets.QWidget):
         self.tx.add(lb.setText, "  Vật liệu: ")
         bar2.addWidget(lb)
         self.cb_mat = QtWidgets.QComboBox()
-        for i, name in enumerate(MATERIALS):
-            self.cb_mat.addItem("", name)        # dữ liệu = tên gốc (tiếng Việt) để lưu cài đặt
-            self.tx.add(lambda t, i=i: self.cb_mat.setItemText(i, t), name)
+        self.refresh_materials()
         self.cb_mat.currentIndexChanged.connect(self._update_colors)
         self.cb_mat.currentIndexChanged.connect(lambda _: self._update_mass())
         bar2.addWidget(self.cb_mat)
@@ -208,8 +189,24 @@ class View3D(QtWidgets.QWidget):
 
     def retranslate(self):
         self.tx.apply()
+        for i in range(self.cb_mat.count()):
+            self.cb_mat.setItemText(i, tr(self.cb_mat.itemData(i)))
         self.cb_sec_axis.setToolTip(tr("Trục mặt cắt"))
         self._update_mass()
+
+    def refresh_materials(self):
+        """Nạp lại ô chọn vật liệu từ danh sách hiện hành (sau khi người dùng sửa trong Cài đặt), giữ lựa chọn nếu còn."""
+        cur = self.cb_mat.currentData()
+        self.cb_mat.blockSignals(True)
+        self.cb_mat.clear()
+        for name in MATERIALS:
+            self.cb_mat.addItem(tr(name), name)      # dữ liệu = tên gốc để lưu cài đặt
+        i = self.cb_mat.findData(cur)
+        self.cb_mat.setCurrentIndex(i if i >= 0 else max(0, self.cb_mat.findData(default_name())))
+        self.cb_mat.blockSignals(False)
+        if hasattr(self, "mesh"):
+            self._update_colors()
+            self._update_mass()
 
     def _update_mass(self):
         self.lbl_mass.setText(mass_text(self.volume, self.cb_mat.currentData()) if self.mesh is not None else "")
