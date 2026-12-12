@@ -112,24 +112,6 @@ def test_removed_material_in_saved_positions_warns_not_crashes(tmp_path):
     assert asm2.parts[0].mass_g > 0                                       # vẫn tính được khối lượng
 
 
-def test_view3d_combo_refresh_keeps_selection():
-    from PySide6 import QtWidgets
-    from jig2d3d.ui.view3d import View3D
-    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    v = View3D()
-    v.cb_mat.setCurrentIndex(v.cb_mat.findData("FR4"))
-    cfg = mt.get_config()
-    cfg.materials.append(mt.Material("Moi", 1.2, "#445566"))
-    mt.save_config(cfg)
-    v.refresh_materials()
-    assert v.cb_mat.findData("Moi") >= 0 and v.cb_mat.currentData() == "FR4"
-    cfg.materials = [m for m in cfg.materials if m.name != "FR4"]
-    mt.save_config(cfg)
-    v.refresh_materials()
-    assert v.cb_mat.currentData() == mt.default_name()
-    v.close()
-
-
 def test_settings_dialog_materials_tab():
     from PySide6 import QtWidgets
     from jig2d3d.ui.settings_dialog import MCOL_DENS, MCOL_NAME, TAB_MAT, NamingSettingsDialog

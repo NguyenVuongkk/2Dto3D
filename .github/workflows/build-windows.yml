@@ -24,7 +24,14 @@ jobs:
           pip install -r requirements.txt pytest pyinstaller==6.16.0
 
       - name: Chạy test
-        run: python -m pytest -q tests
+        shell: bash
+        run: |
+          python -m pytest -q tests -p no:cacheprovider --tb=short > pytest.log 2>&1 || {
+            echo "::error title=pytest::$(grep -E '^(FAILED|ERROR)|^E ' pytest.log | head -15 | tr '\n' '|' | cut -c1-1500)"
+            tail -60 pytest.log
+            exit 1
+          }
+          tail -3 pytest.log
 
       - name: Đóng gói exe
         run: >
