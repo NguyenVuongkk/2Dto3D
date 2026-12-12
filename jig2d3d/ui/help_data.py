@@ -10,7 +10,15 @@ from dataclasses import dataclass
 
 from .. import i18n
 from ..core.assembly import parse_block_name
-from ..core.rules import KINDS, normalize
+from ..core.naming_config import (
+    NamingConfig,
+    default_config,
+    get_config,
+    is_explicit_ignore,
+    is_frame_block,
+    normalize,
+)
+from ..core.rules import KINDS
 
 Pair = tuple[str, str]
 
@@ -157,6 +165,166 @@ BLOCK_RULES: list[BlockRuleDoc] = [
                  "A09 · A09_Tren · A09_Tren0_0", (("A09", None), ("A09_Tren", None), ("A09_Tren0_0", None))),
 ]
 
+_DEFAULT_CFG = default_config()
+_DEFAULT_LAYER_KWS = {
+    k: [r.keyword.strip() for r in _DEFAULT_CFG.layer_rules if r.kind == k]
+    for k in KINDS
+}
+_DEFAULT_LAYER_NOTES = {r.note.strip() for r in _DEFAULT_CFG.layer_rules if r.note.strip()}
+_DEFAULT_BLOCK_KWS = {
+    role: [r.keyword.strip() for r in _DEFAULT_CFG.block_rules if r.role == role]
+    for role in ("BASE", "TREN", "DUOI", "CHOT", "LAPGHEP")
+}
+_DEFAULT_BLOCK_NOTES = {r.note.strip() for r in _DEFAULT_CFG.block_rules if r.note.strip()}
+
+
+def _append_notes(meaning: Pair, notes: list[tuple[str, str]]) -> Pair:
+    if not notes:
+        return meaning
+    extra = " (" + "; ".join(f"{kw}: {nt}" for kw, nt in notes) + ")"
+    return (meaning[0] + extra, meaning[1] + extra)
+
+
+def layer_rules(cfg: NamingConfig | None = None) -> list[LayerRuleDoc]:
+    """Bảng quy tắc layer phản ánh cấu hình đang áp dụng (dùng chung cho Trợ giúp và Đối chiếu tên)."""
+    cfg = cfg if cfg is not None else get_config()
+    by_kind: dict[str, list[str]] = {k: [] for k in KINDS}
+    notes_by_kind: dict[str, list[tuple[str, str]]] = {k: [] for k in KINDS}
+    for r in cfg.layer_rules:
+        kw = r.keyword.strip()
+        if kw and r.kind in by_kind:
+            by_kind[r.kind].append(kw)
+            nt = r.note.strip()
+            if nt and nt not in _DEFAULT_LAYER_NOTES:
+                notes_by_kind[r.kind].append((kw, nt))
+
+    out: list[LayerRuleDoc] = []
+    for doc in LAYER_RULES:
+        k = doc.kind
+        kws = by_kind.get(k, [])
+        custom_notes = notes_by_kind.get(k, [])
+        if kws == _DEFAULT_LAYER_KWS.get(k, []) and not custom_notes:
+            out.append(doc)
+            continue
+        meaning = _append_notes(doc.meaning, custom_notes)
+        if not kws:
+            if k == "IGNORE":
+                out.append(doc)
+            else:
+                out.append(LayerRuleDoc(
+                    k, ("(chưa đặt từ khoá)", "（未设置关键字）"), meaning, "—", ()))
+            continue
+        k0 = kws[0]
+        if k == "PHOI":
+            pat: Pair | str = " · ".join([f"{k0} 6 · {k0}6 · {k0}_6"] + [f"{x} 6" for x in kws[1:]])
+            ex: Pair | str = " · ".join(f"{x} 6" for x in kws)
+        elif k == "F":
+            pat = (" · ".join([f"{x}<sâu>" for x in kws] + [f"{k0}<trước>+<thêm>--<tổng>", f"{k0}<sâu> VIEN / TRONG"]),
+                   " · ".join([f"{x}<深度>" for x in kws] + [f"{k0}<前深>+<追加>--<总深>", f"{k0}<深度> VIEN / TRONG"]))
+            ex = " · ".join([f"{x}1.2" for x in kws] + [f"{k0}3 VIEN"])
+        elif k == "B":
+            pat = (" · ".join([f"{x}<sâu>" for x in kws] + [f"{k0}<trước>+<thêm>--<tổng>"]),
+                   " · ".join([f"{x}<深度>" for x in kws] + [f"{k0}<前深>+<追加>--<总深>"]))
+            ex = " · ".join([f"{x}4.2" for x in kws] + [f"{k0}2.5 TRONG"])
+        elif k == "THR":
+            pat = " · ".join(kws)
+            ex = " · ".join(kws)
+        elif k == "VAT":
+            pat = (" · ".join([f"{x} C<cỡ>" for x in kws] + [f"{k0} <sâu mép>+C<cỡ>", "… BOT"]),
+                   " · ".join([f"{x} C<尺寸>" for x in kws] + [f"{k0} <边缘深>+C<尺寸>", "… BOT"]))
+            ex = " · ".join([f"{x} C1" for x in kws] + [f"{k0} 0.5+C1", f"{k0} C1 BOT"])
+        elif k == "VTOOL":
+            pat = (" · ".join([f"{x}<góc> sau <sâu>" for x in kws] + [f"BOT {k0}<góc> sau <sâu>"]),
+                   " · ".join([f"{x}<角度> sau <深度>" for x in kws] + [f"BOT {k0}<角度> sau <深度>"]))
+            ex = " · ".join([f"{x}90 sau 1.0" for x in kws] + [f"BOT {k0}120 sau 3.0"])
+        elif k == "DAO":
+            pat = (" · ".join(kws + [f"{k0} VAT C<cỡ>", f"BOT {k0}"]),
+                   " · ".join(kws + [f"{k0} VAT C<尺寸>", f"BOT {k0}"]))
+            ex = " · ".join(kws + [f"{k0} VAT C0.2"])
+        elif k == "LASER":
+            pat = " · ".join(f"{x}…" if normalize(x) == "KHAC" else x for x in kws)
+            ex = " · ".join(kws)
+        elif k in ("LAPGHEP", "XUAT"):
+            pat = " · ".join(kws)
+            ex = " · ".join(kws)
+        else:  # IGNORE
+            pat = ("tên khác · " + " · ".join(kws), "其他名称 · " + " · ".join(kws))
+            ex = " · ".join(kws)
+        out.append(LayerRuleDoc(k, pat, meaning, ex, ()))
+    return out
+
+
+def block_rules(cfg: NamingConfig | None = None) -> list[BlockRuleDoc]:
+    """Bảng quy tắc block phản ánh cấu hình đang áp dụng (dùng chung cho Trợ giúp và Đối chiếu tên)."""
+    cfg = cfg if cfg is not None else get_config()
+    roles = ("BASE", "TREN", "DUOI", "CHOT", "LAPGHEP")
+    by_role: dict[str, list[str]] = {r: [] for r in roles}
+    notes_by_role: dict[str, list[tuple[str, str]]] = {r: [] for r in roles}
+    for br in cfg.block_rules:
+        kw = br.keyword.strip()
+        if kw and br.role in by_role:
+            by_role[br.role].append(kw)
+            nt = br.note.strip()
+            if nt and nt not in _DEFAULT_BLOCK_NOTES:
+                notes_by_role[br.role].append((kw, nt))
+
+    role_of_key = {"BASE": "BASE", "TREN": "TREN", "DUOI": "DUOI", "CHOT": "CHOT", "FRAME": "LAPGHEP"}
+    tren0 = (by_role["TREN"] or ["Tren"])[0].replace(" ", "")
+    chot0 = (by_role["CHOT"] or ["CHOT"])[0].replace(" ", "")
+    tren_changed = by_role["TREN"] != _DEFAULT_BLOCK_KWS["TREN"]
+    chot_changed = by_role["CHOT"] != _DEFAULT_BLOCK_KWS["CHOT"]
+
+    out: list[BlockRuleDoc] = []
+    for doc in BLOCK_RULES:
+        role = role_of_key.get(doc.key)
+        if role is not None:
+            kws = by_role[role]
+            cnotes = notes_by_role[role]
+            if kws == _DEFAULT_BLOCK_KWS[role] and not cnotes:
+                out.append(doc)
+                continue
+            meaning = _append_notes(doc.meaning, cnotes)
+            if not kws:
+                out.append(BlockRuleDoc(
+                    doc.key, ("(chưa đặt từ khoá)", "（未设置关键字）"), doc.role, meaning, "—", ()))
+                continue
+            clean = [x.replace(" ", "") for x in kws]
+            if role == "BASE":
+                pat: Pair | str = (" · ".join(f"<Mã>_{x}" for x in clean),
+                                   " · ".join(f"<图号>_{x}" for x in clean))
+                ex: Pair | str = " · ".join(f"A01_{x}" for x in clean)
+            elif role == "TREN":
+                pat = (" · ".join(f"<Mã>_{x}<cấp>_<khe>" for x in clean),
+                       " · ".join(f"<图号>_{x}<级>_<间隙>" for x in clean))
+                ex = " · ".join(f"A02_{x}1_0" for x in clean)
+            elif role == "DUOI":
+                pat = (" · ".join(f"<Mã>_{x}<cấp>_<khe>" for x in clean),
+                       " · ".join(f"<图号>_{x}<级>_<间隙>" for x in clean))
+                ex = " · ".join(f"A05_{x}1_0" for x in clean)
+            elif role == "CHOT":
+                pat = (" · ".join(f"<Mã>_{x}_<khe>" for x in clean),
+                       " · ".join(f"<图号>_{x}_<间隙>" for x in clean))
+                ex = " · ".join(f"P1_{x}_5" for x in clean)
+            else:  # LAPGHEP
+                pat = " · ".join(kws)
+                ex = " · ".join(kws)
+            out.append(BlockRuleDoc(doc.key, pat, doc.role, meaning, ex, ()))
+        elif doc.key == "KHE_AM" and (tren_changed or chot_changed):
+            out.append(BlockRuleDoc(
+                doc.key,
+                (f"<Mã>_{tren0}1_-0.5", f"<图号>_{tren0}1_-0.5"),
+                doc.role, doc.meaning,
+                f"A07_{tren0}1_-0.5 · P2_{chot0}_-1", ()))
+        elif doc.key == "MA_DAI" and tren_changed:
+            out.append(BlockRuleDoc(
+                doc.key,
+                (f"<Mã_có_dấu>_{tren0}1_0", f"<含_图号>_{tren0}1_0"),
+                doc.role, doc.meaning,
+                f"KTD00215_A_{tren0}1_0", ()))
+        else:
+            out.append(doc)
+    return out
+
 # ----------------------------------------------------------------------------- hướng dẫn sử dụng
 GUIDE: list[tuple[Pair, Pair]] = [
     (("1. Mở bản vẽ DXF", "1. 打开 DXF 图纸"),
@@ -204,6 +372,14 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "Đối chiếu tên tự hiện để so tên layer / block của bản vẽ với bảng quy tắc.",
       "lapghep：包住装配块的矩形框。xuatbanve：选择导出范围的矩形框，框外内容被忽略。两者都不区分大小写和重音。"
       "导出报错时会自动弹出“名称对照”对话框，用于将图纸的图层 / 块名称与规则表对照。")),
+    (("9. Tuỳ chỉnh quy tắc đặt tên (Cài đặt)", "9. 自定义命名规则（设置）"),
+     ("Bấm nút Cài đặt trên thanh công cụ để tự thêm / sửa / xoá từ khoá nhận dạng cho tên layer và tên block "
+      "(không cần gõ biểu thức lập trình; phần số độ sâu, cỡ vát, cấp lắp, khe hở giữ cố định). Có ô Thử tên để "
+      "kiểm tra ngay, Khôi phục mặc định và Xuất / Nạp file JSON để chép quy tắc sang máy khác. Khi bấm Lưu, bản vẽ "
+      "đang mở và bảng quy tắc trong Trợ giúp tự cập nhật ngay.",
+      "点击工具栏上的“设置”按钮，可自行添加 / 修改 / 删除图层与块的识别关键字（无需输入正则表达式；深度、倒角、级数、"
+      "间隙等数字写法保持固定）。内置“测试名称”输入框可即时验证，并支持“恢复默认”及导出 / 加载 JSON 文件以复制到其他电脑。"
+      "点击“保存”后，当前打开的图纸和“帮助”中的规则表会立即自动更新。")),
 ]
 
 
@@ -276,7 +452,7 @@ def check_layers(layers) -> list[LayerCheck]:
             continue
         ok, reading, hint = True, k, ""
         if k == "IGNORE":
-            if normalize(name) not in _QUIET_LAYERS and total > 0:
+            if not is_explicit_ignore(name) and total > 0:
                 ok, reading, hint = False, UNRECOGNIZED, suggest_layer(name)
         elif k in ("PHOI", "F", "B", "VTOOL") and not r.depth:
             ok, hint = False, "Thiếu số (chiều dày / độ sâu) ngay sau tên"
@@ -296,7 +472,7 @@ def check_blocks(counts: dict[str, int], has_asm: bool, step_blocks=()) -> list[
         if name.startswith("*") or name.upper().startswith("JIG_TMP_"):
             continue
         bn = parse_block_name(name)
-        if normalize(name).replace(" ", "") == "LAPGHEP":
+        if is_frame_block(name):
             out.append(BlockCheck(name, cnt, True, "Khung lắp ghép"))
         elif bn is not None:
             lab = bn.label
@@ -326,7 +502,7 @@ def collect_from_model(model):
             pass
     has_asm = bool(getattr(model, "asm_inserts", None)) or any(
         li.rule.kind == "LAPGHEP" and li.total > 0 for li in model.layers.values()
-    ) or any(normalize(n).replace(" ", "") == "LAPGHEP" for n in counts)
+    ) or any(is_frame_block(n) for n in counts)
     return check_layers(model.layers), check_blocks(counts, has_asm, step_blocks)
 
 

@@ -143,12 +143,17 @@ tròn thật, không có phần vát V).
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
   bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Trong bộ lắp ghép, vật liệu đã chọn được lưu cùng vị trí vào `<tên DXF>.lapghep.json`.
 
-## Trợ giúp trong phần mềm
+## Trợ giúp & Tuỳ chỉnh quy tắc đặt tên
 
-- Nút **Trợ giúp** (phím **F1**) trên thanh công cụ mở hộp thoại không chặn gồm: *Hướng dẫn sử dụng*, *Quy tắc đặt tên layer*, *Quy tắc đặt tên block* (có ô tìm kiếm, đủ tiếng Việt / 中文). Nội dung lấy từ MỘT nguồn trong mã (`jig2d3d/ui/help_data.py`) nên khớp với các mục bên dưới; `tests/test_help.py` so khớp với `core/rules.py` và README.
+- Nút **Trợ giúp** (phím **F1**) trên thanh công cụ mở hộp thoại không chặn gồm: *Hướng dẫn sử dụng*, *Quy tắc đặt tên layer*, *Quy tắc đặt tên block* (có ô tìm kiếm, đủ tiếng Việt / 中文). Nội dung lấy từ cùng cấu hình quy tắc đang áp dụng nên luôn khớp với phần mềm; `tests/test_help.py` so khớp bộ mặc định với `core/rules.py` và README.
 - Khi **xuất bản vẽ báo lỗi** (STEP, hàng loạt, lắp ghép PDF, 3D → 2D), ngoài thông báo lỗi, hộp thoại **Đối chiếu tên** tự hiện: bên trái là tên layer / block của bản vẽ đang mở (loại phần mềm nhận ra hoặc *KHÔNG NHẬN DẠNG* / *KHÔNG ĐỌC ĐƯỢC*, tên bất thường tô màu và xếp trên cùng, có nút *Chỉ hiện tên bất thường*), bên phải là bảng quy tắc để đối chiếu. Mở lại bất cứ lúc nào từ Trợ giúp → *Đối chiếu tên của bản vẽ đang mở*.
+- Nút **Cài đặt** trên thanh công cụ cho phép tự thêm, sửa hoặc xoá từ khoá nhận dạng **Tên layer** và **Tên block** ngay trên bảng bấm-sửa (không cần sửa mã hay gõ biểu thức regex):
+  - **Mặc định**: giữ nguyên toàn bộ quy ước tên layer và tên block bên dưới.
+  - **Tuỳ chỉnh từ khoá**: chỉ sửa **Từ khoá nhận dạng** và **Loại** (cho phép nhiều từ khoá đồng nghĩa Việt / Trung / Anh cho cùng một loại, không phân biệt chữ hoa/thường hay dấu; vd thêm `KHOAN` → `Phay thủng`, `毛坯` → `Phôi`, `NEN` → `Tấm nền`). Cú pháp đọc số chiều dày, độ sâu, cỡ vát `C`, góc dao `V… sau …`, số cấp lắp và số khe hở được giữ cố định để an toàn.
+  - **Kiểm tra & Thử tên**: ô **Thử tên** kiểm tra trực tiếp một tên layer hoặc block bằng hàm phân tích thật ngay khi đang gõ. Khi bấm **Lưu**, phần mềm chặn các lỗi trùng từ khoá, từ khoá rỗng hoặc từ khoá nằm lọt trong từ khoá khác gây nhập nhằng (báo rõ từng dòng bằng tiếng Việt / 中文); lưu xong tự động phân tích lại bản vẽ đang mở và cập nhật bảng Trợ giúp / Đối chiếu tên.
+  - **Lưu trữ & Chép sang máy khác**: cấu hình lưu ngoài `.exe` tại `~/.jig2d3d/quy_tac_ten.json` (nếu file thiếu hoặc hỏng, phần mềm tự dùng lại mặc định và báo nhẹ, không crash). Trong hộp thoại có nút **Khôi phục mặc định**, **Xuất ra file…** và **Nạp từ file…** để sao chép bộ quy tắc giữa nhiều máy.
 
-## Quy ước tên layer
+## Quy ước tên layer (mặc định)
 
 Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.
 **Mỗi layer chỉ mang 1 ý nghĩa**: phần mềm đọc từ đầu tên, gặp loại nào thì dừng ở đó

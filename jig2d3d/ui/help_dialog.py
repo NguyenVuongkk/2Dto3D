@@ -91,13 +91,13 @@ class RulesTable(QtWidgets.QTableWidget):
 
 def _layer_rule_data():
     headers = [tr(h) for h in ("Layer mẫu", "Loại", "Ý nghĩa", "Ví dụ")]
-    rows = [[hd.T(d.pattern), tr(KINDS[d.kind]), hd.T(d.meaning), hd.T(d.example)] for d in hd.LAYER_RULES]
+    rows = [[hd.T(d.pattern), tr(KINDS[d.kind]), hd.T(d.meaning), hd.T(d.example)] for d in hd.layer_rules()]
     return headers, rows
 
 
 def _block_rule_data():
     headers = [tr(h) for h in ("Block mẫu", "Vị trí", "Ý nghĩa", "Ví dụ")]
-    rows = [[hd.T(d.pattern), hd.T(d.role), hd.T(d.meaning), hd.T(d.example)] for d in hd.BLOCK_RULES]
+    rows = [[hd.T(d.pattern), hd.T(d.role), hd.T(d.meaning), hd.T(d.example)] for d in hd.block_rules()]
     return headers, rows
 
 

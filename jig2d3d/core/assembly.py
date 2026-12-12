@@ -28,7 +28,8 @@ from shapely.geometry import Polygon
 
 from .batch import outer_plates
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
-from .rules import normalize, parse_layer
+from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
+from .rules import parse_layer
 from .solid import DEFAULT_MATERIAL, PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
@@ -50,19 +51,22 @@ class BlockName:
         return {"BASE": "BASE", "CHOT": "CHOT"}.get(self.pos, f"{self.pos.title()}{self.level}")
 
 
-def parse_block_name(name: str) -> BlockName | None:
+def parse_block_name(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> BlockName | None:
     """Đọc từ phải sang trái nên mã bản vẽ có dấu '_' bên trong vẫn đúng. Sai quy tắc -> None."""
+    comp = _ensure_compiled(cfg)
     toks = name.split("_")
 
-    def pos_of(t):
-        m = _POS.fullmatch(normalize(t).replace(" ", ""))
-        if not m:
-            return None
-        if m.group(2):
-            return "TREN", int(m.group(2))
-        if m.group(3):
-            return "DUOI", int(m.group(3))
-        return m.group(1), 0
+    def pos_of(t: str):
+        tn = normalize(t).replace(" ", "")
+        if tn in comp.block_base:
+            return "BASE", 0
+        if tn in comp.block_chot:
+            return "CHOT", 0
+        if comp.block_tren_re and (m := comp.block_tren_re.fullmatch(tn)):
+            return "TREN", int(m.group(1))
+        if comp.block_duoi_re and (m := comp.block_duoi_re.fullmatch(tn)):
+            return "DUOI", int(m.group(1))
+        return None
 
     if len(toks) >= 2 and (r := pos_of(toks[-1])) and r[0] == "BASE":
         return BlockName("_".join(toks[:-1]), "BASE", 0, 0.0)

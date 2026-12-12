@@ -341,6 +341,129 @@ ZH = {
     "X={x} Y={y}: vùng thủng / ngoài phôi": "X={x} Y={y}：穿孔区域 / 毛坯之外",
     "X={x} Y={y}: mặt trước sâu {a}, mặt sau sâu {b} → còn lại {c} mm":
         "X={x} Y={y}：正面深 {a}，背面深 {b} → 剩余 {c} mm",
+    # --- cài đặt quy tắc đặt tên (GD18)
+    "Cài đặt": "设置",
+    "Cài đặt quy tắc đặt tên layer và tên block": "设置图层与块的命名规则",
+    "Cài đặt quy tắc đặt tên": "命名规则设置",
+    "Chỉ cần gõ từ khoá nhận dạng (không phân biệt chữ hoa/thường, có dấu hay không dấu). "
+    "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số khe hở được giữ cố định để đảm bảo an toàn.":
+        "只需填写识别关键字（不区分大小写及越南语声调）。深度数值、倒角 C、安装级数和间隙的写法保持固定以确保安全。",
+    "Thêm dòng": "添加行",
+    "Xoá dòng": "删除行",
+    "Khôi phục mặc định": "恢复默认",
+    "Nạp từ file…": "从文件加载…",
+    "Xuất ra file…": "导出到文件…",
+    "Nạp quy tắc tên từ file": "从文件加载命名规则",
+    "Xuất quy tắc tên ra file": "将命名规则导出到文件",
+    "Tên layer": "图层名称",
+    "Tên block": "块名称",
+    "Từ khoá nhận dạng": "识别关键字",
+    "Vị trí / Loại": "位置 / 类型",
+    "Cách viết mẫu": "写法示例",
+    "Ghi chú": "说明",
+    "Thử tên:": "测试名称：",
+    "Lưu": "保存",
+    "Quy tắc đọc số khe hở (cố định): ghi số mm ở cuối tên block sau dấu '_' "
+    "(dùng dấu chấm thập phân, hỗ trợ cả số âm như _-0.5; Tấm nền không cần ghi khe hở).":
+        "间隙数字读取规则（固定）：在块名末尾 '_' 后写毫米数（小数用点号，支持负数如 _-0.5；底板无需写间隙）。",
+    "Ví dụ: PHOI 6, F1.5+1.0--2.5, VAT C1 BOT, THR…": "例如：PHOI 6、F1.5+1.0--2.5、VAT C1 BOT、THR…",
+    "Ví dụ: A01_BASE, KTD02_Tren1_0, P1_CHOT_-1.5, lapghep…": "例如：A01_BASE、KTD02_Tren1_0、P1_CHOT_-1.5、lapghep…",
+    "Gõ thử 1 tên layer hoặc tên block vào ô bên trái để xem kết quả nhận dạng ngay.":
+        "在左侧输入框中试填 1 个图层名或块名，即可立即查看识别结果。",
+    "{k} <dày>  (vd: {k} 6)": "{k} <厚度>  （如：{k} 6）",
+    "{k}<sâu>  (vd: {k}1.2, {k}3 VIEN)": "{k}<深度>  （如：{k}1.2、{k}3 VIEN）",
+    "{k}<sâu>  (vd: {k}4.2)": "{k}<深度>  （如：{k}4.2）",
+    "{k} C<cỡ> [BOT]  (vd: {k} C1)": "{k} C<尺寸> [BOT]  （如：{k} C1）",
+    "{k}<góc> sau <sâu>  (vd: {k}90 sau 1.0)": "{k}<角度> sau <深度>  （如：{k}90 sau 1.0）",
+    "{k} [VAT C<cỡ>]  (vd: {k})": "{k} [VAT C<尺寸>]  （如：{k}）",
+    "<Mã>_{k}  (vd: A01_{k})": "<图号>_{k}  （如：A01_{k}）",
+    "<Mã>_{k}<cấp>_<khe>  (vd: A02_{k}1_0)": "<图号>_{k}<级>_<间隙>  （如：A02_{k}1_0）",
+    "<Mã>_{k}<cấp>_<khe>  (vd: A05_{k}1_0)": "<图号>_{k}<级>_<间隙>  （如：A05_{k}1_0）",
+    "<Mã>_{k}_<khe>  (vd: P1_{k}_5)": "<图号>_{k}_<间隙>  （如：P1_{k}_5）",
+    "Layer → Loại: {k}  |  {desc}": "图层 → 类型：{k}  |  {desc}",
+    "Layer → Loại: {k} (khớp từ khoá bỏ qua đã khai báo)": "图层 → 类型：{k}（匹配已声明的忽略关键字）",
+    "Layer → Loại: {k} (không khớp từ khoá gia công nào)": "图层 → 类型：{k}（未匹配任何加工关键字）",
+    "Layer → Bỏ qua  |  Nếu là Block → {b}": "图层 → 忽略  |  若为块名 → {b}",
+    "Block → Loại: {k}": "块 → 类型：{k}",
+    "Block → {b}": "块 → {b}",
+    "Block → Không đọc được vị trí lắp  |  Nếu là Layer → {k} ({desc})":
+        "块 → 无法读取安装位置  |  若为图层名 → {k}（{desc}）",
+    "Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<khe hở>)":
+        "块 → 无法读取（需写成 <图号>_BASE 或 <图号>_<位置>[<级>]_<间隙>）",
+    "Mã: {c} · Vị trí: {r} · Khe hở: 0 mm": "图号：{c} · 位置：{r} · 间隙：0 mm",
+    "Mã: {c} · Vị trí: {r} · Khe hở: {g} mm": "图号：{c} · 位置：{r} · 间隙：{g} mm",
+    "Mã: {c} · Vị trí: {r} (cấp {lv}) · Khe hở: {g} mm": "图号：{c} · 位置：{r}（{lv} 级）· 间隙：{g} mm",
+    "✓ Bộ quy tắc hợp lệ ({a} từ khoá layer, {b} từ khoá block).":
+        "✓ 规则有效（{a} 个图层关键字，{b} 个块关键字）。",
+    "… và {n} lỗi khác.": "… 以及其他 {n} 个错误。",
+    "Khôi phục toàn bộ từ khoá layer và block về mặc định ban đầu?":
+        "是否将全部图层与块关键字恢复为初始默认设置？",
+    "Chưa thể xuất file vì còn lỗi quy tắc:\n\n{errs}": "规则中仍有错误，无法导出文件：\n\n{errs}",
+    "Không thể lưu vì còn lỗi trong bảng quy tắc:\n\n{errs}": "规则表中仍有错误，无法保存：\n\n{errs}",
+    "Không ghi được file:\n{e}": "无法写入文件：\n{e}",
+    "Đã áp dụng quy tắc đặt tên mới và phân tích lại bản vẽ. Bấm XUẤT 3D để dựng lại.":
+        "已应用新的命名规则并重新分析图纸。请点击“生成 3D”重新构建模型。",
+    "Đã lưu quy tắc đặt tên mới.": "已保存新的命名规则。",
+    "Không tìm thấy file quy tắc tên '{fn}', dùng quy tắc mặc định.":
+        "找不到命名规则文件 '{fn}'，已使用默认规则。",
+    "File quy tắc tên '{fn}' bị hỏng ({err}), đã dùng lại quy tắc mặc định.":
+        "命名规则文件 '{fn}' 已损坏（{err}），已恢复使用默认规则。",
+    "[Tên layer] Dòng {r}: loại '{k}' không hợp lệ.": "[图层名称] 第 {r} 行：类型 '{k}' 无效。",
+    "[Tên layer] Dòng {r}: từ khoá không được để trống.": "[图层名称] 第 {r} 行：关键字不能为空。",
+    "[Tên layer] Dòng {r} ('{kw}'): chỉ dùng chữ cái, chữ số, khoảng trắng hoặc gạch nối (không gõ ký hiệu đặc biệt).":
+        "[图层名称] 第 {r} 行（'{kw}'）：仅允许使用字母、数字、空格或连字符（请勿输入特殊符号）。",
+    "[Tên layer] Dòng {r} ('{kw}'): loại '{kind}' có số đi kèm phía sau nên từ khoá không được kết thúc bằng chữ số.":
+        "[图层名称] 第 {r} 行（'{kw}'）：类型“{kind}”后面带数值，关键字不能以数字结尾。",
+    "[Tên layer] Dòng {r} ('{kw}'): trùng từ khoá với dòng {r0} ('{kw0}' – {kind0}).":
+        "[图层名称] 第 {r} 行（'{kw}'）：与第 {r0} 行（'{kw0}' – {kind0}）关键字重复。",
+    "[Tên layer] Dòng {r} ('{kw}'): trùng từ khoá đã khai báo ở dòng {r0}.":
+        "[图层名称] 第 {r} 行（'{kw}'）：与第 {r0} 行已声明的关键字重复。",
+    "[Tên layer] Dòng {r} ('{kw}'): nằm lọt / gây nhập nhằng với dòng {r0} ('{kw0}' – ví dụ '{ex}' khớp cả hai).":
+        "[图层名称] 第 {r} 行（'{kw}'）：与第 {r0} 行（'{kw0}'）包含冲突 / 产生歧义（例如 '{ex}' 同时匹配两者）。",
+    "[Tên layer] Dòng {r} ('{kw}'): nằm lọt trong từ khoá dòng {r0} ('{kw0}') gây nhập nhằng.":
+        "[图层名称] 第 {r} 行（'{kw}'）：包含于第 {r0} 行关键字（'{kw0}'）中，会产生识别歧义。",
+    "[Tên block] Dòng {r}: vị trí '{k}' không hợp lệ.": "[块名称] 第 {r} 行：位置 '{k}' 无效。",
+    "[Tên block] Dòng {r}: từ khoá không được để trống.": "[块名称] 第 {r} 行：关键字不能为空。",
+    "[Tên block] Dòng {r} ('{kw}'): từ khoá vị trí không được chứa dấu '_' (dấu '_' dùng ngăn cách Mã_VịTrí_KheHở).":
+        "[块名称] 第 {r} 行（'{kw}'）：位置关键字不能包含 '_'（'_' 用于分隔 图号_位置_间隙）。",
+    "[Tên block] Dòng {r} ('{kw}'): chỉ dùng chữ cái, chữ số hoặc khoảng trắng (không gõ ký hiệu đặc biệt).":
+        "[块名称] 第 {r} 行（'{kw}'）：仅允许使用字母、数字或空格（请勿输入特殊符号）。",
+    "[Tên block] Dòng {r} ('{kw}'): vị trí '{role}' có số cấp đi kèm nên từ khoá không được kết thúc bằng chữ số.":
+        "[块名称] 第 {r} 行（'{kw}'）：位置“{role}”后面带级数，关键字不能以数字结尾。",
+    "[Tên block] Dòng {r} ('{kw}'): trùng từ khoá với dòng {r0} ('{kw0}' – {role0}).":
+        "[块名称] 第 {r} 行（'{kw}'）：与第 {r0} 行（'{kw0}' – {role0}）关键字重复。",
+    "[Tên block] Dòng {r} ('{kw}'): trùng từ khoá đã khai báo ở dòng {r0}.":
+        "[块名称] 第 {r} 行（'{kw}'）：与第 {r0} 行已声明的关键字重复。",
+    "[Tên block] Dòng {r} ('{kw}'): nằm lọt trong từ khoá dòng {r0} ('{kw0}') gây nhập nhằng.":
+        "[块名称] 第 {r} 行（'{kw}'）：包含于第 {r0} 行关键字（'{kw0}'）中，会产生识别歧义。",
+    # --- ghi chú mặc định trong bảng Cài đặt quy tắc tên
+    "Biên dạng phôi, theo sau là chiều dày mm (vd: PHOI 6, PHOI6)":
+        "毛坯外轮廓，后接厚度 mm（如：PHOI 6、PHOI6）",
+    "Phay mặt trước, theo sau là độ sâu mm (vd: F1.2, F1.5+1.0--2.5, F3 VIEN)":
+        "正面铣削，后接深度 mm（如：F1.2、F1.5+1.0--2.5、F3 VIEN）",
+    "Phay mặt sau, theo sau là độ sâu mm (vd: B4.2, B2.5 TRONG)":
+        "背面铣削，后接深度 mm（如：B4.2、B2.5 TRONG）",
+    "Phay thủng hết chiều dày": "铣穿整个厚度",
+    "Phay thủng (tiếng Việt có/không dấu: Thông, THONG)": "铣穿通孔（越南语有无声调均可：Thông、THONG）",
+    "Vát 45° cạnh C, thêm BOT là mặt sau (vd: VAT C1, VAT 0.5+C1 BOT)":
+        "45° 倒角 C，加 BOT 表示背面（如：VAT C1、VAT 0.5+C1 BOT）",
+    "Đường tâm dao vát V: <từ khoá><góc> sau <sâu> (vd: V90 sau 1.0)":
+        "V 型倒角刀中心线：<关键字><角度> sau <深度>（如：V90 sau 1.0）",
+    "Đảo / chốt giữ lại, có thể vát đỉnh C (vd: DAO, DAO VAT C0.2, BOT DAO)":
+        "保留的岛 / 凸台，可倒顶角 C（如：DAO、DAO VAT C0.2、BOT DAO）",
+    "Khắc laser (chỉ hiển thị, kiểm tra chữ trên vùng phay)": "激光刻字（仅显示，检查文字是否落在铣削区）",
+    "Khắc chữ / khắc laser (vd: KHAC, KHAC CHU)": "刻字 / 激光刻字（如：KHAC、KHAC CHU）",
+    "Khắc chữ (tiếng Trung)": "中文“刻字”关键字",
+    "Khắc laser (tiếng Trung)": "中文“激光”关键字",
+    "Khung chữ nhật bao các block của bộ lắp ghép": "包住装配各零件块的矩形框",
+    "Khung chữ nhật giới hạn vùng bản vẽ cần xuất": "限定需要导出的图纸范围矩形框",
+    "Layer mặc định của CAD (bỏ qua, không cảnh báo)": "CAD 默认图层（忽略，不提示异常）",
+    "Layer điểm kích thước của CAD (bỏ qua, không cảnh báo)": "CAD 标注定义点图层（忽略，不提示异常）",
+    "Tấm nền, đáy ở z = 0, không ghi khe hở (vd: A01_BASE)": "底板，底面在 z = 0，无需写间隙（如：A01_BASE）",
+    "Lắp lên trên theo cấp 1, 2… và khe hở mm (vd: A02_Tren1_0)": "按 1、2… 级装在上方并写间隙 mm（如：A02_Tren1_0）",
+    "Lắp xuống dưới theo cấp 1, 2… và khe hở mm (vd: A05_Duoi1_0)": "按 1、2… 级装在下方并写间隙 mm（如：A05_Duoi1_0）",
+    "Chốt trục đứng, ghi kèm độ nhô so với mặt BASE (vd: P1_CHOT_5)": "垂直销类零件，后接高出底板顶面的距离（如：P1_CHOT_5）",
+    "Tên block dùng làm khung bao bộ lắp ghép": "用作装配外框的块名称",
 }
 
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ

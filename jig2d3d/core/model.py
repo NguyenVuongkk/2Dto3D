@@ -12,6 +12,7 @@ from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
+from .naming_config import is_frame_block
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
@@ -66,7 +67,11 @@ def _to_xy(vs) -> np.ndarray:
 
 def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
     """INSERT của block có tên 'lapghep' / 'xuatbanve' (người dùng đặt cả khung thành 1 block)."""
-    return e.dxftype() == "INSERT" and parse_layer(e.dxf.name).kind == kind
+    if e.dxftype() != "INSERT":
+        return False
+    if kind == "LAPGHEP":
+        return is_frame_block(e.dxf.name)
+    return parse_layer(e.dxf.name).kind == kind
 
 
 def _entity_shapes(e, layer_override: str | None = None):
@@ -397,6 +402,14 @@ class JigModel:
 
     def layers_of(self, *kinds):
         return [n for n in self.layers if self.rule(n).kind in kinds]
+
+    def reparse_rules(self):
+        """Đọc lại quy tắc tên layer / block từ cấu hình mới và phân tích lại (giữ nguyên overrides tay)."""
+        self.layers = {}
+        self.shapes = {}
+        self._read()
+        self.overrides = {k: v for k, v in self.overrides.items() if k in self.layers}
+        self.analyze()
 
     # ------------------------------------------------------------ phân tích
     def analyze(self):

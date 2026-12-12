@@ -20,24 +20,12 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, field
 
 from ..i18n import tr
+from .naming_config import CompiledNaming, LAYER_KINDS, NamingConfig, _ensure_compiled, normalize
 
-KINDS = {
-    "PHOI": "Phôi",
-    "F": "Phay mặt trước",
-    "B": "Phay mặt sau",
-    "THR": "Phay thủng",
-    "VAT": "Vát cạnh",
-    "VTOOL": "Dao vát (đường dao)",
-    "DAO": "Đảo / chốt",
-    "LASER": "Khắc laser",
-    "LAPGHEP": "Khung lắp ghép",
-    "XUAT": "Khung xuất bản vẽ",
-    "IGNORE": "Bỏ qua",
-}
+KINDS = dict(LAYER_KINDS)
 CUT_KINDS = ("F", "B", "THR")
 CLOSED_KINDS = ("PHOI", "F", "B", "THR", "DAO")
 
@@ -86,13 +74,6 @@ def fmt(v: float | None) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
-def normalize(name: str) -> str:
-    s = name.replace("đ", "d").replace("Đ", "D")
-    s = unicodedata.normalize("NFD", s)
-    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
-    return s.upper().strip()
-
-
 _NUM = r"\d+(?:\.\d+)?|\.\d+"
 _FB = re.compile(
     rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(--|=|-)\s*({_NUM}))?"
@@ -101,55 +82,63 @@ _C = re.compile(rf"C\s*({_NUM})")
 _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
 
 
-def parse_layer(name: str) -> LayerRule:
+def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> LayerRule:
+    comp = _ensure_compiled(cfg)
     n = normalize(name)
-    if "刻字" in name or "激光" in name or re.match(r"^(LASER|KHAC)", n):
+    if comp.ignore_re and comp.ignore_re.match(n):
+        return LayerRule("IGNORE")
+    if (any(ck in n for ck in comp.laser_cjk)
+            or (comp.laser_long_re and comp.laser_long_re.match(n))
+            or (comp.laser_short_re and comp.laser_short_re.match(n))):
         return LayerRule("LASER")
-    if re.match(r"^LAP\s*GHEP\b", n):
+    if comp.lapghep_re and comp.lapghep_re.match(n):
         return LayerRule("LAPGHEP")
-    if re.match(r"^XUAT\s*BAN\s*VE\b", n):
+    if comp.xuat_re and comp.xuat_re.match(n):
         return LayerRule("XUAT")
-    m = re.match(rf"^PHOI(?:[\s_]*({_NUM})|\b)", n)
-    if m:
+    if comp.phoi_re and (m := comp.phoi_re.match(n)):
         return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
-    if re.match(r"^(THR|THONG)(?:[\s_\-\d]|$)", n):
+    if comp.thr_re and comp.thr_re.match(n):
         return LayerRule("THR")
-    mv = re.search(rf"\bV(?:AT)?\s*({_NUM})", n)
-    md = re.search(rf"\bSAU\s*({_NUM})", n)
-    if mv and md and not re.match(r"^[FB]\s*\d", n):
-        return LayerRule("VTOOL", depth=float(md.group(1)), angle=float(mv.group(1)),
-                         side="B" if re.search(r"\bBOT\b", n) else "F")
-    if re.match(r"^(?:(?:BOT|TOP)\s+)?DAO\b", n):
+    if comp.vtool_angle_re:
+        mv = comp.vtool_angle_re.search(n)
+        md = comp.vtool_depth_re.search(n)
+        if (mv and md
+                and not (comp.f_head_re and comp.f_head_re.match(n))
+                and not (comp.b_head_re and comp.b_head_re.match(n))):
+            return LayerRule("VTOOL", depth=float(md.group(1)), angle=float(mv.group(1)),
+                             side="B" if re.search(r"\bBOT\b", n) else "F")
+    if comp.dao_re and comp.dao_re.match(n):
         c = _C.search(n)
         return LayerRule("DAO", chamfer=float(c.group(1)) if c else None,
                          side="B" if "BOT" in n else "F")
-    if re.match(r"^VAT\b", n) or (re.match(r"^(BOT|TOP)\b", n) and re.search(r"\bVAT\b", n)):
+    if ((comp.vat_head_re and comp.vat_head_re.match(n))
+            or (comp.vat_bot_re and comp.vat_bot_re.match(n))):
         side = "B" if "BOT" in n else "F"
         m2 = _OFF_C.search(n)
         if m2:
             return LayerRule("VAT", chamfer=float(m2.group(2)), offset=float(m2.group(1)), side=side)
         c = _C.search(n)
         return LayerRule("VAT", chamfer=float(c.group(1)) if c else None, side=side)
-    m = _FB.match(n)
-    if m:
-        side, first, rest, sep, total = m.groups()
-        terms = [float(first)] + [float(t) for t in re.findall(_NUM, rest or "")]
-        r = LayerRule(side)
-        s = sum(terms)
-        # dấu '-' đơn chỉ hiểu là tổng độ sâu khi đi sau phép cộng (vd F1.5+1.5-3.0); không có '+' thì F2-1 là hậu tố
-        if total is not None and (sep != "-" or len(terms) > 1):
-            r.depth = float(total)
-            if len(terms) > 1 and abs(s - r.depth) > 0.005:
-                r.notes.append(
-                    f"Layer '{name}': {' + '.join(fmt(t) for t in terms)} = {fmt(s)}, "
-                    f"nhưng ghi {fmt(r.depth)}")
-        else:
-            r.depth = s
-        if len(terms) > 1:
-            r.start = terms[0]
-        if re.search(r"\bVIEN\b", n):
-            r.rim = True
-        elif re.search(r"\bTRONG\b", n):
-            r.rim = False
-        return r
+    for side, fb_re in (("F", comp.f_re), ("B", comp.b_re)):
+        if fb_re and (m := fb_re.match(n)):
+            first, rest, sep, total = m.groups()
+            terms = [float(first)] + [float(t) for t in re.findall(_NUM, rest or "")]
+            r = LayerRule(side)
+            s = sum(terms)
+            # dấu '-' đơn chỉ hiểu là tổng độ sâu khi đi sau phép cộng (vd F1.5+1.5-3.0); không có '+' thì F2-1 là hậu tố
+            if total is not None and (sep != "-" or len(terms) > 1):
+                r.depth = float(total)
+                if len(terms) > 1 and abs(s - r.depth) > 0.005:
+                    r.notes.append(
+                        f"Layer '{name}': {' + '.join(fmt(t) for t in terms)} = {fmt(s)}, "
+                        f"nhưng ghi {fmt(r.depth)}")
+            else:
+                r.depth = s
+            if len(terms) > 1:
+                r.start = terms[0]
+            if re.search(r"\bVIEN\b", n):
+                r.rim = True
+            elif re.search(r"\bTRONG\b", n):
+                r.rim = False
+            return r
     return LayerRule("IGNORE")

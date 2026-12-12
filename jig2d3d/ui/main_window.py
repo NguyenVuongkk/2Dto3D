@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from .. import __version__, i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
+from ..core.naming_config import get_load_warning
 from ..core.rules import KINDS, LayerRule, fmt
 from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
@@ -20,6 +21,7 @@ from . import theme
 from .help_data import collect_from_model
 from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
+from .settings_dialog import NamingSettingsDialog
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
@@ -219,6 +221,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
         tb.addSeparator()
+        self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
+        self.tx.add(self.act_settings.setText, "Cài đặt")
+        self.tx.add(self.act_settings.setToolTip, "Cài đặt quy tắc đặt tên layer và tên block")
         self.act_help = tb.addAction(load_icon("help"), "", self.open_help)
         self.tx.add(self.act_help.setText, "Trợ giúp")
         self.tx.add(self.act_help.setToolTip, "Hướng dẫn sử dụng, quy tắc đặt tên layer và block (F1)")
@@ -390,7 +395,8 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_prop(self.lbl_copy, role="muted")
         self.tx.add(self.lbl_copy.setText, COPYRIGHT)
         self.statusBar().addPermanentWidget(self.lbl_copy)      # góc dưới bên phải
-        self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+        warn = get_load_warning()
+        self.statusBar().showMessage(warn or tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
 
     def _layer_of_row(self, r: int):
         it = self.table.item(r, COL_ON) if 0 <= r < self.table.rowCount() else None
@@ -410,7 +416,70 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._sync_highlight()       # rời bảng -> về dòng đang chọn (hoặc bình thường)
         return super().eventFilter(obj, ev)
 
-    # ----------------------------------------------------------- trợ giúp, đối chiếu tên
+    # ----------------------------------------------------------- cài đặt, trợ giúp, đối chiếu tên
+    def open_settings(self):
+        """Mở hộp thoại Cài đặt quy tắc đặt tên (không chặn để đổi ngôn ngữ / xem bản vẽ song song)."""
+        dlg = getattr(self, "_settings_dlg", None)
+        alive = False
+        if dlg is not None:
+            try:
+                alive = dlg.isVisible()
+            except RuntimeError:
+                alive = False
+        if not alive:
+            dlg = NamingSettingsDialog(self, on_saved=self._on_naming_rules_saved)
+            dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            dlg.destroyed.connect(lambda *_: setattr(self, "_settings_dlg", None))
+            self._settings_dlg = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _on_naming_rules_saved(self):
+        """Áp dụng ngay bộ quy tắc tên mới cho bản vẽ đang mở, Trợ giúp và hộp thoại Đối chiếu tên."""
+        if self.model is not None:
+            vis = {}
+            for r in range(self.table.rowCount()):
+                n = self._layer_of_row(r)
+                if n is not None:
+                    vis[n] = self.table.item(r, COL_ON).checkState()
+            self.model.reparse_rules()
+            self.solid = None
+            self._status3d = None
+            self.view3d.clear()
+            self._fill_table()
+            self._filling = True
+            for r in range(self.table.rowCount()):
+                n = self._layer_of_row(r)
+                if n in vis:
+                    self.table.item(r, COL_ON).setCheckState(vis[n])
+            self._filling = False
+            self._refresh()
+            self.statusBar().showMessage(
+                tr("Đã áp dụng quy tắc đặt tên mới và phân tích lại bản vẽ. Bấm XUẤT 3D để dựng lại."))
+        else:
+            self.statusBar().showMessage(tr("Đã lưu quy tắc đặt tên mới."))
+
+        help_dlg = getattr(self, "_help_dlg", None)
+        if help_dlg is not None:
+            try:
+                if help_dlg.isVisible():
+                    help_dlg.retranslate()
+            except RuntimeError:
+                pass
+
+        name_dlg = getattr(self, "_name_dlg", None)
+        if name_dlg is not None:
+            try:
+                if name_dlg.isVisible():
+                    if self.model is not None:
+                        layers, blocks = collect_from_model(self.model)
+                        name_dlg.layers = layers
+                        name_dlg.blocks = blocks
+                    name_dlg.retranslate()
+            except RuntimeError:
+                pass
+
     def open_help(self):
         """Mở Trợ giúp (không chặn); bấm lại khi đã mở thì đưa lên trước."""
         dlg = getattr(self, "_help_dlg", None)
@@ -495,7 +564,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.model is not None and self.solid is not None and getattr(self, "_status3d", None) is not None:
             self.statusBar().showMessage(          # dòng "Đã dựng 3D" đổi ngôn ngữ theo
                 tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=self._status3d))
-        for attr in ("_help_dlg", "_name_dlg"):
+        for attr in ("_help_dlg", "_name_dlg", "_settings_dlg"):
             dlg = getattr(self, attr, None)
             if dlg is not None:
                 try:
