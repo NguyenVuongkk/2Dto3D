@@ -106,28 +106,36 @@ class PartTable(QtWidgets.QTableWidget):
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
 
     def __init__(self, asm: Assembly):
-        super().__init__(len(asm.parts), 6)
+        # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
+        groups: dict[tuple, list] = {}
+        for q in asm.parts:
+            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material), []).append(q)
+        self.groups = sorted(groups.values(), key=lambda g: -g[0].z1)      # trên xuống dưới
+        super().__init__(len(self.groups), 7)
         self.asm = asm
-        self.parts = sorted(asm.parts, key=lambda q: -q.z1)      # trên xuống dưới
+        self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
         self.rows: list[tuple] = []
         self.setHorizontalHeaderLabels([tr(t) for t in (
-            "Linh kiện", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")])
+            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")])
         self.verticalHeader().setVisible(False)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         hh = self.horizontalHeader()
         hh.setStretchLastSection(False)
-        for c in range(6):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
+        for c in range(7):                       # độ rộng tính sẵn theo nội dung, vẫn cho kéo chỉnh
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         for row, p in enumerate(self.parts):
             self.setItem(row, 0, QtWidgets.QTableWidgetItem(p.block))
+            qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
+            qty.setTextAlignment(QtCore.Qt.AlignCenter)
+            self.setItem(row, 1, qty)
             pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
             mat = MaterialBox(p.material)
-            for c, w in enumerate((pos, level, gap, mat), start=1):
+            for c, w in enumerate((pos, level, gap, mat), start=2):
                 self.setCellWidget(row, c, w)
-            self.setItem(row, 5, QtWidgets.QTableWidgetItem(fmt_mass(p.mass_g)))
+            self.setItem(row, 6, QtWidgets.QTableWidgetItem(self._mass_text(row)))
             self.rows.append((pos, level, gap, mat))
             pos.currentIndexChanged.connect(lambda _, r=row: self._move(r))
             level.valueChanged.connect(lambda _, r=row: self._move(r))
@@ -138,6 +146,9 @@ class PartTable(QtWidgets.QTableWidget):
         self._fit_columns()
         self.itemSelectionChanged.connect(self._selected)
 
+    def _mass_text(self, row: int) -> str:
+        return fmt_mass(sum(q.mass_g for q in self.groups[row]))
+
     def _fit_columns(self):
         """Mỗi cột vừa đủ nội dung dài nhất: mã bản vẽ đọc trọn, ô số / ô chọn không thừa chỗ."""
         f13 = QtGui.QFont("Segoe UI")
@@ -147,16 +158,17 @@ class PartTable(QtWidgets.QTableWidget):
         fb.setBold(True)
         fmb = QtGui.QFontMetrics(fb)
         head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in (
-            "Linh kiện", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")]
+            "Linh kiện", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Khối lượng")]
         pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
         gap_txt = "-2000.00"
         want = [
             max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL,
+            fm.horizontalAdvance("0000") + CHROME_CELL,
             pos.minimumWidth() if pos else 0,
             fm.horizontalAdvance("20") + CHROME_SPIN + 8,
             fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
             mat.minimumWidth() if mat else 0,
-            max((fm.horizontalAdvance(fmt_mass(p.mass_g)) for p in self.parts), default=0) + CHROME_CELL,
+            max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
         ]
         self._col_w = [max(a, b) for a, b in zip(want, head)]
         for c, w in enumerate(self._col_w):
@@ -185,14 +197,15 @@ class PartTable(QtWidgets.QTableWidget):
 
     def _move(self, row: int):
         pos, level, gap, _ = self.rows[row]
-        set_position(self.asm, self.parts[row], pos.currentData(), int(level.value()), gap.value())
+        for q in self.groups[row]:
+            set_position(self.asm, q, pos.currentData(), int(level.value()), gap.value())
         self.sync()
         self.moved.emit()
 
     def _pick(self, row: int):
-        p = self.parts[row]
-        p.material = self.rows[row][3].currentData()
-        self.item(row, 5).setText(fmt_mass(p.mass_g))
+        for q in self.groups[row]:
+            q.material = self.rows[row][3].currentData()
+        self.item(row, 6).setText(self._mass_text(row))
         self.changed.emit()
 
     def _selected(self):

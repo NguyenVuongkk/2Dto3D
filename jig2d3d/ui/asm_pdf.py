@@ -147,14 +147,31 @@ def _mm(v: float) -> str:
     return f"{round(float(v), 2):g}"
 
 
+def group_key(p) -> tuple:
+    """Khoá gộp linh kiện giống nhau (cùng mã, kích thước, vật liệu, khối lượng)."""
+    x0, y0, x1, y1 = p.plate.bounds
+    return (part_code(p), _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
+
+
+def label_groups(asm: Assembly, hidden: dict) -> list[tuple[int, int]]:
+    """[(chỉ số linh kiện đại diện, số lượng)] – mỗi nhóm giống nhau chỉ chú thích 1 lần.
+    Đại diện ưu tiên linh kiện nhìn thấy được (không bị che)."""
+    groups: dict[tuple, list[int]] = {}
+    for i, p in enumerate(asm.parts):
+        groups.setdefault(group_key(p), []).append(i)
+    out = []
+    for idx in groups.values():
+        rep = next((i for i in idx if i not in hidden), idx[0])
+        out.append((rep, len(idx)))
+    return out
+
+
 def bom_rows(asm: Assembly) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, kích thước, vật liệu) gộp lại,
     trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
     groups: dict[tuple, list] = {}
     for p in sorted(asm.parts, key=part_code):
-        x0, y0, x1, y1 = p.plate.bounds
-        key = (part_code(p), _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
-        groups.setdefault(key, []).append(p)
+        groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, ((code, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
         rows.append([str(n), code, x, y, z, tr(material), str(len(parts)),
@@ -244,7 +261,9 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
     img, ids, hidden = _render(asm, explode, colors)
-    anchors = anchor_points(ids, len(asm.parts), hidden)
+    anchors_all = anchor_points(ids, len(asm.parts), hidden)
+    lbl = label_groups(asm, hidden)                       # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
+    anchors = [anchors_all[i] for i, _ in lbl]
 
     # cắt bỏ viền trắng quanh hình
     ys, xs = np.nonzero(ids)
@@ -321,9 +340,11 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         row_lbl = min(80.0, (bottom - top) / max(n_side - 1, 1))
         base_px = int(max(18, min(40, row_lbl * 0.7)))
         font.setBold(True)
-        for p, (ax, ay), (left, ly) in zip(asm.parts, pts, places):
+        for (ri, qty), (ax, ay), (left, ly) in zip(lbl, pts, places):
+            p = asm.parts[ri]
+            text = part_code(p) + (f" (×{qty})" if qty > 1 else "")
             # mã bản vẽ đọc trọn: giảm chữ (không dưới 28 nếu còn chỗ), dài quá thì xuống dòng, không cắt bằng "…"
-            px, parts = fit_text(font, pdf, part_code(p), col_w - 20, base_px, min(base_px, max(28, 18)))
+            px, parts = fit_text(font, pdf, text, col_w - 20, base_px, min(base_px, max(28, 18)))
             f = QtGui.QFont(font)
             f.setPixelSize(px)
             pt.setFont(f)

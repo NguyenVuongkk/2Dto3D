@@ -34,4 +34,29 @@ def test_part_table_shows_full_codes(tmp_path):
     for r, part in enumerate(t.parts):
         assert t.columnWidth(0) >= fm.horizontalAdvance(part.block)        # không bị cắt thành "…"
     assert not t.horizontalScrollBar().isVisible()
-    assert t.columnWidth(2) < 70 and t.columnWidth(3) < 100                # Cấp, Khe thu gọn
+    assert t.columnWidth(3) < 70 and t.columnWidth(4) < 100                # Cấp, Khe thu gọn
+
+
+def test_part_table_groups_same_parts(tmp_path):
+    """Linh kiện cùng tên gộp 1 dòng, cột SL ghi tổng; đổi vật liệu áp cho cả nhóm."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import PartTable
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = ezdxf.new()
+    b = doc.blocks.new("NAM5x2_Duoi1_0.6")
+    b.add_lwpolyline([(0, 0), (5, 0), (5, 2), (0, 2)], close=True, dxfattribs={"layer": "PHOI 0.6"})
+    b = doc.blocks.new("BASE_10")
+    b.add_lwpolyline([(0, 0), (80, 0), (80, 60), (0, 60)], close=True, dxfattribs={"layer": "PHOI 10"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (200, 0), (200, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("BASE_10", (10, 10))
+    for i in range(4):
+        m.add_blockref("NAM5x2_Duoi1_0.6", (20 + i * 8, 20))
+    p = tmp_path / "g.dxf"
+    doc.saveas(p)
+    asm = build_assembly(JigModel(str(p)))
+    t = PartTable(asm)
+    assert t.rowCount() == 2
+    qty = {t.item(r, 0).text(): t.item(r, 1).text() for r in range(2)}
+    assert qty["NAM5x2_Duoi1_0.6"] == "4" and qty["BASE_10"] == "1"

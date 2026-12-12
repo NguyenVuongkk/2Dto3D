@@ -118,6 +118,7 @@ phóng bằng chuột) với:
 - thanh **mức tách** (nổ) theo trục Z: khe hở giữa các lớp **bằng nhau**, chốt rút lên trên cùng; chi tiết chồng lên
   chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
+- linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: 1 trang A4 ngang, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách), tiêu đề, kích thước tổng thể và **bảng thông số**
   (mã bản vẽ, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng; dòng cuối là tổng thể cả bộ). Linh kiện giống
