@@ -167,6 +167,12 @@ def label_groups(asm: Assembly, hidden: dict) -> list[tuple[int, int]]:
     return out
 
 
+def total_mass_text(parts) -> str:
+    """Khối lượng cả bộ; có linh kiện để trống vật liệu thì ghi '≥' (phần đó chưa được cộng)."""
+    text = fmt_mass(sum(p.mass_g for p in parts))
+    return "≥ " + text if text and any(not p.material for p in parts) else text
+
+
 def bom_rows(asm: Assembly) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, kích thước, vật liệu) gộp lại,
     trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
@@ -177,9 +183,9 @@ def bom_rows(asm: Assembly) -> list[list[str]]:
     for n, ((code, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
         rows.append([str(n), code, x, y, z, material_label(material), str(len(parts)),
                      fmt_mass(sum(p.mass_g for p in parts))])
-    materials = ", ".join(dict.fromkeys(material_label(p.material) for p in asm.parts))
+    materials = ", ".join(dict.fromkeys(material_label(p.material) for p in asm.parts if p.material))
     rows.append(["", tr("Tổng thể cả bộ"), *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
-                 fmt_mass(asm.mass_g)])
+                 total_mass_text(asm.parts)])
     return rows
 
 

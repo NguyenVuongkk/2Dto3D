@@ -27,6 +27,8 @@ def mass_str(volume_mm3: float, material: str) -> str:
 
 
 def fmt_mass(g: float) -> str:
+    if g <= 0:                     # vật liệu để trống -> không ghi khối lượng
+        return ""
     return f"{g / 1000:.3f} kg" if g >= 1000 else f"{g:.1f} g"
 
 

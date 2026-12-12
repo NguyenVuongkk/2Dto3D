@@ -167,7 +167,7 @@ def _info(b: Built) -> str:
     x0, y0, x1, y1 = b.model.plate.bounds
     return tr("{w} × {h} × {t} mm · {m} · {ne} lỗi, {nw} cảnh báo",
               w=f"{x1 - x0:g}", h=f"{y1 - y0:g}", t=fmt(b.model.thickness),
-              m=mass_str(b.volume, b.material), ne=len(b.model.errors),
+              m=mass_str(b.volume, b.material) or "—", ne=len(b.model.errors),
               nw=sum(i.level == "warning" for i in _own(b.model)))
 
 

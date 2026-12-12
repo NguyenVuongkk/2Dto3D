@@ -212,6 +212,9 @@ def material_label(name: str) -> str:
 
 
 def density_of(name: str) -> float:
+    """Tên rỗng = người dùng để trống vật liệu -> không tính khối lượng."""
+    if not name:
+        return 0.0
     return DENSITY_MAP.get(name, FALLBACK_DENSITY)
 
 

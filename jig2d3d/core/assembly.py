@@ -440,7 +440,7 @@ def load_positions(asm: Assembly):
                     p.color = d["color"]
                 p.alias = str(d.get("alias", ""))
                 if "material" in d:
-                    if d["material"] in PART_DENSITY:
+                    if d["material"] in PART_DENSITY or d["material"] == "":
                         p.material = d["material"]
                     else:
                         asm.read_issues.append(Issue(

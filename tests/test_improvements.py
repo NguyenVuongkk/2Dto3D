@@ -416,3 +416,38 @@ def test_v_tool_60_in_assembly_step(tmp_path):
     groove = vols[0] - vols[1]
     # rãnh chữ V: rộng 2·2·tan30, sâu 2, dài 40 (+ 2 đầu nón)
     assert groove == pytest.approx(2 * 2 * 0.57735 * 40, rel=0.08)
+
+
+def test_blank_material_writes_nothing(tmp_path):
+    """Chọn (để trống): không ghi vật liệu / khối lượng của linh kiện đó, nhớ lại được khi mở lại."""
+    from PySide6 import QtWidgets
+
+    from jig2d3d.core.assembly import build_assembly, save_positions
+    from jig2d3d.ui.asm_panel import MaterialBox
+    from jig2d3d.ui.asm_pdf import bom_rows
+
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    box = MaterialBox("")
+    assert box.currentData() == "" and box.currentText() == "(để trống)"
+    doc = ezdxf.new()
+    for n, w in (("A_BASE", 80), ("B_Tren1_0", 30)):
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("A_BASE", (10, 10))
+    m.add_blockref("B_Tren1_0", (150, 10))
+    p = tmp_path / "m.dxf"
+    doc.saveas(p)
+    asm = build_assembly(JigModel(str(p)))
+    part = next(q for q in asm.parts if q.block == "B_Tren1_0")
+    part.material = ""
+    assert part.mass_g == 0
+    rows = bom_rows(asm)
+    blank = next(r for r in rows if r[1] == "B")
+    assert blank[5] == "" and blank[7] == ""
+    assert rows[-1][5] and ", " not in rows[-1][5] and rows[-1][7].startswith("≥ ")
+    save_positions(asm)
+    again = build_assembly(JigModel(str(p)))
+    assert next(q for q in again.parts if q.block == "B_Tren1_0").material == ""
+

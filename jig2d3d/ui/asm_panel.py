@@ -18,7 +18,7 @@ from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
-from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf, part_code
+from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf, part_code, total_mass_text
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
 
@@ -80,6 +80,7 @@ class MaterialBox(QtWidgets.QComboBox):
         """Nạp lại danh sách (sau khi đổi tên vật liệu) mà không phát tín hiệu."""
         self.blockSignals(True)
         self.clear()
+        self.addItem(tr("(để trống)"), "")            # không ghi vật liệu của linh kiện này
         for name in PART_DENSITY:
             self.addItem(material_label(name), name)
         self.setCurrentIndex(self.findData(current))
@@ -568,7 +569,7 @@ class AssemblyEditor(QtWidgets.QWidget):
 
     def refresh(self):
         self.size_lb.setText(size_text(self.asm))
-        self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=fmt_mass(self.asm.only_shown().mass_g)))
+        self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=total_mass_text(self.asm.only_shown().parts) or "—"))
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
