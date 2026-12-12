@@ -15,7 +15,7 @@ from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_ste
 from ..core.model import JigModel
 from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
-from ..i18n import tr
+from ..i18n import LANGS, get_lang, tr
 from . import theme
 from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
 from .palette import PaletteButton
@@ -367,6 +367,8 @@ class BatchDialog(QtWidgets.QDialog):
     """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' theo phạm vi đã chọn:
     chỉ bản lắp ráp (mặc định), chỉ linh kiện đã tích chọn, hoặc toàn bộ."""
 
+    RELANG = 2          # mã đóng: người dùng đổi ngôn ngữ, cửa sổ chính mở lại hộp thoại bằng ngôn ngữ mới
+
     def __init__(self, parent, title: str, items: list[Built],
                  asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None):
         super().__init__(parent)
@@ -384,13 +386,23 @@ class BatchDialog(QtWidgets.QDialog):
             "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Linh kiện có vấn đề có viền đỏ.",
             file=title, n=len(items)))
         theme.set_prop(head, role="heading")
-        lay.addWidget(head)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(head, 1)
+        top.addWidget(QtWidgets.QLabel(tr(" Ngôn ngữ / 语言: ")))
+        self.cb_lang = QtWidgets.QComboBox()
+        for code, name in LANGS:
+            self.cb_lang.addItem(name, code)
+        self.cb_lang.setCurrentIndex(max(0, self.cb_lang.findData(get_lang())))
+        self.cb_lang.currentIndexChanged.connect(lambda _: self.done(self.RELANG))
+        top.addWidget(self.cb_lang)
+        lay.addLayout(top)
         if note:                         # khung 'xuatbanve' đã chọn / bỏ những gì
             info = QtWidgets.QLabel(note)
             info.setWordWrap(True)
             theme.set_prop(info, tone="warning" if "⚠" in note else "info", weight="bold")
             lay.addWidget(info)
 
+        self.tabs = None
         self.cards = [PartCard(b) for b in items]
         for card in self.cards:
             card.clicked.connect(lambda c=card: self._enlarge(c))
@@ -405,7 +417,7 @@ class BatchDialog(QtWidgets.QDialog):
                 tabs = QtWidgets.QTabWidget()
                 tabs.addTab(editor, tr("Lắp ghép"))
                 tabs.addTab(CardGrid(self.cards), tr("Linh kiện ({n})", n=len(items)))
-                panel = tabs
+                panel = self.tabs = tabs
             else:
                 panel = editor
             split.addWidget(self._side_panel(panel, need))
@@ -552,6 +564,19 @@ class BatchDialog(QtWidgets.QDialog):
         else:
             files = asm_part_files([p for p in asm.parts if p.shown]) if asm is not None else []
         return files, asm if everything else None
+
+    def view_state(self) -> tuple:
+        """(phạm vi xuất, mức tách, thẻ đang mở) để mở lại y như cũ sau khi đổi ngôn ngữ."""
+        return (self.cb_scope.currentData(), self.view.sl.value() if self.view else None,
+                self.tabs.currentIndex() if self.tabs else None)
+
+    def restore_state(self, state: tuple):
+        scope, explode, tab = state
+        self.cb_scope.setCurrentIndex(max(0, self.cb_scope.findData(scope)))
+        if self.view is not None and explode is not None:
+            self.view.sl.setValue(explode)
+        if self.tabs is not None and tab is not None:
+            self.tabs.setCurrentIndex(tab)
 
     def done(self, r):
         if self.view is not None:

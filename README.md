@@ -58,6 +58,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống thì dùng
   tên mặc định.
+- **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải cửa sổ xem trước, không mất lựa chọn đang làm.
 - **Để trống vật liệu**: chọn **(để trống)** ở ô Vật liệu; PDF không ghi vật liệu và khối lượng của linh kiện đó,
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).
 - **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.

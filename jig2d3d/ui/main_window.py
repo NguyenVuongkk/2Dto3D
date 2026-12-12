@@ -964,10 +964,21 @@ class MainWindow(QtWidgets.QMainWindow):
         stem = os.path.splitext(os.path.basename(base.path))[0]
 
         title = os.path.basename(base.path)
+        state = None
         while True:
             box = BatchDialog(self, title, items, asm, stem + "_lapghep", note, base=base)
             box.finished.connect(lambda _: self._follow_renames(box.renames))
-            if box.exec() != QtWidgets.QDialog.Accepted:
+            if state is not None:
+                box.restore_state(state)
+                state = None
+            code = box.exec()
+            if code == BatchDialog.RELANG:          # đổi ngôn ngữ ngay trong cửa sổ xem trước
+                state = box.view_state()
+                self.cb_lang.setCurrentIndex(self.cb_lang.findData(box.cb_lang.currentData()))
+                if note:
+                    note = "\n".join(export_notes(base, select_parts(base)))
+                continue
+            if code != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             todo, asm_out = box.export_plan()
             models = [b.model for b, _ in todo if b.model is not None]
