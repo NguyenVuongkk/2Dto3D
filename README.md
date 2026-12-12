@@ -102,6 +102,8 @@ từ chỗ block được đặt trong khung (không cần quy ước điểm g�
 | `Duoi1`, `Duoi2`… | lắp xuống dưới | khe hở từ điểm cao nhất của nó đến mặt đáy linh kiện cấp trên (cấp 1: đáy tấm nền) |
 | `CHOT` | linh kiện dạng trục, thẳng đứng; `PHOI <dài>` là chiều dài, viền ngoài là tiết diện (vd hình tròn) | đầu chốt cao hơn điểm cao nhất của tấm nền đúng khoảng cách này (`P1_CHOT_5`) |
 
+Khe hở có thể **âm** khi linh kiện lắp lọt vào hốc hoặc chốt thụt xuống (vd `A07_Tren1_-0.5`, `P2_CHOT_-1`).
+
 Ví dụ: base dày 10; `Tren1_0` dày 5 nằm ở z 10→15, `Tren1_2` ở 12→17; `Tren2_0` dày 3 ngồi lên Tren1 chồng lên nó: 15→18;
 `Duoi1_0` dày 4: -4→0; `Duoi2_0` dày 2: -6→-4.
 
@@ -140,6 +142,11 @@ tròn thật, không có phần vát V).
   nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
   bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Trong bộ lắp ghép, vật liệu đã chọn được lưu cùng vị trí vào `<tên DXF>.lapghep.json`.
+
+## Trợ giúp trong phần mềm
+
+- Nút **Trợ giúp** (phím **F1**) trên thanh công cụ mở hộp thoại không chặn gồm: *Hướng dẫn sử dụng*, *Quy tắc đặt tên layer*, *Quy tắc đặt tên block* (có ô tìm kiếm, đủ tiếng Việt / 中文). Nội dung lấy từ MỘT nguồn trong mã (`jig2d3d/ui/help_data.py`) nên khớp với các mục bên dưới; `tests/test_help.py` so khớp với `core/rules.py` và README.
+- Khi **xuất bản vẽ báo lỗi** (STEP, hàng loạt, lắp ghép PDF, 3D → 2D), ngoài thông báo lỗi, hộp thoại **Đối chiếu tên** tự hiện: bên trái là tên layer / block của bản vẽ đang mở (loại phần mềm nhận ra hoặc *KHÔNG NHẬN DẠNG* / *KHÔNG ĐỌC ĐƯỢC*, tên bất thường tô màu và xếp trên cùng, có nút *Chỉ hiện tên bất thường*), bên phải là bảng quy tắc để đối chiếu. Mở lại bất cứ lúc nào từ Trợ giúp → *Đối chiếu tên của bản vẽ đang mở*.
 
 ## Quy ước tên layer
 

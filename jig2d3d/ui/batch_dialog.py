@@ -327,8 +327,9 @@ class BatchDialog(QtWidgets.QDialog):
     """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' để xuất tất cả."""
 
     def __init__(self, parent, title: str, items: list[Built],
-                 asm: Assembly | None = None, asm_name: str = "lapghep", note: str = ""):
+                 asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None):
         super().__init__(parent)
+        self.base_model = base
         self.items = items
         self.view = None
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))

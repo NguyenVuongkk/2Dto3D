@@ -12,6 +12,7 @@ from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import theme
 from .asm_pdf import DEFAULT_EXPLODE, export_assembly_pdf
+from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
 
 ROLE_COLORS = {
@@ -217,6 +218,7 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
         QtWidgets.QApplication.restoreOverrideCursor()
     if error:
         QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
+        show_name_check_for(parent, tr("Lỗi xuất PDF:\n{e}", e=error))
     else:
         settings.setValue("pdf_dir", os.path.dirname(path))
         settings.setValue("pdf_explode", round(explode * 100))

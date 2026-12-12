@@ -26,6 +26,43 @@ def get_lang() -> str:
 ZH = {
     # --- thanh công cụ
     "Mở DXF": "打开 DXF",
+    "Trợ giúp": "帮助",
+    "Hướng dẫn sử dụng, quy tắc đặt tên layer và block (F1)": "使用说明，图层与块的命名规则 (F1)",
+    "Hướng dẫn sử dụng": "使用说明",
+    "Quy tắc đặt tên layer": "图层命名规则",
+    "Quy tắc đặt tên block": "块命名规则",
+    "Tìm kiếm…": "搜索…",
+    "Đối chiếu tên của bản vẽ đang mở": "对照当前图纸的名称",
+    "Đối chiếu tên": "名称对照",
+    "Chưa mở bản vẽ.": "尚未打开图纸。",
+    "Lỗi vừa xảy ra:": "刚刚发生的错误：",
+    "{a} layer và {b} block có tên bất thường (tô màu, xếp trên cùng).":
+        "{a} 个图层和 {b} 个块的名称异常（已着色并排在最前）。",
+    "Chỉ hiện tên bất thường": "仅显示异常名称",
+    "Layer của bản vẽ": "图纸的图层",
+    "Block của bản vẽ": "图纸的块",
+    "Layer mẫu": "图层示例", "Block mẫu": "块示例", "Ví dụ": "示例",
+    "Nhận dạng": "识别结果", "Số nét": "线条数", "Gợi ý": "提示",
+    "Block": "块", "Đọc được": "读取结果", "Số lần": "次数", "khe": "间隙",
+    "KHÔNG NHẬN DẠNG": "无法识别", "KHÔNG ĐỌC ĐƯỢC": "无法读取",
+    "(không dùng để lắp ghép)": "（不用于装配）",
+    "Thiếu số (chiều dày / độ sâu) ngay sau tên": "名称后缺少数字（厚度 / 深度）",
+    "Thiếu cỡ vát: viết VAT C<cỡ> (vd VAT C1)": "缺少倒角尺寸：写成 VAT C<尺寸>（如 VAT C1）",
+    "Giống F / B? Thiếu độ sâu ngay sau chữ cái (vd F1.2, B2)": "像 F / B？字母后缺少深度（如 F1.2、B2）",
+    "Giống PHOI? Viết PHOI <dày> (vd PHOI 6)": "像 PHOI？写成 PHOI <厚度>（如 PHOI 6）",
+    "Giống THR? Viết THR hoặc THONG": "像 THR？写成 THR 或 THONG",
+    "Giống lapghep? Viết lapghep": "像 lapghep？写成 lapghep",
+    "Giống xuatbanve? Viết xuatbanve": "像 xuatbanve？写成 xuatbanve",
+    "Giống DAO? Viết DAO": "像 DAO？写成 DAO",
+    "Giống vát? Viết VAT C<cỡ> hoặc V<góc> sau <sâu>": "像倒角？写成 VAT C<尺寸> 或 V<角度> sau <深度>",
+    "Không khớp quy tắc nào → bị bỏ qua. Đổi tên theo bảng quy tắc nếu là nét gia công":
+        "不符合任何规则 → 被忽略。若是加工线条，请按规则表改名",
+    "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<khe> / _Duoi<cấp>_<khe> / _CHOT_<khe>":
+        "写成 <图号>_BASE 或 <图号>_Tren<级>_<间隙> / _Duoi<级>_<间隙> / _CHOT_<间隙>",
+    "Thiếu khe hở ở cuối? Viết _Tren1_0, _Duoi1_0 hoặc _CHOT_5":
+        "末尾缺少间隙？写成 _Tren1_0、_Duoi1_0 或 _CHOT_5",
+    "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)":
+        "安装层级必须从 1 开始（Tren1、Duoi1…）",
     "Mở file bản vẽ DXF (Ctrl+O)": "打开 DXF 图纸文件 (Ctrl+O)",
     "Mở lại một file DXF đã dùng gần đây": "重新打开最近使用过的 DXF 文件",
     "Nạp lại file DXF hiện tại từ đĩa (F5)": "从磁盘重新加载当前 DXF 文件 (F5)",

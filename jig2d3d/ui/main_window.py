@@ -17,6 +17,8 @@ from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
 from . import theme
+from .help_data import collect_from_model
+from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
@@ -143,8 +145,11 @@ class LayerRuleDialog(QtWidgets.QDialog):
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    _name_check_sig = QtCore.Signal(str, object)
+
     def __init__(self):
         super().__init__()
+        self._name_check_sig.connect(self._show_name_check_ui)
         self.setWindowTitle(APP)
         self.resize(1500, 900)
         self.setAcceptDrops(True)
@@ -213,6 +218,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
+        tb.addSeparator()
+        self.act_help = tb.addAction(load_icon("help"), "", self.open_help)
+        self.tx.add(self.act_help.setText, "Trợ giúp")
+        self.tx.add(self.act_help.setToolTip, "Hướng dẫn sử dụng, quy tắc đặt tên layer và block (F1)")
+        self.act_help.setShortcut("F1")
 
         self.addToolBarBreak()
         tb2 = self.addToolBar("dfm")
@@ -400,6 +410,57 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._sync_highlight()       # rời bảng -> về dòng đang chọn (hoặc bình thường)
         return super().eventFilter(obj, ev)
 
+    # ----------------------------------------------------------- trợ giúp, đối chiếu tên
+    def open_help(self):
+        """Mở Trợ giúp (không chặn); bấm lại khi đã mở thì đưa lên trước."""
+        dlg = getattr(self, "_help_dlg", None)
+        alive = False
+        if dlg is not None:
+            try:
+                alive = dlg.isVisible()
+            except RuntimeError:
+                alive = False
+        if not alive:
+            dlg = HelpDialog(self, lambda: self.show_name_check(""))
+            dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            dlg.destroyed.connect(lambda *_: setattr(self, "_help_dlg", None))
+            self._help_dlg = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def show_name_check(self, error: str = "", model=None):
+        """Hộp thoại Đối chiếu tên layer / block với bảng quy tắc. Gọi từ luồng nền thì tự chuyển về luồng UI;
+        chưa mở bản vẽ thì mở hộp thoại không chặn báo 'Chưa mở bản vẽ.' kèm bảng quy tắc."""
+        if QtCore.QThread.currentThread() is not self.thread():
+            self._name_check_sig.emit(error, model)
+            return
+        self._show_name_check_ui(error, model)
+
+    def _show_name_check_ui(self, error: str = "", model=None):
+        m = model if model is not None else self.model
+        old = getattr(self, "_name_dlg", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        if m is None:
+            dlg = NameCheckDialog(self, error, None, None)
+        else:
+            try:
+                layers, blocks = collect_from_model(m)
+            except Exception:
+                LOG.exception("Không lập được danh sách tên layer / block")
+                return
+            dlg = NameCheckDialog(self, error, layers, blocks, os.path.basename(m.path))
+        dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dlg.destroyed.connect(lambda *_: setattr(self, "_name_dlg", None))
+        self._name_dlg = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
     def _fit_kind_column(self):
         """Cột "Loại" đủ rộng cho tên loại dài nhất (vd "Phay mặt trước") ở ngôn ngữ đang chọn."""
         f = QtGui.QFont("Segoe UI")
@@ -434,6 +495,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.model is not None and self.solid is not None and getattr(self, "_status3d", None) is not None:
             self.statusBar().showMessage(          # dòng "Đã dựng 3D" đổi ngôn ngữ theo
                 tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=self._status3d))
+        for attr in ("_help_dlg", "_name_dlg"):
+            dlg = getattr(self, attr, None)
+            if dlg is not None:
+                try:
+                    if dlg.isVisible():
+                        dlg.retranslate()
+                except RuntimeError:
+                    pass
 
     def _ask(self, text) -> bool:
         box = QtWidgets.QMessageBox(self)
@@ -641,6 +710,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not parts and not base.asm_inserts:
                 self._clear_state()
                 QtWidgets.QMessageBox.warning(self, APP, note)
+                self.show_name_check(note, model=base)
                 return
             q = note + "\n\n" + tr("Bạn có muốn xuất 3D không?")
         elif base.asm_inserts:
@@ -682,7 +752,9 @@ class MainWindow(QtWidgets.QMainWindow):
         ok, val = res[0] if res else (False, "Huỷ")
         if not ok:
             LOG.error("Lỗi nhập file 3D: %s", val)
-            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val))))
+            err = tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val)))
+            QtWidgets.QMessageBox.warning(self, APP, err)
+            self.show_name_check(err)
         else:
             QtWidgets.QMessageBox.information(self, APP, tr(
                 "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung "
@@ -716,6 +788,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not ok:
             LOG.error("Lỗi xuất 3D -> 2D: %s", val)
             QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val))))
+            self.show_name_check(tr("Lỗi nhập file 3D:\n{e}", e=tr(str(val))))
             return
         parts, layers = val
         text = tr("Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}", n=len(parts), fn=out,
@@ -751,8 +824,9 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.restoreOverrideCursor()
         note = "\n".join(export_notes(base, sel))
         if not sel.parts and not base.asm_inserts:
-            QtWidgets.QMessageBox.warning(
-                self, APP, note or tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>')."))
+            err = note or tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>').")
+            QtWidgets.QMessageBox.warning(self, APP, err)
+            self.show_name_check(err, model=base)
             return
         self._run_batch(base, sel.parts, note)
 
@@ -781,7 +855,9 @@ class MainWindow(QtWidgets.QMainWindow):
             status = self._run_batch_inner(base, parts, note) or ""
         except Exception as e:
             traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất hàng loạt:\n{e}", e=e))
+            err = tr("Lỗi xuất hàng loạt:\n{e}", e=e)
+            QtWidgets.QMessageBox.critical(self, APP, err)
+            self.show_name_check(err, model=base)
         finally:
             self._batch_busy = False
             self._clear_state()      # xong (hoặc huỷ) -> về trạng thái ban đầu
@@ -815,7 +891,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         title = os.path.basename(base.path)
         while True:
-            box = BatchDialog(self, title, items, asm, stem + "_lapghep", note)
+            box = BatchDialog(self, title, items, asm, stem + "_lapghep", note, base=base)
             if box.exec() != QtWidgets.QDialog.Accepted:
                 return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             todo = box.selected_pairs()
@@ -859,6 +935,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if job.fail:
             msg += "\n\n" + tr("Lỗi:") + "\n" + "\n".join(f"• {nm}: {tr(e)}" for nm, e in job.fail)
         (QtWidgets.QMessageBox.warning if job.fail else QtWidgets.QMessageBox.information)(self, APP, msg)
+        if job.fail:
+            self.show_name_check(msg, model=base)
         return msg.splitlines()[0]
 
     # ============================================================ bảng layer
@@ -1149,7 +1227,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if confirm:
             self._pending_marks = False
         if m.plate is None:
-            QtWidgets.QMessageBox.warning(self, APP, tr("Chưa có biên dạng phôi (layer 'PHOI <dày>')."))
+            err = tr("Chưa có biên dạng phôi (layer 'PHOI <dày>').")
+            QtWidgets.QMessageBox.warning(self, APP, err)
+            self.show_name_check(err)
             return
         if m.errors and confirm:
             if not self._ask(tr("Bản vẽ còn {n} lỗi (xem danh sách bên trái).\n"
@@ -1175,6 +1255,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if not ok:
             QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi dựng 3D:\n{r}", r=tr(str(res))))
+            self.show_name_check(tr("Lỗi dựng 3D:\n{r}", r=tr(str(res))))
             return
         (verts, tris, labels), laser = res
         colors = {n: aci_rgb(i.color) for n, i in m.layers.items()}
@@ -1240,6 +1321,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, APP, msg)
         else:
             QtWidgets.QMessageBox.critical(self, APP, tr("Lỗi xuất STEP:\n{m}", m=tr(msg)))
+            self.show_name_check(tr("Lỗi xuất STEP:\n{m}", m=tr(msg)))
 
 
 class _MultiPart(Exception):
