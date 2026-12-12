@@ -28,7 +28,7 @@ jobs:
         run: |
           python -m pytest -q tests -p no:cacheprovider --tb=short > pytest.log 2>&1 || {
             rc=$?
-            echo "::error title=pytest::exit=$rc $(grep -v '^$' pytest.log | grep -v -E 'Statistics|\*\*\*|Transfer|WorkSession|Step File' | tail -14 | tr '\n' '|' | cut -c1-1800)"
+            echo "::error title=pytest::exit=$rc $(grep -A12 -m1 -i 'fatal exception' pytest.log | tr '\n' '|' | cut -c1-1500) PROG: $(grep -E '^tests/.*\[' pytest.log | tail -2 | tr '\n' '|')"
             tail -60 pytest.log
             exit 1
           }
