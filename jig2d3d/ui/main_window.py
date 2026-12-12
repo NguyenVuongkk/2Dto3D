@@ -307,7 +307,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.setColumnWidth(COL_ON, 34)
         self.table.setColumnWidth(COL_COLOR, 42)
         self.table.setColumnWidth(COL_NAME, 82)
-        self.table.setColumnWidth(COL_KIND, 136)
+        self._fit_kind_column()
         self.table.setColumnWidth(COL_VAL, 44)
         self.table.setColumnWidth(COL_N, 34)
         self.table.itemChanged.connect(self._item_changed)
@@ -400,6 +400,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._sync_highlight()       # rời bảng -> về dòng đang chọn (hoặc bình thường)
         return super().eventFilter(obj, ev)
 
+    def _fit_kind_column(self):
+        """Cột "Loại" đủ rộng cho tên loại dài nhất (vd "Phay mặt trước") ở ngôn ngữ đang chọn."""
+        f = QtGui.QFont("Segoe UI")
+        f.setPixelSize(13)
+        fm = QtGui.QFontMetrics(f)
+        w = max(fm.horizontalAdvance(tr(t)) for t in KINDS.values())
+        self.table.setColumnWidth(COL_KIND, w + 44)
+
     def _lang_changed(self):
         code = self.cb_lang.currentData()
         self.settings.setValue("lang", code)
@@ -412,6 +420,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view2d.retranslate()
         self._rebuild_recent_menu()
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
+        self._fit_kind_column()
         for r in range(self.table.rowCount()):
             cb = self.table.cellWidget(r, COL_KIND)
             for i in range(cb.count()):

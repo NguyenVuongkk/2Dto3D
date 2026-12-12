@@ -141,6 +141,7 @@ ZH = {
         "已生成 3D：{n} 个三角面。点击模型可查看深度。",
     "Đã lưu: {fn}": "已保存：{fn}",
     "Mở PDF sau khi xuất": "导出后打开 PDF",
+    "Mức tách các chi tiết: {p}%": "零件分离程度：{p}%",
     "D × R × C (mm)": "长 × 宽 × 高 (mm)",
     "Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)":
         "图纸仍有 {n} 个错误。仍要导出 STEP 吗？（有错误的线条将被忽略）",

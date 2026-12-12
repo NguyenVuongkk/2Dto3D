@@ -249,18 +249,22 @@ class AssemblyView(QtWidgets.QWidget):
                                                      specular=0.25, ambient=0.15))
             self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5))
 
-        bar = QtWidgets.QHBoxLayout()
+        bar = QtWidgets.QVBoxLayout()            # 3 hàng để thanh trượt luôn đủ rộng ở cửa sổ 1280px
+        bar.setSpacing(4)
+        row1, row2, row3 = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
         self.level = QtWidgets.QLabel()
-        bar.addWidget(self.level)
+        row1.addWidget(self.level)
         self.sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.sl.setRange(0, 100)
-        bar.addWidget(self.sl, 1)
+        self.sl.setMinimumWidth(160)
+        row1.addWidget(self.sl, 1)
         self.cb_edges = QtWidgets.QCheckBox(tr("Nét cạnh"))
         self.cb_edges.setChecked(True)
         self.cb_wire = QtWidgets.QCheckBox(tr("Khung dây (nhìn xuyên)"))
         for cb in (self.cb_edges, self.cb_wire):
             cb.toggled.connect(lambda _: self.restyle())
-            bar.addWidget(cb)
+            row2.addWidget(cb)
+        row2.addStretch(1)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
         pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
         self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
@@ -270,8 +274,11 @@ class AssemblyView(QtWidgets.QWidget):
         pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100,
                                                    self.cb_open_pdf.isChecked()))
         pdf.setEnabled(bool(asm.parts))
-        bar.addWidget(self.cb_open_pdf)
-        bar.addWidget(pdf)
+        row3.addWidget(self.cb_open_pdf)
+        row3.addStretch(1)
+        row3.addWidget(pdf)
+        for r in (row1, row2, row3):
+            bar.addLayout(r)
         v.addLayout(bar)
 
         self.sl.valueChanged.connect(lambda _: self.place(refit=True))
