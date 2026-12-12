@@ -10,8 +10,8 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, build_assembly, save_assembly_step
-from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_step, part_model, safe_name,
-                          unique_names)
+from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_step, link_asm_parts, part_model,
+                          safe_name, unique_names)
 from ..core.model import JigModel
 from ..core.materials import default_name
 from ..core.solid import build_solid, mesh_volume
@@ -403,9 +403,20 @@ class BatchDialog(QtWidgets.QDialog):
             lay.addWidget(info)
 
         self.tabs = None
+        self.editor = None
+        # thẻ linh kiện nào cũng nằm trong bộ lắp ghép thì dùng chung vật liệu + màu (lấy theo bộ lắp ghép)
+        self.links = link_asm_parts(items, self.asm.parts) if self.asm else [[] for _ in items]
+        for b, linked in zip(items, self.links):
+            if linked:
+                b.material = linked[0].material
         self.cards = [PartCard(b) for b in items]
-        for card in self.cards:
+        for card, linked in zip(self.cards, self.links):
             card.clicked.connect(lambda c=card: self._enlarge(c))
+            card.color.changed.connect(lambda _, c=card: self._push(c, "color"))
+            if linked and linked[0].color != card.b.color:
+                card.b.color = linked[0].color
+                card.color.set_color(card.b.color)
+                card.repaint_thumb()
         if asm is not None and asm.parts:
             split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
             self.view = AssemblyView(asm, asm_name)
@@ -426,6 +437,8 @@ class BatchDialog(QtWidgets.QDialog):
             split.setCollapsible(1, False)
             self.split, self.editor = split, editor
             editor.materials_renamed.connect(self._materials_renamed)
+            editor.table.changed.connect(self._pull)
+            editor.table.painted.connect(self._pull)
             self.view.bar.bg.changed.connect(lambda _: self._repaint_thumbs())
             hidden = str(QtCore.QSettings("jig2d3d", "jig2d3d").value("panel_hidden", "false")).lower() == "true"
             self.set_panel_visible(not hidden)
@@ -531,14 +544,39 @@ class BatchDialog(QtWidgets.QDialog):
         for card in self.cards:
             card.repaint_thumb()
 
+    def _push(self, card: PartCard, attr: str):
+        """Vật liệu / màu đổi ở thẻ -> áp cho linh kiện tương ứng trong bộ lắp ghép (bảng, 3D, PDF)."""
+        linked = self.links[self.cards.index(card)]
+        if linked and self.editor is not None:
+            self.editor.set_values(linked, **{attr: getattr(card.b, attr)})
+            self._pull()                     # thẻ khác cùng chi tiết đó cũng đổi theo
+
+    def _pull(self):
+        """Vật liệu / màu đổi ở bảng lắp ghép -> thẻ linh kiện tương ứng đổi theo."""
+        for card, linked in zip(self.cards, self.links):
+            if not linked:
+                continue
+            for attr in ("material", "color"):
+                values = {getattr(p, attr) for p in linked}
+                if len(values) != 1 or getattr(card.b, attr) in values:
+                    continue                 # các lần chèn đang khác nhau thì thẻ giữ nguyên
+                setattr(card.b, attr, values.pop())
+                if attr == "color":
+                    card.color.set_color(card.b.color)
+                    card.repaint_thumb()
+                card.refresh()
+
     def _enlarge(self, card: PartCard):
-        before, bg = card.b.color, view_bg()
+        before, material, bg = card.b.color, card.b.material, view_bg()
         PartDialog(self, card.b).exec()
         if view_bg() != bg:
             self._repaint_thumbs()
         if card.b.color != before:
             card.color.set_color(card.b.color)
             card.repaint_thumb()
+            self._push(card, "color")
+        if card.b.material != material:
+            self._push(card, "material")
         card.refresh()
 
     def names(self) -> list[str]:

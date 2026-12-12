@@ -326,6 +326,16 @@ class PartTable(QtWidgets.QTableWidget):
             mat.reload(p.material)
         self._fit_columns()
 
+    def show_values(self):
+        """Vật liệu / màu bị đổi từ bên ngoài bảng (thẻ linh kiện): đưa lên bảng, không phát tín hiệu."""
+        for row, p in enumerate(self.parts):
+            mat = self.rows[row][3]
+            mat.blockSignals(True)
+            mat.setCurrentIndex(mat.findData(p.material))
+            mat.blockSignals(False)
+            self.colors[row].set_color(p.color)
+            self.item(row, C_MASS).setText(self._mass_text(row))
+
     def _selected(self):
         rows = self.selectionModel().selectedRows()
         self.picked.emit(self.parts[rows[0].row()] if rows else None)
@@ -541,6 +551,15 @@ class AssemblyEditor(QtWidgets.QWidget):
         dlg = MaterialNamesDialog(self)
         if dlg.exec():
             self.apply_renames(dlg.renames)
+
+    def set_values(self, parts, **values):
+        """Đặt vật liệu / màu cho các linh kiện (chọn ở thẻ linh kiện), cập nhật bảng, 3D và file lưu."""
+        for q in parts:
+            for attr, value in values.items():
+                setattr(q, attr, value)
+        self.table.show_values()
+        self.view.restyle()
+        self._material_changed()
 
     def apply_renames(self, renames: dict):
         for q in self.asm.parts:

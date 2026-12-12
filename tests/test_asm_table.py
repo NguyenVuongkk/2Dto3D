@@ -113,3 +113,55 @@ def test_part_table_sort_by_header(tmp_path):
     assert names() == ["P10_BASE", "P2_Tren1_0"]
     t.sort_by(C_MASS)
     assert names() == ["P2_Tren1_0", "P10_BASE"]
+
+
+def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch):
+    """Đổi vật liệu / màu ở thẻ linh kiện thì bảng lắp ghép đổi theo, và ngược lại."""
+    from PySide6 import QtCore
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.batch import find_parts
+    from jig2d3d.core.materials import default_name
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.core.part_colors import PART_COLORS
+    from jig2d3d.core.solid import PART_DENSITY
+    from jig2d3d.ui import batch_dialog
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    ini = str(tmp_path / "s.ini")                      # không đụng tới cài đặt thật của máy
+    real = QtCore.QSettings
+    monkeypatch.setattr(batch_dialog.QtCore, "QSettings", lambda *a: real(ini, real.IniFormat))
+    doc = ezdxf.new()
+    for n, w, h in (("A_BASE", 80, 60), ("B_Tren1_0", 30, 20)):
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("A_BASE", (10, 10))
+    m.add_blockref("B_Tren1_0", (150, 10))
+    m.add_blockref("B_Tren1_0", (0, 300))              # bản vẽ riêng ngoài khung -> thẻ tên theo block
+    m.add_lwpolyline([(100, 300), (180, 300), (180, 360), (100, 360)], close=True,
+                     dxfattribs={"layer": "PHOI 5"})   # hình giống A_BASE nhưng không phải block
+    p = tmp_path / "s.dxf"
+    doc.saveas(p)
+    base = JigModel(str(p))
+    job = batch_dialog.BuildJob(base, find_parts(base))
+    job.run()
+    asm = build_assembly(base)
+    dlg = batch_dialog.BatchDialog(None, "s", job.result, asm)
+    linked = {card.b.part.name: [q.block for q in links] for card, links in zip(dlg.cards, dlg.links)}
+    assert sorted(linked.values()) == [["A_BASE"], ["B_Tren1_0"]]
+
+    k = next(k for k, links in enumerate(dlg.links) if links[0].block == "B_Tren1_0")
+    card, part = dlg.cards[k], dlg.links[k][0]
+    row = dlg.editor.table.parts.index(part)
+    box = dlg.editor.table.rows[row][3]
+    other = next(n for n in PART_DENSITY if n != default_name())
+    card.b.material = other                            # như khi chọn trong cửa sổ phóng to
+    dlg._push(card, "material")
+    assert part.material == other and box.currentData() == other
+    card.color.set_color(PART_COLORS[3])
+    card.color.changed.emit(PART_COLORS[3])
+    assert part.color == PART_COLORS[3] and dlg.editor.table.colors[row].color == PART_COLORS[3]
+
+    box.setCurrentIndex(box.findData(""))              # đổi ở bảng -> thẻ đổi theo
+    assert card.b.material == ""
+    dlg.done(0)

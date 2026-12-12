@@ -55,6 +55,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
 - **Màu từng linh kiện**: nút màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) mở
   bảng **30 màu** kèm mục **Tự động**. Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
+- **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bảng lắp ghép (và PDF) đổi theo, và ngược lại. Thẻ
+  được ghép với linh kiện lắp ghép theo tên block / mã bản vẽ, tên không khớp thì so hình.
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống thì dùng
   tên mặc định.

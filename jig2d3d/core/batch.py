@@ -235,6 +235,56 @@ def export_notes(model: JigModel, sel: Selection) -> list[str]:
     return out
 
 
+def link_asm_parts(items, parts) -> list[list]:
+    """Ghép mỗi linh kiện xem trước (thẻ, có .part .model .volume) với các AsmPart là cùng chi tiết đó, để
+    vật liệu / màu chọn ở thẻ và ở bảng lắp ghép đi theo nhau.
+
+    Khớp theo tên trước (tên block, hoặc mã bản vẽ nếu chỉ 1 block mang mã đó); linh kiện bộ lắp ghép không
+    khớp tên với thẻ nào thì so hình (dày, thể tích, kích thước phôi) với các thẻ chưa khớp."""
+    def key(s: str) -> str:
+        return safe_name(s).casefold()
+
+    def code(p) -> str:
+        return key((p.named or p.bn).code or p.block)
+
+    names = [{key(b.part.label), key(b.part.default)} - {""} for b in items]
+    codes: dict[str, set] = {}
+    for p in parts:
+        codes.setdefault(code(p), set()).add(p.block)
+
+    links: list[list] = [[] for _ in items]
+    rest = []
+    for p in parts:
+        hit = [k for k, n in enumerate(names) if key(p.block) in n]
+        if not hit and len(codes[code(p)]) == 1:
+            hit = [k for k, n in enumerate(names) if code(p) in n]
+        for k in hit:
+            links[k].append(p)
+        if not hit:
+            rest.append(p)
+
+    free = [k for k in range(len(items)) if not links[k]]
+    for p in rest:
+        for k in free:
+            if _same_shape(items[k], p):
+                links[k].append(p)
+    return links
+
+
+def _same_shape(b, p) -> bool:
+    """Thẻ b (đã dựng 3D) và AsmPart p có cùng hình không (chấp nhận block xoay 90°)."""
+    if b.model is None or b.model.plate is None or b.volume <= 0:
+        return False
+
+    def sides(poly):
+        x0, y0, x1, y1 = poly.bounds
+        return sorted((x1 - x0, y1 - y0))
+
+    return (abs(float(b.model.thickness) - p.T) < 0.01
+            and abs(b.volume - p.volume) <= max(1.0, 1e-4 * p.volume)
+            and all(abs(u - v) < 0.1 for u, v in zip(sides(b.model.plate), sides(p.plate))))
+
+
 def part_model(base: JigModel, part: Part) -> JigModel:
     """Mô hình riêng cho 1 linh kiện (dùng chung dữ liệu đã đọc của file gốc)."""
     m = copy.copy(base)
