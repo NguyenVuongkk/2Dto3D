@@ -60,3 +60,29 @@ def test_part_table_groups_same_parts(tmp_path):
     assert t.rowCount() == 2
     qty = {t.item(r, 0).text(): t.item(r, 1).text() for r in range(2)}
     assert qty["NAM5x2_Duoi1_0.6"] == "4" and qty["BASE_10"] == "1"
+
+
+def test_part_table_check_hides_group(tmp_path):
+    """Bỏ tích 1 dòng: cả nhóm bị ẩn khỏi bản dùng để xuất (PDF / STEP), khối lượng giảm."""
+    from PySide6 import QtCore
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import PartTable
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = ezdxf.new()
+    for n, w in (("A_BASE", 80), ("B_Tren1_0", 30)):
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("A_BASE", (10, 10))
+    m.add_blockref("B_Tren1_0", (150, 10))
+    p = tmp_path / "s.dxf"
+    doc.saveas(p)
+    asm = build_assembly(JigModel(str(p)))
+    t = PartTable(asm)
+    hits = []
+    t.shown_changed.connect(lambda: hits.append(1))
+    full = asm.mass_g
+    t.item(0, 0).setCheckState(QtCore.Qt.Unchecked)
+    assert hits and len(asm.only_shown().parts) == 1 and asm.only_shown().mass_g < full

@@ -258,6 +258,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     """Ghi bản vẽ lắp ráp ra PDF khổ A4 ngang, LUÔN đúng 1 trang. colors: màu từng linh kiện theo thứ tự
     asm.parts; explode: mức tách 0..1 người dùng đã chọn. Tối đa MAX_ROWS_BELOW linh kiện thì bảng ở dưới
     hình; nhiều hơn thì bảng gọn ở bên phải trang, hình 3D + nhãn ở bên trái."""
+    asm = asm.only_shown()                      # linh kiện bỏ tích không vào bản vẽ
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
     img, ids, hidden = _render(asm, explode, colors)

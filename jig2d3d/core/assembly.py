@@ -95,6 +95,7 @@ class AsmPart:
     material: str = field(default_factory=default_name)   # tên trong danh sách vật liệu, chọn riêng từng linh kiện
     named: BlockName | None = None       # vị trí theo tên block (bn là vị trí đang dùng)
     shape: object = None                 # khối B-rep gốc (gốc tại góc phôi) nếu block tạo từ file STEP; model = None
+    shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
 
     @property
     def mass_g(self) -> float:
@@ -123,6 +124,13 @@ class Assembly:
     @property
     def errors(self):
         return [i for i in self.issues if i.level == "error"]
+
+    def only_shown(self) -> "Assembly":
+        """Bản chỉ gồm linh kiện còn tích chọn (dùng khi xuất PDF / STEP); không ai bỏ tích thì trả chính nó."""
+        if all(p.shown for p in self.parts):
+            return self
+        import dataclasses
+        return dataclasses.replace(self, parts=[p for p in self.parts if p.shown])
 
     @property
     def volume(self) -> float:
@@ -479,6 +487,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
     Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
+    asm = asm.only_shown()
     cache: dict[int, object] = {}
     items = []   # (base_shape, (x0, y0, z0), part_name)
     for p in asm.parts:

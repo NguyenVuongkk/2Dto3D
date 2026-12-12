@@ -104,6 +104,7 @@ class PartTable(QtWidgets.QTableWidget):
     changed = QtCore.Signal()      # đổi vật liệu
     moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
+    shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
 
     def __init__(self, asm: Assembly):
         # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
@@ -127,7 +128,10 @@ class PartTable(QtWidgets.QTableWidget):
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         for row, p in enumerate(self.parts):
-            self.setItem(row, 0, QtWidgets.QTableWidgetItem(p.block))
+            name_item = QtWidgets.QTableWidgetItem(p.block)
+            name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
+            name_item.setCheckState(QtCore.Qt.Checked if p.shown else QtCore.Qt.Unchecked)
+            self.setItem(row, 0, name_item)
             qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
             qty.setTextAlignment(QtCore.Qt.AlignCenter)
             self.setItem(row, 1, qty)
@@ -145,6 +149,19 @@ class PartTable(QtWidgets.QTableWidget):
         self.resizeRowsToContents()
         self._fit_columns()
         self.itemSelectionChanged.connect(self._selected)
+        self.itemChanged.connect(self._check_changed)
+
+    def _check_changed(self, it):
+        """Tích / bỏ tích ở cột tên: áp cho cả nhóm giống nhau, hình 3D đổi theo."""
+        if it.column() != 0 or not (0 <= it.row() < len(self.groups)):
+            return
+        on = it.checkState() == QtCore.Qt.Checked
+        grp = self.groups[it.row()]
+        if all(q.shown == on for q in grp):
+            return
+        for q in grp:
+            q.shown = on
+        self.shown_changed.emit()
 
     def _mass_text(self, row: int) -> str:
         return fmt_mass(sum(q.mass_g for q in self.groups[row]))
@@ -162,7 +179,7 @@ class PartTable(QtWidgets.QTableWidget):
         pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
         gap_txt = "-2000.00"
         want = [
-            max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL,
+            max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL + 22,         # + ô tích
             fm.horizontalAdvance("0000") + CHROME_CELL,
             pos.minimumWidth() if pos else 0,
             fm.horizontalAdvance("20") + CHROME_SPIN + 8,
@@ -241,7 +258,7 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
 
 
 def size_text(asm: Assembly) -> str:
-    x, y, z = (f"{round(v, 2):g}" for v in asm.size)
+    x, y, z = (f"{round(v, 2):g}" for v in asm.only_shown().size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
 
 
@@ -358,12 +375,13 @@ class AssemblyView(QtWidgets.QWidget):
     def restyle(self):
         wire = self.cb_wire.isChecked()
         for p, a, e in zip(self.asm.parts, self.actors, self.edges):
+            a.SetVisibility(p.shown)
             hot = p is self.selected
             color = "#ffe14d" if hot else role_color(p)
             a.prop.color = color
             a.prop.opacity = (0.35 if hot else 0.08) if wire else 1.0
             e.prop.color = color if wire else EDGE_COLOR
-            e.SetVisibility(wire or self.cb_edges.isChecked())
+            e.SetVisibility(p.shown and (wire or self.cb_edges.isChecked()))
         self.plotter.render()
 
     def close_plotter(self):
@@ -396,6 +414,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.table.changed.connect(self._material_changed)
         self.table.moved.connect(self._moved)
         self.table.picked.connect(view.select)
+        self.table.shown_changed.connect(self._shown_changed)
         v.addWidget(self.table, 3)
         reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
         reset.clicked.connect(self._reset)
@@ -405,6 +424,10 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issues.itemClicked.connect(self._issue_clicked)
         v.addWidget(self.issues, 1)
         self.save_error = ""
+        self.refresh()
+
+    def _shown_changed(self):
+        self.view.restyle()
         self.refresh()
 
     def _issue_clicked(self, item):
@@ -423,7 +446,7 @@ class AssemblyEditor(QtWidgets.QWidget):
 
     def refresh(self):
         self.size_lb.setText(size_text(self.asm))
-        self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=fmt_mass(self.asm.mass_g)))
+        self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=fmt_mass(self.asm.only_shown().mass_g)))
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
