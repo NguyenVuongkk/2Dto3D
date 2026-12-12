@@ -1,4 +1,4 @@
-"""PDF lắp ráp (GD15): luôn 1 trang; ≤ 8 dòng bảng ở dưới, nhiều hơn bảng bên phải; mã dài không bị cắt '…'."""
+"""PDF lắp ráp: khổ dọc/ngang cho hình to nhất, chữ cao 3,5 mm, chữ dài xuống dòng chứ không bị cắt."""
 from __future__ import annotations
 
 import os
@@ -29,23 +29,62 @@ def build_asm(tmp_path, n):
     return build_assembly(JigModel(str(p)))
 
 
-def test_fit_text_never_elides():
+def _device():
     from PySide6 import QtGui, QtWidgets
-    from jig2d3d.ui.asm_pdf import fit_text
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     pdf = QtGui.QPdfWriter(os.devnull)
-    f = QtGui.QFont("Segoe UI")
-    px, lines = fit_text(f, pdf, CODE.format(7), 60, 40, 20)       # quá hẹp -> xuống dòng
-    assert len(lines) > 1 and "".join(lines) == CODE.format(7) and "…" not in "".join(lines)
-    px, lines = fit_text(f, pdf, CODE.format(7), 2000, 40, 20)     # rộng -> 1 dòng cỡ lớn nhất
-    assert lines == [CODE.format(7)] and px == 40
+    pdf.setResolution(254)
+    return pdf
 
 
-@pytest.mark.parametrize("n,side", [(4, False), (9, True), (30, True)])
-def test_pdf_one_page(tmp_path, n, side):
-    from PySide6 import QtGui, QtWidgets
+def test_wrap_text_keeps_everything():
+    from PySide6 import QtGui
+    from jig2d3d.ui.asm_pdf import _font, wrap_text
+    fm = QtGui.QFontMetricsF(_font(50), _device())
+    for text in (CODE.format(7), "耐高温磁铁耐高温磁铁", "Nhôm A6061, SUS301, Bakelite đen"):
+        lines = wrap_text(fm, text, 200)
+        assert len(lines) > 1 and "".join(lines).replace(" ", "") == text.replace(" ", "")
+        assert all(fm.horizontalAdvance(t) <= 200 for t in lines)
+    assert wrap_text(fm, CODE.format(7), 3000) == [CODE.format(7)]
+
+
+def test_text_at_least_3_5_mm():
+    from PySide6 import QtGui
+    from jig2d3d.ui.asm_pdf import _font, text_px
+    dev = _device()
+    assert QtGui.QFontMetricsF(_font(text_px(dev)), dev).capHeight() >= 35          # 10 đơn vị = 1 mm
+
+
+ROW = ["1", "KTD002122-01", "全程载具", "250", "165", "5", "Nhôm A6061", "1", "400.0 g"]
+
+
+@pytest.mark.parametrize("pic,portrait", [((550, 1000), True), ((1600, 700), False)])
+def test_orientation_follows_picture(pic, portrait):
+    """Hình cao -> khổ dọc, hình rộng -> khổ ngang; bảng không đè lên vùng hình."""
+    from jig2d3d.ui.asm_pdf import M, choose_page, text_px
+    dev = _device()
+    page = choose_page(dev, text_px(dev), pic, [ROW] * 8, ("BẢN VẼ", "Kích thước"), (400, 400, 90, 4))
+    assert page.portrait == portrait and page.mode == "bottom"
+    assert page.area.bottom() <= page.size[1] - M - page.table.height
+    assert page.table.width <= page.size[0] - 2 * M
+
+
+def test_long_table_moves_to_next_page():
+    from jig2d3d.ui.asm_pdf import COLUMNS, choose_page, layout_table, table_pages, text_px
+    dev = _device()
+    px = text_px(dev)
+    rows = [ROW] * 60
+    assert choose_page(dev, px, (550, 1000), rows, ("BẢN VẼ", "Kích thước"), (400, 400, 90, 4)).mode == "next"
+    table = layout_table(dev, px, COLUMNS, rows, 2830)
+    pages = table_pages(table, 1960)
+    assert len(pages) > 1 and all(p[0] == 0 for p in pages)
+    assert [r for p in pages for r in p[1:]] == list(range(1, 61))                  # không mất dòng nào
+
+
+@pytest.mark.parametrize("n", [4, 9, 30])
+def test_pdf_export(tmp_path, n):
     from jig2d3d.ui import asm_pdf
-    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _device()
     asm = build_asm(tmp_path, n)
     assert len(asm.parts) == n
     out = tmp_path / f"o{n}.pdf"
@@ -53,5 +92,5 @@ def test_pdf_one_page(tmp_path, n, side):
     data = out.read_bytes()
     assert data.startswith(b"%PDF")
     import re
-    assert len(re.findall(rb"/Type\s*/Page[^s]", data)) == 1            # đúng 1 trang
-    assert (len(asm_pdf.bom_rows(asm)) - 1 > asm_pdf.MAX_ROWS_BELOW) == side
+    pages = len(re.findall(rb"/Type\s*/Page[^s]", data))
+    assert pages == 1 if n < 10 else pages >= 1

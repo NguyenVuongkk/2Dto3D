@@ -313,6 +313,7 @@ ZH = {
     "File 3D không có khối nào.": "3D 文件中没有任何实体。",
     "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung 'lapghep' của bản vẽ lắp ghép.":
         "已在以下文件中创建 {n} 个块：\n{fn}\n\n在 CAD 中打开该文件，选中块，按 Ctrl+C 后 Ctrl+V 粘贴到装配图的 'lapghep' 框内。",
+    "Bảng thông số quá rộng cho khổ A4, hãy rút ngắn tên linh kiện.": "明细表超出 A4 宽度，请缩短零件名称。",
     "STT": "序号", "Mã bản vẽ": "图号", "Tên linh kiện": "零件名称", "Dài (mm)": "长 (mm)", "Rộng (mm)": "宽 (mm)", "Cao (mm)": "高 (mm)",
     "SL": "数量", "Trọng lượng": "重量", "Tổng thể cả bộ": "整套总体",
     "Xuất bản vẽ lắp ráp PDF": "导出装配图 PDF",
