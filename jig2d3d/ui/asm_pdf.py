@@ -27,11 +27,11 @@ ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy í
 MAX_ROWS_BELOW = 8          # tối đa chừng này dòng linh kiện thì bảng ở dưới hình; nhiều hơn -> bảng bên phải
 SIDE_LABEL_W = 430          # bề rộng cột nhãn mỗi bên khi bảng nằm bên phải trang
 # (tiêu đề cột, bề rộng)
-COLUMNS = (("STT", 130), ("Mã bản vẽ", 760), ("Dài (mm)", 260), ("Rộng (mm)", 260), ("Cao (mm)", 260),
+COLUMNS = (("STT", 130), ("Mã bản vẽ", 400), ("Tên linh kiện", 420), ("Dài (mm)", 260), ("Rộng (mm)", 260), ("Cao (mm)", 260),
            ("Vật liệu", 420), ("SL", 130), ("Trọng lượng", 330))
 # bảng gọn đặt bên phải trang (~35% bề rộng): Dài/Rộng/Cao gộp 1 cột, STT và SL thu hẹp
-COLUMNS_COMPACT = (("STT", 70), ("Mã bản vẽ", 430), ("D × R × C (mm)", 270), ("Vật liệu", 150),
-                   ("SL", 60), ("Trọng lượng", 160))
+COLUMNS_COMPACT = (("STT", 70), ("Mã bản vẽ", 240), ("Tên linh kiện", 250), ("D × R × C (mm)", 250),
+                   ("Vật liệu", 140), ("SL", 60), ("Trọng lượng", 150))
 
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
@@ -139,9 +139,14 @@ def layout_labels(anchors, top: float, bottom: float, row_h: float):
     return out
 
 
+def drawing_code(p) -> str:
+    """Mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và khoảng cách."""
+    return (p.named or p.bn).code or p.block
+
+
 def part_code(p) -> str:
-    """Tên thay thế người dùng đặt; không có thì mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và khoảng cách."""
-    return p.alias or (p.named or p.bn).code or p.block
+    """Chữ ghi ở chú thích trên hình: tên thay thế người dùng đặt; không có thì mã bản vẽ."""
+    return p.alias or drawing_code(p)
 
 
 def _mm(v: float) -> str:
@@ -149,9 +154,9 @@ def _mm(v: float) -> str:
 
 
 def group_key(p) -> tuple:
-    """Khoá gộp linh kiện giống nhau (cùng mã, kích thước, vật liệu, khối lượng)."""
+    """Khoá gộp linh kiện giống nhau (cùng mã, tên, kích thước, vật liệu, khối lượng)."""
     x0, y0, x1, y1 = p.plate.bounds
-    return (part_code(p), _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
+    return (drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
 
 
 def label_groups(asm: Assembly, hidden: dict) -> list[tuple[int, int]]:
@@ -174,17 +179,17 @@ def total_mass_text(parts) -> str:
 
 
 def bom_rows(asm: Assembly) -> list[list[str]]:
-    """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, kích thước, vật liệu) gộp lại,
+    """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, tên, kích thước, vật liệu) gộp lại,
     trọng lượng là của cả số lượng. Dòng cuối là tổng thể cả bộ đã lắp."""
     groups: dict[tuple, list] = {}
-    for p in sorted(asm.parts, key=part_code):
+    for p in sorted(asm.parts, key=lambda p: (drawing_code(p), p.alias)):
         groups.setdefault(group_key(p), []).append(p)
     rows = []
-    for n, ((code, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
-        rows.append([str(n), code, x, y, z, material_label(material), str(len(parts)),
+    for n, ((code, name, x, y, z, material, _), parts) in enumerate(groups.items(), start=1):
+        rows.append([str(n), code, name, x, y, z, material_label(material), str(len(parts)),
                      fmt_mass(sum(p.mass_g for p in parts))])
     materials = ", ".join(dict.fromkeys(material_label(p.material) for p in asm.parts if p.material))
-    rows.append(["", tr("Tổng thể cả bộ"), *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
+    rows.append(["", tr("Tổng thể cả bộ"), "", *(_mm(v) for v in asm.size), materials, str(len(asm.parts)),
                  total_mass_text(asm.parts)])
     return rows
 
@@ -229,7 +234,7 @@ def table_columns(compact: bool):
 
 def compact_rows(rows):
     """Gộp 3 cột kích thước của bom_rows thành 'D × R × C'."""
-    return [[r[0], r[1], f"{r[2]} × {r[3]} × {r[4]}", *r[5:]] for r in rows]
+    return [[r[0], r[1], r[2], f"{r[3]} × {r[4]} × {r[5]}", *r[6:]] for r in rows]
 
 
 def _draw_table(pt: QtGui.QPainter, pdf, rows, left: float, top: float, bold_last: bool,

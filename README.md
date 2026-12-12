@@ -58,8 +58,9 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bảng lắp ghép (và PDF) đổi theo, và ngược lại. Thẻ
   được ghép với linh kiện lắp ghép theo tên block / mã bản vẽ, tên không khớp thì so hình.
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
-- **Tên thay thế** (cột thứ 2 bảng lắp ghép): tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống thì dùng
-  tên mặc định.
+- **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
+  và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi tên thay thế,
+  không có thì ghi mã bản vẽ.
 - **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải cửa sổ xem trước, không mất lựa chọn đang làm.
 - **Để trống vật liệu**: chọn **(để trống)** ở ô Vật liệu; PDF không ghi vật liệu và khối lượng của linh kiện đó,
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).

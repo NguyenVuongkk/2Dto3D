@@ -445,8 +445,8 @@ def test_blank_material_writes_nothing(tmp_path):
     assert part.mass_g == 0
     rows = bom_rows(asm)
     blank = next(r for r in rows if r[1] == "B")
-    assert blank[5] == "" and blank[7] == ""
-    assert rows[-1][5] and ", " not in rows[-1][5] and rows[-1][7].startswith("≥ ")
+    assert blank[6] == "" and blank[8] == ""
+    assert rows[-1][6] and ", " not in rows[-1][6] and rows[-1][8].startswith("≥ ")
     save_positions(asm)
     again = build_assembly(JigModel(str(p)))
     assert next(q for q in again.parts if q.block == "B_Tren1_0").material == ""

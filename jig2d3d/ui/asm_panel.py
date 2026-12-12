@@ -183,7 +183,7 @@ class PartTable(QtWidgets.QTableWidget):
             self.setItem(row, C_QTY, qty)
             alias = QtWidgets.QLineEdit(p.alias)
             alias.setPlaceholderText(part_code(p))
-            alias.setToolTip(tr("Tên ghi ở chú thích và bảng thông số của bản vẽ PDF; để trống = tên mặc định"))
+            alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
             pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
