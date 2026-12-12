@@ -61,8 +61,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Thứ tự linh kiện**: mặc định mã có chữ **KTD** đứng trước (theo số -01, -02…), các linh kiện khác ở cuối;
   bấm tiêu đề cột để sắp lại. Bảng trong PDF đi đúng thứ tự đang hiện, thứ tự đã sắp được nhớ theo file DXF.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
-  và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi tên thay thế,
-  không có thì ghi mã bản vẽ.
+  và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi cả mã bản vẽ
+  và tên đó.
 - **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải cửa sổ xem trước, không mất lựa chọn đang làm.
 - **Để trống vật liệu**: chọn **(để trống)** ở ô Vật liệu; PDF không ghi vật liệu và khối lượng của linh kiện đó,
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).
@@ -150,7 +150,7 @@ phóng bằng chuột) với:
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: khổ A4, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
-  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách) hoặc tên thay thế. Tiêu đề **BẢN VẼ LẮP GHÉP
+  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống

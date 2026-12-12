@@ -242,7 +242,7 @@ ZH = {
     "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称",
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
     "(để trống)": "（留空）", "Thu gọn bảng": "收起面板", "Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều": "点击列标题排序，再次点击反向", "Mở bảng": "展开面板",
-    "Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích ghi mã bản vẽ": "填入装配图 PDF 的“零件名称”列和标注；留空时标注显示图号",
+    "Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ": "填入装配图 PDF 的“零件名称”列和标注；留空时标注只显示图号",
     "Mở công cụ tự động chuyển DWG sang DXF bằng AutoCAD": "打开 AutoCAD 自动 DWG 转 DXF 工具",
     "Xuất:": "导出范围：",
     "Chỉ bản lắp ráp": "仅装配体",

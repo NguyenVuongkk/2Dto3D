@@ -111,3 +111,15 @@ def test_heading_project_code_and_materials():
     assert "(61%)" in text and "(39%)" in text          # 700 / 1150; POM 250 đứng thứ 2
     assert text.index("(61%)") < text.index("(39%)")
     assert project_code([part("CHOT3X15")]) == "" and material_share([part("A", "", 0)]) == "—"
+
+
+def test_label_shows_code_and_name():
+    """Chú thích ghi cả mã bản vẽ (trên đường dẫn) và tên linh kiện (dưới), số lượng ghi một lần."""
+    from types import SimpleNamespace as NS
+    from PySide6 import QtGui
+    from jig2d3d.ui.asm_pdf import _font, label_lines
+    fm = QtGui.QFontMetricsF(_font(50), _device())
+    p = NS(alias="定位销", named=NS(code="CHOT3X15"), bn=None, block="CHOT3X15_Chot_6")
+    assert label_lines(fm, p, 24) == (["CHOT3X15"], ["定位销 (×24)"])
+    p.alias = ""
+    assert label_lines(fm, p, 24) == (["CHOT3X15 (×24)"], [])

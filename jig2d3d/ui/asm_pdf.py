@@ -249,6 +249,15 @@ def heading_text(asm: Assembly, title: str) -> tuple[str, list[str]]:
                   tr("Vật liệu: {m}", m=material_share(asm.parts)), tr("Trọng lượng: {m}", m=kg)]
 
 
+def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> tuple[list[str], list[str]]:
+    """Chú thích 1 linh kiện: (dòng trên đường dẫn = mã bản vẽ, dòng dưới = tên linh kiện nếu đã đặt);
+    số lượng ghi sau tên, chưa có tên thì sau mã."""
+    times = f" (×{qty})" if qty > 1 else ""
+    if not p.alias:
+        return wrap_text(fm, drawing_code(p) + times, LABEL_W), []
+    return wrap_text(fm, drawing_code(p), LABEL_W), wrap_text(fm, p.alias + times, LABEL_W)
+
+
 def bom_rows(asm: Assembly) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS; linh kiện giống nhau (mã, tên, kích thước, vật liệu) gộp lại,
     trọng lượng là của cả số lượng."""
@@ -499,14 +508,13 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     px = text_px(pdf)
     fm = QtGui.QFontMetricsF(_font(px, True), pdf)
     line_h = fm.lineSpacing()
-    texts = [wrap_text(fm, part_code(asm.parts[i]) + (f" (×{qty})" if qty > 1 else ""), LABEL_W)
-             for i, qty in lbl]
+    texts = [label_lines(fm, asm.parts[i], qty) for i, qty in lbl]
     # nhãn chia 2 cột theo vị trí trái/phải của linh kiện trên hình (như layout_labels)
     order = sorted(range(len(anchors)), key=lambda i: anchors[i][0])
     half = (len(anchors) + 1) // 2
-    widths = [max((fm.horizontalAdvance(t) for i in idx for t in texts[i]), default=0) + 12
+    widths = [max((fm.horizontalAdvance(t) for i in idx for half_ in texts[i] for t in half_), default=0) + 12
               for idx in (order[:half], order[half:])]
-    label_h = max(len(t) for t in texts) * line_h + 18
+    label_h = 2 * max(max(len(a), len(b)) for a, b in texts) * line_h + 56        # đối xứng quanh đường dẫn, chừa khe giữa 2 nhãn
     heading = heading_text(asm, title)
     rows = bom_rows(asm)
     page = choose_page(pdf, px, (cw, ch), rows, heading, (widths[0], widths[1], label_h, half))
@@ -541,18 +549,19 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pts = [(pic.left() + (x - x0) * zoom * k, pic.top() + (yy - y0) * zoom * k) for x, yy in anchors]
         places = layout_labels(pts, area.top() + label_h / 2, area.bottom() - label_h / 2, label_h)
         pt.setFont(_font(px, True))
-        for parts, (ax, ay), (left, ly) in zip(texts, pts, places):
-            tw = max(fm.horizontalAdvance(t) for t in parts)
+        for (above, below), (ax, ay), (left, ly) in zip(texts, pts, places):
+            tw = max(fm.horizontalAdvance(t) for t in above + below)
             tx = M + 4 if left else page.right - 4 - tw
-            end = tx + tw + 12 if left else tx - 12           # đầu đường dẫn sát chữ
             elbow = M + widths[0] + 20 if left else page.right - widths[1] - 20
             pt.setPen(QtGui.QPen(black, 3))
-            y_first = ly + fm.capHeight() / 2 - (len(parts) - 1) * line_h / 2
-            for j, t in enumerate(parts):
-                pt.drawText(QtCore.QPointF(tx, y_first + j * line_h), t)
-            y_ul = y_first + (len(parts) - 1) * line_h + 12
-            pt.drawLine(QtCore.QPointF(tx, y_ul), QtCore.QPointF(tx + tw, y_ul))
-            pt.drawPolyline([QtCore.QPointF(end, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
+            # mã bản vẽ nằm trên đường dẫn, tên linh kiện nằm dưới, đều canh giữa
+            y_top = ly - 10 - fm.descent() - (len(above) - 1) * line_h
+            y_bottom = ly + 6 + fm.ascent()
+            for lines, y0_ in ((above, y_top), (below, y_bottom)):
+                for j, t in enumerate(lines):
+                    pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, y0_ + j * line_h), t)
+            start = tx if left else tx + tw
+            pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
             _arrow_head(pt, (elbow, ly), (ax, ay), black)
 
         if page.mode == "bottom":
