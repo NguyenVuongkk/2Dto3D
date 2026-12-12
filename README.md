@@ -200,7 +200,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |
 | Vát cạnh mặt sau | `VAT C1 BOT` hoặc `BOT VAT C1` | Như trên, ở mặt sau | |
-| Vát bằng dao khác | `VAT V60 C1` (kèm được `BOT`, `0.5+C1`, `DAO VAT`) | Dao mũi 60°: mặt vát nghiêng 30° so với thành đứng, sâu C, rộng C×tan30° (C1 → rộng 0.577). Không ghi `V…` = dao 90° (vát 45°) | Như VAT |
+| Dao vát 60° / 90° / 120° | `VAT V60 sau 5`, `VAT V90 sau 5`, `BOT VAT V120 sau 5` | Vẽ **đường tâm dao**, `sau` là độ sâu mũi dao. Cỡ `C` chỉ dùng cho dao 90°: ghi `VAT V60 C1` thì vẫn vát 45° và có cảnh báo | Đường tâm dao |
 | | `VAT 2.0+C1 BOT` hoặc `BOT VAT 2.0+C1` | Mép vát sâu 2.0 tính từ mặt sau | |
 | Đảo / chốt | `DAO` | Đảo giữ lại (không vát) | Trùng biên đảo |
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |

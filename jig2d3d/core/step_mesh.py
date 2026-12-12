@@ -94,6 +94,21 @@ def _loop_normal(verts, loop):
     return n / ln if ln > 1e-12 else None
 
 
+def mesh_shape(verts: np.ndarray, tris: np.ndarray):
+    """Khối OpenCascade từ lưới (ghi STEP tạm rồi đọc lại) – dùng khi ghép vào STEP lắp ráp."""
+    import os
+    import tempfile
+
+    from OCP.STEPControl import STEPControl_Reader
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "part.step")
+        save_step_mesh(path, verts, tris)
+        r = STEPControl_Reader()
+        r.ReadFile(path)
+        r.TransferRoots()
+        return r.OneShape()
+
+
 def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "JIG"):
     import re
     import unicodedata

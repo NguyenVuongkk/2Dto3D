@@ -1,15 +1,12 @@
 """Xuất STEP: dựng khối B-rep bằng OpenCascade (OCP), giữ cung tròn thật từ DXF."""
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from shapely.geometry.polygon import orient
 
-from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, half_angle, nest_groups, path_rule
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, nest_groups, path_rule
 from .rules import LayerRule
-from .solid import chamfer_profile
 
 TOL_EDGE = 0.02
 
@@ -220,11 +217,11 @@ def _unify(shape):
 
 
 def _match_edges(o, shape, specs):
-    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule). Trả về ([(rule, edge)], set chỉ số spec đã khớp)."""
+    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule). Trả về ([(ch, edge)], set chỉ số spec đã khớp)."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.TopExp import TopExp_Explorer
     exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
-    matched: list[tuple[LayerRule, object]] = []
+    matched: list[tuple[float, object]] = []
     seen_specs: set[int] = set()
     while exp.More():
         e = _fn(o["TopoDS"].TopoDS, "Edge")(exp.Current())
@@ -232,45 +229,13 @@ def _match_edges(o, shape, specs):
         c = BRepAdaptor_Curve(e)
         t0, t1 = c.FirstParameter(), c.LastParameter()
         ps = [c.Value(t0 + (t1 - t0) * t) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
-        for idx, (pts, z0, ch, rule) in enumerate(specs):
+        for idx, (pts, z0, ch, _) in enumerate(specs):
             if all(abs(p.Z() - z0) < 1e-3 and _seg_dist(np.array([p.X(), p.Y()]), pts) < TOL_EDGE for p in ps):
                 if not any(e.IsSame(x) for _, x in matched):
-                    matched.append((rule, e))
+                    matched.append((ch, e))
                 seen_specs.add(idx)
                 break
     return matched, seen_specs
-
-
-def _flat_face(o, shape, edge):
-    """Mặt phẳng nằm ngang kề cạnh (mặt phôi / đáy hốc) – mặt chuẩn để vát khác 45°."""
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.GeomAbs import GeomAbs_Plane
-    from OCP.TopExp import TopExp_Explorer
-    faces = TopExp_Explorer(shape, o["TopAbs"].TopAbs_FACE)
-    while faces.More():
-        face = _fn(o["TopoDS"].TopoDS, "Face")(faces.Current())
-        faces.Next()
-        s = BRepAdaptor_Surface(face)
-        if s.GetType() != GeomAbs_Plane or abs(s.Plane().Axis().Direction().Z()) < 0.99:
-            continue
-        ex = TopExp_Explorer(face, o["TopAbs"].TopAbs_EDGE)
-        while ex.More():
-            if ex.Current().IsSame(edge):
-                return face
-            ex.Next()
-    return None
-
-
-def _add_chamfer(o, maker, shape, rule: LayerRule, edge):
-    """Thêm 1 cạnh vào phép vát: 45° vát đều C; góc dao khác thì rộng C·tan(nửa góc) trên mặt ngang, sâu C."""
-    if not rule.angle:
-        maker.Add(float(rule.chamfer), edge)
-        return
-    a = half_angle(rule)
-    face = _flat_face(o, shape, edge)
-    if face is None:
-        raise ValueError("không tìm thấy mặt ngang kề cạnh vát")
-    maker.AddDA(float(rule.chamfer * math.tan(a)), math.pi / 2 - a, edge, face)
 
 
 def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: LayerRule, T: float):
@@ -283,7 +248,8 @@ def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: Layer
     if normals is None:
         return shape, 0
     z0, dz = (T - rule.offset, -1.0) if rule.side == "F" else (rule.offset, 1.0)
-    prof = chamfer_profile(rule, z0, dz, 0.02)
+    d = 0.02
+    prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
     prisms = []
     for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
         if n is None:
@@ -322,7 +288,7 @@ def _chamfers(o, model: JigModel, shape):
         r = model.rule(n)
         if not r.chamfer:
             continue
-        rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side, angle=r.angle)
+        rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
             pts = np.array(p.exterior.coords)
             pr = path_rule(model, pts, rr)
@@ -338,10 +304,10 @@ def _chamfers(o, model: JigModel, shape):
         # gộp mọi cỡ vát vào CÙNG 1 lần Build để các cạnh kề có cỡ vát khác nhau vẫn giữ đúng liên kết topology
         mk = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
         good = []
-        for rule, e in matched:
+        for ch, e in matched:
             try:
-                _add_chamfer(o, mk, shape, rule, e)
-                good.append((rule, e))
+                mk.Add(float(ch), e)
+                good.append((ch, e))
             except Exception:
                 n_fail += 1
         done_all = False
@@ -358,10 +324,10 @@ def _chamfers(o, model: JigModel, shape):
             # thử từng spec một, tìm lại cạnh trên shape MỚI sau mỗi lần cắt thành công để không dùng handle cũ
             for idx in sorted(seen_specs):
                 sub, _ = _match_edges(o, shape, [specs[idx]])
-                for rule, e in sub:
+                for ch, e in sub:
                     try:
                         m1 = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
-                        _add_chamfer(o, m1, shape, rule, e)
+                        m1.Add(float(ch), e)
                         m1.Build()
                         if m1.IsDone():
                             shape = m1.Shape()

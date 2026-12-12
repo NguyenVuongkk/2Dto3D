@@ -113,7 +113,7 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.sp_val.setEnabled(has_val)
         self.cb_side.setEnabled(k in ("VAT", "DAO", "VTOOL"))
         self.sp_offset.setEnabled(k == "VAT")
-        self.sp_angle.setEnabled(k in ("VAT", "DAO", "VTOOL"))
+        self.sp_angle.setEnabled(k == "VTOOL")
         self.cb_rim.setEnabled(k in ("F", "B"))
 
     def _do_reset(self):
@@ -133,12 +133,10 @@ class LayerRuleDialog(QtWidgets.QDialog):
                 r.rim = self.cb_rim.currentData()
         elif k == "VAT":
             r.chamfer = v
-            r.angle = self.sp_angle.value() if self.sp_angle.value() != 90 else None
             r.offset = self.sp_offset.value()
             r.side = self.cb_side.currentData()
         elif k == "DAO":
             r.chamfer = v if v > 0 else None
-            r.angle = self.sp_angle.value() if self.sp_angle.value() != 90 else None
             r.side = self.cb_side.currentData()
         elif k == "VTOOL":
             r.depth = v

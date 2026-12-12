@@ -388,39 +388,31 @@ def test_material_chinese_name_and_part_alias(tmp_path):
     assert part_code(p) == "Tấm ép"
 
 
-def test_chamfer_with_60_degree_tool(tmp_path):
-    """'VAT V60 C1': mặt vát nghiêng 30° so với thành, sâu C, rộng C·tan30 – cả lưới lẫn STEP."""
-    import math
-
+def test_v_tool_60_in_assembly_step(tmp_path):
+    """Dao 60° ghi 'VAT V60 sau 2' (chữ C chỉ dành cho dao 90°); STEP lắp ráp phải có vát V."""
+    from jig2d3d.core.assembly import build_assembly, save_assembly_step
     from jig2d3d.core.rules import parse_layer
-    from jig2d3d.core.solid import build_solid, mesh_volume
-    from jig2d3d.core.step import build_step_shape, shape_volume
 
-    for name, side in (("vat V60 C1", "F"), ("VAT C1 V60 BOT", "B"), ("VAT 0.5+C1 V60", "F")):
+    for name, angle in (("vat V60 sau 5", 60), ("vat V90 sau 5", 90), ("VAT V120 sau 5 BOT", 120)):
         r = parse_layer(name)
-        assert (r.kind, r.chamfer, r.angle, r.side) == ("VAT", 1.0, 60.0, side)
-    assert parse_layer("DAO VAT C0.2 V60").angle == 60.0
-    assert parse_layer("VAT C1").angle is None and parse_layer("VAT V90 C1").angle is None
-    assert parse_layer("V60 sau 1").kind == "VTOOL"
+        assert (r.kind, r.angle, r.depth) == ("VTOOL", angle, 5)
+    bad = parse_layer("VAT V60 C1")
+    assert bad.kind == "VAT" and bad.notes and not parse_layer("VAT V90 C1").notes
 
-    vols = {}
-    for layer in (None, "VAT C1", "VAT V60 C1"):
+    vols = []
+    for tool in (False, True):
         doc = ezdxf.new()
-        msp = doc.modelspace()
-        msp.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
-        hole = [(20, 10), (40, 10), (40, 30), (20, 30)]
-        msp.add_lwpolyline(hole, close=True, dxfattribs={"layer": "F2"})
-        if layer:
-            msp.add_lwpolyline(hole, close=True, dxfattribs={"layer": layer})
-        p = tmp_path / "v.dxf"
+        b = doc.blocks.new("A_BASE")
+        b.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+        if tool:
+            b.add_line((10, 20), (50, 20), dxfattribs={"layer": "VAT V60 sau 2"})
+        m = doc.modelspace()
+        m.add_lwpolyline([(0, 0), (200, 0), (200, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+        m.add_blockref("A_BASE", (10, 10))
+        p = tmp_path / f"a{int(tool)}.dxf"
         doc.saveas(p)
-        m = JigModel(str(p))
-        v, t, _ = build_solid(m)
-        vols[layer] = (mesh_volume(v, t), shape_volume(build_step_shape(m)))
-    base = vols[None]
-    for i in (0, 1):                                    # lưới, STEP
-        cut45 = base[i] - vols["VAT C1"][i]
-        cut60 = base[i] - vols["VAT V60 C1"][i]
-        assert cut45 == pytest.approx(0.5 * 1 * 1 * 80, rel=0.08)
-        assert cut60 == pytest.approx(cut45 * math.tan(math.radians(30)), rel=0.03)
-
+        asm = build_assembly(JigModel(str(p)))
+        vols.append(save_assembly_step(asm, str(tmp_path / f"a{int(tool)}.step")))
+    groove = vols[0] - vols[1]
+    # rãnh chữ V: rộng 2·2·tan30, sâu 2, dài 40 (+ 2 đầu nón)
+    assert groove == pytest.approx(2 * 2 * 0.57735 * 40, rel=0.08)

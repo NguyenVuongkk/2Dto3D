@@ -497,6 +497,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
     Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
+    from .step_mesh import mesh_shape
     asm = asm.only_shown()
     cache: dict[int, object] = {}
     items = []   # (base_shape, (x0, y0, z0), part_name)
@@ -504,7 +505,11 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
         shape = p.shape
         if shape is None:
             if id(p.model) not in cache:
-                cache[id(p.model)] = build_step_shape(p.model)
+                if p.model.layers_of("VTOOL"):          # dao vát V chỉ có trong khối lưới
+                    v, t, _ = build_solid(p.model, coarse=0.05)
+                    cache[id(p.model)] = mesh_shape(v, t)
+                else:
+                    cache[id(p.model)] = build_step_shape(p.model)
             shape = cache[id(p.model)]
         items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
     from OCP.BRep import BRep_Builder
