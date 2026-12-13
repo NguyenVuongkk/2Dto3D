@@ -82,9 +82,45 @@ def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
     return parse_layer(e.dxf.name).kind == kind
 
 
+def _nested_views(doc) -> list:
+    """Block hình chiếu nằm trong block khác (người dùng gom cụm), đã đổi sang toạ độ bản vẽ."""
+    holds: dict[str, bool] = {}
+
+    def has_view(name: str, depth: int) -> bool:
+        if name not in holds:
+            holds[name] = False                    # chặn block tự chứa chính nó
+            holds[name] = depth < 8 and any(
+                e.dxftype() == "INSERT" and (e.dxf.name.upper().startswith(VIEW_PREFIX)
+                                             or has_view(e.dxf.name, depth + 1))
+                for e in doc.blocks.get(name) or ())
+        return holds[name]
+
+    out: list = []
+
+    def walk(ins, depth: int):
+        if not has_view(ins.dxf.name, depth):
+            return
+        try:
+            children = [e for e in ins.virtual_entities() if e.dxftype() == "INSERT"]
+        except Exception:
+            return
+        for c in children:
+            if c.dxf.name.upper().startswith(VIEW_PREFIX):
+                out.append(c)
+            elif depth < 8:
+                walk(c, depth + 1)
+
+    for e in doc.modelspace().query("INSERT"):
+        if not e.dxf.name.upper().startswith(VIEW_PREFIX):
+            walk(e, 0)
+    return out
+
+
 def _entity_shapes(e, layer_override: str | None = None):
     t = e.dxftype()
     if t == "INSERT":
+        if e.dxf.name.upper().startswith(VIEW_PREFIX):
+            return                 # hình chiếu nằm trong block cụm: không phải nét gia công
         try:
             ves = list(e.virtual_entities())
         except Exception:        # block tham chiếu thiếu định nghĩa / không biến đổi được: bỏ qua
@@ -333,9 +369,10 @@ class JigModel:
         doc = self.doc
         totals: dict[str, int] = {}
         # block hình chiếu chỉ để đọc chiều cao: không phải linh kiện, không phải nét gia công
-        self.view_inserts = [e for e in doc.modelspace()
-                             if e.dxftype() == "INSERT" and e.dxf.name.upper().startswith(VIEW_PREFIX)]
-        views = {e.dxf.handle for e in self.view_inserts}
+        top = [e for e in doc.modelspace()
+               if e.dxftype() == "INSERT" and e.dxf.name.upper().startswith(VIEW_PREFIX)]
+        views = {e.dxf.handle for e in top}
+        self.view_inserts = top + _nested_views(doc)        # kể cả block hình chiếu đã gom vào block cụm
         per = [(e, list(_entity_shapes(e))) for e in doc.modelspace() if e.dxf.handle not in views]
         # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)
         export_ins = [e for e, _ in per if _is_frame_insert(e, "XUAT")]

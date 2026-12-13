@@ -148,6 +148,12 @@ Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo:
 dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
+### Gom cụm thành block
+
+Trong khung `lapghep` có thể gom nhiều linh kiện thành 1 block cụm, cụm lại nằm trong cụm lớn hơn. Phần mềm tự mở ra lấy từng linh kiện, không sửa bản vẽ, không cần explode. Tên block cụm đặt tuỳ ý (đừng ghi vị trí lắp); vị trí lắp vẫn ghi ở tên từng block linh kiện. Block hình chiếu `HC_…` cũng gom cụm được.
+
+- Block tự vẽ viền phôi (`PHOI`) luôn là 1 linh kiện, không bị mở.
+
 ### Chỉnh chiều cao bằng hình chiếu đứng
 Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉnh bằng mắt:
 

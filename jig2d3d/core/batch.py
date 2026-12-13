@@ -227,7 +227,10 @@ def export_notes(model: JigModel, sel: Selection) -> list[str]:
         out = [tr("Trong khung 'xuatbanve' có {n} linh kiện, bỏ qua {k} linh kiện ngoài khung.",
                   n=len(sel.parts), k=sel.outside)]
     if model.asm_inserts:
-        out.append(tr("Có bộ lắp ghép trong khung ({k} block).", k=len(model.asm_inserts)))
+        from .assembly import parse_block_name
+        from .groups import expand
+        inserts, _ = expand(model.doc, model.asm_inserts, lambda n: parse_block_name(n) is not None)
+        out.append(tr("Có bộ lắp ghép trong khung ({k} block).", k=len(inserts)))
     if sel.crossing:
         out.append(tr("⚠ {n} linh kiện nằm vắt ngang mép khung nên KHÔNG xuất: {names}. "
                       "Kéo hẳn vào trong khung.", n=len(sel.crossing), names=", ".join(sel.crossing)))

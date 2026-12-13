@@ -91,7 +91,7 @@ def _entry(ins) -> tuple[str, str, set, float]:
     """(tên block gốc, mã hình, handle các block gốc, độ cao điểm chèn) của 1 block hình chiếu."""
     fields = ins.dxf.name[len(VIEW_PREFIX):].rsplit("~", 2)
     source, sig, handles = fields if len(fields) == 3 else (fields[0], "", "")
-    return source.lower(), sig.lower(), set(handles.upper().split("-")) - {""}, float(ins.dxf.insert.y)
+    return source.lower(), sig.lower(), set(handles.upper().split("-")) - {""}, float(ins.ocs().to_wcs(ins.dxf.insert).y)
 
 
 def _heights(entries) -> list[float]:

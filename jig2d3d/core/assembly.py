@@ -27,6 +27,7 @@ from shapely import affinity
 from shapely.geometry import Polygon
 
 from . import ignored
+from .groups import expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
 from .bom import ExtraRow, extra_from_json, extra_to_json, strip_standard
@@ -254,7 +255,8 @@ def block_model(base: JigModel, insert) -> JigModel:
 def _transform_key(ins):
     d = ins.dxf
     return (d.name, round(d.get("rotation", 0.0), 6), round(d.get("xscale", 1.0), 6),
-            round(d.get("yscale", 1.0), 6), round(d.get("zscale", 1.0), 6))
+            round(d.get("yscale", 1.0), 6), round(d.get("zscale", 1.0), 6),
+            tuple(round(v, 6) for v in d.get("extrusion", (0, 0, 1))))
 
 
 def build_assembly(base: JigModel) -> Assembly:
@@ -268,7 +270,10 @@ def build_assembly(base: JigModel) -> Assembly:
         return asm
 
     cache: dict = {}
-    for ins in base.asm_inserts:
+    inserts, groups = expand(base.doc, base.asm_inserts, lambda n: parse_block_name(n) is not None)
+    for name, n in groups:
+        add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
+    for ins, handle in inserts:
         name = ins.dxf.name
         bn = parse_block_name(name)
         if bn is None:
@@ -277,12 +282,12 @@ def build_assembly(base: JigModel) -> Assembly:
             bn = BlockName(strip_standard(name), "TREN", 1, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
-            linked.handle = ins.dxf.handle
+            linked.handle = handle
             asm.parts.append(linked)
             continue
         key = _transform_key(ins)
         hit = cache.get(key)
-        ix, iy = ins.dxf.insert.x, ins.dxf.insert.y
+        ix, iy, _ = ins.ocs().to_wcs(ins.dxf.insert)
         if hit is None:
             m = block_model(base, ins)
             if m.plate is None:
@@ -301,7 +306,7 @@ def build_assembly(base: JigModel) -> Assembly:
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
         asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
-                                 handle=ins.dxf.handle))
+                                 handle=handle))
 
     asm.read_issues = list(asm.issues)
     asm.source = base.path

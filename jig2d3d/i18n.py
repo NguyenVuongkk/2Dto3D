@@ -548,6 +548,7 @@ PATTERNS = [
     ("Hình chiếu đứng đã cũ so với bản vẽ ({names}): nên xuất lại và thay block.",
      "主视图已过期（{names}）：请重新导出并替换块。"),
     ("Chiều cao {n}/{m} linh kiện lấy theo hình chiếu đứng.", "{n}/{m} 个零件的高度按主视图。"),
+    ("Block cụm '{b}': tự mở lấy {n} linh kiện bên trong.", "组合块 '{b}'：已自动展开，读取其中 {n} 个零件。"),
     ("Vị trí từng đổi trong bảng lắp ghép không còn dùng ({names}): chỉnh trên hình chiếu đứng hoặc sửa tên block.",
      "以前在装配表中改过的位置已不再使用（{names}）：请在主视图中调整或修改块名称。"),
     ("Block '{b}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền (chỉnh trên hình chiếu đứng hoặc sửa tên block).",
