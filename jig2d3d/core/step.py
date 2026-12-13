@@ -1,6 +1,8 @@
 """Xuất STEP: dựng khối B-rep bằng OpenCascade (OCP), giữ cung tròn thật từ DXF."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from shapely.geometry.polygon import orient
@@ -351,26 +353,48 @@ def _chamfers(o, model: JigModel, shape):
     return shape, n_ok, n_fail
 
 
-def save_step(path: str, shape, name: str = "JIG"):
-    o = _occ()
-    Interface = o["Interface"]
-    _fn(Interface.Interface_Static, "SetCVal")("write.step.unit", "MM")
-    _fn(Interface.Interface_Static, "SetCVal")("write.step.product.name", name)
-    w = o["STEPControl"].STEPControl_Writer()
-    w.Transfer(shape, o["STEPControl"].STEPControl_AsIs)
-    st = w.Write(path)
-    if st != o["IFSelect"].IFSelect_RetDone:
-        raise RuntimeError("Ghi file STEP thất bại")
-
-
 def quantity_color(rgb):
     from OCP.Quantity import Quantity_Color, Quantity_TypeOfColor
     return Quantity_Color(*(v / 255 for v in rgb), Quantity_TypeOfColor.Quantity_TOC_sRGB)
 
 
+class StepNames:
+    """Tên chi tiết trong STEP ghi bằng OpenCascade.
+
+    Đưa thẳng tên tiếng Trung / Việt cho OpenCascade thì vỡ: str Python bị mã hoá UTF-8 hai lần, và tên
+    dài bị ngắt dòng ngay giữa 1 ký tự. Nên OpenCascade chỉ nhận tên giữ chỗ ASCII ngắn; ghi file xong
+    mới thay bằng tên thật mã hoá \\X2\\ (cùng kiểu với bộ ghi của step_mesh)."""
+
+    def __init__(self):
+        self._names: list[str] = []
+
+    def __call__(self, name: str):
+        from OCP.TCollection import TCollection_ExtendedString
+        self._names.append(name)
+        return TCollection_ExtendedString(f"__J{len(self._names) - 1}__")
+
+    def write(self, doc, path: str):
+        from OCP.STEPCAFControl import STEPCAFControl_Writer
+
+        from .step_mesh import _text
+        o = _occ()
+        w = STEPCAFControl_Writer()
+        w.Transfer(doc, o["STEPControl"].STEPControl_AsIs)
+        if w.Write(path) != o["IFSelect"].IFSelect_RetDone:
+            raise RuntimeError("Ghi file STEP thất bại")
+        with open(path, "rb") as fh:
+            data = fh.read()
+        data = re.sub(rb"__J(\d+)__", lambda m: _text(self._names[int(m[1])]).encode("ascii"), data)
+        with open(path, "wb") as fh:
+            fh.write(data)
+
+
+def save_step(path: str, shape, name: str = "JIG"):
+    save_step_colored(path, shape, name, None)
+
+
 def save_step_colored(path: str, shape, name: str, rgb):
-    """Ghi STEP 1 chi tiết kèm màu (XCAF) để phần mềm CAD mở ra đúng màu đã chọn."""
-    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    """Ghi STEP 1 chi tiết có tên (XCAF); có rgb thì kèm màu để phần mềm CAD mở ra đúng màu đã chọn."""
     from OCP.TCollection import TCollection_ExtendedString
     from OCP.TDataStd import TDataStd_Name
     from OCP.TDocStd import TDocStd_Document
@@ -382,13 +406,12 @@ def save_step_colored(path: str, shape, name: str, rgb):
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
     app.InitDocument(doc)
     label = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main()).AddShape(shape, False)
-    _fn(TDataStd_Name, "Set")(label, TCollection_ExtendedString(name))
-    colors = _fn(XCAFDoc_DocumentTool, "ColorTool")(doc.Main())
-    colors.SetColor(label, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
-    w = STEPCAFControl_Writer()
-    w.Transfer(doc, o["STEPControl"].STEPControl_AsIs)
-    if w.Write(path) != o["IFSelect"].IFSelect_RetDone:
-        raise RuntimeError("Ghi file STEP thất bại")
+    names = StepNames()
+    _fn(TDataStd_Name, "Set")(label, names(name))
+    if rgb:
+        colors = _fn(XCAFDoc_DocumentTool, "ColorTool")(doc.Main())
+        colors.SetColor(label, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
+    names.write(doc, path)
 
 
 def recolor_step(path: str, name: str, rgb):

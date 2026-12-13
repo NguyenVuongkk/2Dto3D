@@ -88,9 +88,8 @@ def test_assembly_step(tmp_path, monkeypatch, direct):
     lo, hi = box.CornerMin(), box.CornerMax()
     assert (hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()) == pytest.approx((80, 45, 10), abs=0.01)
     assert len(names) == 3 and len(set(names)) == 2
-    if direct:                      # đường OpenCascade làm vỡ chữ tiếng Việt / Trung
-        assert top == "Bộ 治具" and "Đế治具" in names
-        assert "COLOUR_RGB" in out.read_text(encoding="ascii")
+    assert top == "Bộ 治具" and "Đế治具" in names
+    assert "COLOUR_RGB" in out.read_text(encoding="ascii")
 
 
 def test_direct_writer_refuses_open_mesh(tmp_path):

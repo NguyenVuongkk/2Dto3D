@@ -570,10 +570,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
 
 def _write_named(path, items, name, _fn):
     from OCP.gp import gp_Trsf, gp_Vec
-    from OCP.IFSelect import IFSelect_RetDone
     from OCP.Interface import Interface_Static
-    from OCP.STEPCAFControl import STEPCAFControl_Writer
-    from OCP.STEPControl import STEPControl_AsIs
     from OCP.TCollection import TCollection_ExtendedString
     from OCP.TDataStd import TDataStd_Name
     from OCP.TDocStd import TDocStd_Document
@@ -581,15 +578,16 @@ def _write_named(path, items, name, _fn):
     from OCP.XCAFApp import XCAFApp_Application
     from OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool
 
-    from .step import quantity_color
+    from .step import StepNames, quantity_color
     _fn(Interface_Static, "SetCVal")("write.step.unit", "MM")
     app = _fn(XCAFApp_Application, "GetApplication")()
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
     app.InitDocument(doc)
     st = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main())
     colors = _fn(XCAFDoc_DocumentTool, "ColorTool")(doc.Main())
+    names = StepNames()
     top = st.NewShape()
-    _fn(TDataStd_Name, "Set")(top, TCollection_ExtendedString(name))
+    _fn(TDataStd_Name, "Set")(top, names(name))
     # linh kiện cùng khối + cùng tên dùng chung 1 PRODUCT với nhiều TopLoc_Location (nhỏ file, đúng BOM trong CAD)
     protos: dict[tuple, object] = {}
     for sh, (x0, y0, z0), nm, rgb in items:
@@ -597,7 +595,7 @@ def _write_named(path, items, name, _fn):
         lab = protos.get(pkey)
         if lab is None:
             lab = st.AddShape(sh, False)
-            _fn(TDataStd_Name, "Set")(lab, TCollection_ExtendedString(nm))
+            _fn(TDataStd_Name, "Set")(lab, names(nm))
             if rgb:
                 colors.SetColor(lab, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
             protos[pkey] = lab
@@ -605,7 +603,4 @@ def _write_named(path, items, name, _fn):
         tr.SetTranslation(gp_Vec(float(x0), float(y0), float(z0)))
         st.AddComponent(top, lab, TopLoc_Location(tr))
     st.UpdateAssemblies()
-    w = STEPCAFControl_Writer()
-    w.Transfer(doc, STEPControl_AsIs)
-    if w.Write(path) != IFSelect_RetDone:
-        raise RuntimeError("Ghi file STEP thất bại")
+    names.write(doc, path)
