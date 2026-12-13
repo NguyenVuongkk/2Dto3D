@@ -15,6 +15,7 @@ from shapely.ops import unary_union
 
 
 def _plane_groups(verts, tris):
+    """Nhóm các tam giác cùng nằm trên 1 mặt phẳng (cùng pháp tuyến)."""
     p = verts[tris]
     n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     ln = np.linalg.norm(n, axis=1)
@@ -22,64 +23,125 @@ def _plane_groups(verts, tris):
     n[keep] /= ln[keep, None]
     d = np.einsum("ij,ij->i", n, p[:, 0])
     key = np.round(np.column_stack([n * 1e4, d * 1e3])).astype(np.int64)
-    groups = defaultdict(list)
-    for i in np.nonzero(keep)[0]:
-        groups[tuple(key[i])].append(i)
-    return groups, n
+    idx = np.nonzero(keep)[0]
+    if not len(idx):
+        return [], n
+    _, inv = np.unique(key[idx], axis=0, return_inverse=True)
+    inv = inv.ravel()
+    order = np.argsort(inv, kind="stable")
+    cuts = np.nonzero(np.diff(inv[order]))[0] + 1
+    return np.split(idx[order], cuts), n
+
+
+def _boundary_loops(tri_list):
+    """Các vòng biên của một cụm tam giác (giữ chiều: vòng ngoài ngược kim đồng hồ, lỗ cùng chiều).
+    Biên tự chạm tại 1 đỉnh hoặc có tam giác chồng nhau -> None (để shapely xử lý)."""
+    half = set()
+    for a, b, c in tri_list:
+        half.add((a, b))
+        half.add((b, c))
+        half.add((c, a))
+    if len(half) != 3 * len(tri_list):
+        return None
+    nxt = {}
+    for a, b in half:
+        if (b, a) not in half:
+            if a in nxt:
+                return None
+            nxt[a] = b
+    loops = []
+    while nxt:
+        start, v = nxt.popitem()
+        loop = [start]
+        while v != start:
+            loop.append(v)
+            v = nxt.pop(v, None)
+            if v is None:
+                return None
+        loops.append(loop)
+    return loops
+
+
+def _group_faces(verts, loops, nrm):
+    """Xếp vòng biên trên cùng mặt phẳng thành các mặt [vòng ngoài, lỗ...]."""
+    if len(loops) == 1:
+        return [loops]
+    u = np.cross(nrm, [0, 0, 1] if abs(nrm[2]) < 0.9 else [1, 0, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(nrm, u)
+    flat = [np.column_stack([verts[l] @ u, verts[l] @ v]) for l in loops]
+    areas = [float((q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum()) / 2 for q in flat]
+    outers = sorted((i for i, a in enumerate(areas) if a > 0), key=lambda i: areas[i])
+    if not outers:
+        return None
+    faces = {i: [loops[i]] for i in outers}
+    polys = {i: Polygon(flat[i]) for i in outers} if len(outers) > 1 else {}
+    for j, a in enumerate(areas):
+        if a > 0:
+            continue
+        if len(outers) == 1:
+            faces[outers[0]].append(loops[j])
+            continue
+        hole = Polygon(flat[j]).representative_point()
+        home = next((i for i in outers if areas[i] > -a and polys[i].contains(hole)), None)
+        if home is None:
+            return None
+        faces[home].append(loops[j])
+    return list(faces.values())
+
+
+def _union_faces(verts, tris, idx, nrm):
+    """Gộp bằng shapely (chậm) cho các cụm có biên tự chạm."""
+    u = np.cross(nrm, [0, 0, 1] if abs(nrm[2]) < 0.9 else [1, 0, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(nrm, u)
+    lookup = {}
+    polys = []
+    for i in idx:
+        ring = []
+        for vi in tris[i]:
+            q = (round(float(verts[vi] @ u), 7), round(float(verts[vi] @ v), 7))
+            lookup[q] = int(vi)
+            ring.append(q)
+        polys.append(Polygon(ring))
+    merged = unary_union(polys)
+    geoms = [merged] if merged.geom_type == "Polygon" else list(getattr(merged, "geoms", []))
+    faces = []
+    for g in geoms:
+        if g.geom_type != "Polygon" or g.is_empty:
+            continue
+        g = orient(g, 1.0)     # ngoài ngược chiều kim đồng hồ (nhìn từ pháp tuyến), lỗ cùng chiều
+        loops = []
+        for ring in [g.exterior] + list(g.interiors):
+            ids = []
+            for c in list(ring.coords)[:-1]:
+                k = (round(c[0], 7), round(c[1], 7))
+                if k not in lookup:
+                    return None
+                ids.append(lookup[k])
+            loops.append(ids)
+        faces.append(loops)
+    return faces
 
 
 def _faces(verts, tris):
     """Trả về list mặt; mỗi mặt = [vòng ngoài, vòng lỗ...], mỗi vòng = list chỉ số đỉnh."""
     groups, normals = _plane_groups(verts, tris)
+    tl = tris.tolist()
     faces = []
-    for idx in groups.values():
+    for idx in groups:
         if len(idx) == 1:
-            faces.append([list(tris[idx[0]])])
+            faces.append([list(tl[idx[0]])])
             continue
         nrm = normals[idx[0]]
-        u = np.cross(nrm, [0, 0, 1] if abs(nrm[2]) < 0.9 else [1, 0, 0])
-        u /= np.linalg.norm(u)
-        v = np.cross(nrm, u)
-        lookup = {}
-        polys = []
-        for i in idx:
-            ring = []
-            for vi in tris[i]:
-                q = (round(float(verts[vi] @ u), 7), round(float(verts[vi] @ v), 7))
-                lookup[q] = vi
-                ring.append(q)
-            polys.append(Polygon(ring))
-        merged = unary_union(polys)
-        geoms = [merged] if merged.geom_type == "Polygon" else list(getattr(merged, "geoms", []))
-        group_faces = []
-        group_ok = True
-        for g in geoms:
-            if g.geom_type != "Polygon" or g.is_empty:
-                continue
-            g = orient(g, 1.0)     # ngoài ngược chiều kim đồng hồ (nhìn từ pháp tuyến), lỗ cùng chiều
-            loops = []
-            ok = True
-            for ring in [g.exterior] + list(g.interiors):
-                ids = []
-                for c in list(ring.coords)[:-1]:
-                    k = (round(c[0], 7), round(c[1], 7))
-                    if k not in lookup:
-                        ok = False
-                        break
-                    ids.append(lookup[k])
-                if not ok:
-                    break
-                loops.append(ids)
-            if ok:
-                group_faces.append(loops)
-            else:
-                group_ok = False
-                break
-        if group_ok and group_faces:
-            faces.extend(group_faces)
+        loops = _boundary_loops([tl[i] for i in idx])
+        group = _group_faces(verts, loops, nrm) if loops else None
+        if group is None:
+            group = _union_faces(verts, tris, idx, nrm)
+        if group:
+            faces.extend(group)
         else:   # không gộp được toàn bộ mặt phẳng -> giữ nguyên các tam giác, tránh trùng mặt
-            for i in idx:
-                faces.append([list(tris[i])])
+            faces.extend([list(tl[i])] for i in idx)
     return faces
 
 
@@ -123,6 +185,16 @@ def _signed_volume(verts, faces):
     return float(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) / 6.0
 
 
+def _closed(faces) -> bool:
+    """Vỏ kín: mỗi cạnh được đi đúng 1 lần mỗi chiều."""
+    half = defaultdict(int)
+    for f in faces:
+        for loop in f:
+            for a, b in zip(loop, loop[1:] + loop[:1]):
+                half[(a, b)] += 1
+    return all(n == 1 and half.get((b, a)) == 1 for (a, b), n in half.items())
+
+
 def _direct_shape(verts: np.ndarray, faces):
     """Dựng thẳng khối OpenCascade từ danh sách mặt, mỗi khối rời là 1 solid. Vỏ không kín (mỗi cạnh phải đi
     đúng 1 lần mỗi chiều), có lỗ rỗng kín bên trong hoặc dựng lỗi thì trả None."""
@@ -132,7 +204,6 @@ def _direct_shape(verts: np.ndarray, faces):
     from OCP.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid, TopoDS_Vertex, TopoDS_Wire
 
     planes, off = [], defaultdict(float)      # off: đỉnh lệch khỏi mặt phẳng bao nhiêu (lưới float32)
-    half = defaultdict(int)
     for f in faces:
         nrm = _loop_normal(verts, f[0])
         if nrm is None:
@@ -141,9 +212,7 @@ def _direct_shape(verts: np.ndarray, faces):
         for loop in f:
             for i, d in zip(loop, np.abs((verts[loop] - verts[f[0][0]]) @ nrm)):
                 off[i] = max(off[i], float(d))
-            for a, b in zip(loop, loop[1:] + loop[:1]):
-                half[(a, b)] += 1
-    if any(n != 1 or half.get((b, a)) != 1 for (a, b), n in half.items()):
+    if not _closed(faces):
         return None
     bodies = _bodies(faces)
     if len(bodies) > 1 and any(_signed_volume(verts, [faces[k] for k in g]) <= 0 for g in bodies):
@@ -229,97 +298,198 @@ def mesh_shape(verts: np.ndarray, tris: np.ndarray):
         return r.OneShape()
 
 
+def _text(s: str) -> str:
+    """Chuỗi trong file STEP: ký tự ngoài ASCII (tiếng Việt, tiếng Trung) mã hoá \\X2\\....\\X0\\."""
+    out, wide = [], []
+
+    def flush():
+        if wide:
+            out.append("\\X2\\" + "".join(wide).encode("utf-16-be").hex().upper() + "\\X0\\")
+            wide.clear()
+
+    for c in s:
+        if " " <= c <= "~":
+            flush()
+            out.append("''" if c == "'" else "\\\\" if c == "\\" else c)
+        else:
+            wide.append(c)
+    flush()
+    return "".join(out)
+
+
+class _StepFile:
+    """Gom các thực thể của 1 file STEP AP214 rồi ghi ra."""
+
+    def __init__(self):
+        self.lines: list[str] = []
+        self.n = 0
+        self.app = self.ent("APPLICATION_CONTEXT('automotive design')")
+        self.ent(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{self.app})")
+        ulen = self.ent("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
+        uang = self.ent("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
+        usol = self.ent("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
+        unc = self.ent(f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-05),#{ulen},'distance_accuracy_value','')")
+        self.gctx = self.ent(f"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))"
+                             f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{ulen},#{uang},#{usol}))REPRESENTATION_CONTEXT('',''))")
+        self.pctx = self.ent(f"PRODUCT_CONTEXT('',#{self.app},'mechanical')")
+        self.pdc = self.ent(f"PRODUCT_DEFINITION_CONTEXT('part definition',#{self.app},'design')")
+
+    def ent(self, txt: str) -> int:
+        self.n += 1
+        self.lines.append(f"#{self.n}={txt};")
+        return self.n
+
+    def product(self, name: str):
+        """(PRODUCT, PRODUCT_DEFINITION, PRODUCT_DEFINITION_SHAPE) của 1 chi tiết hoặc bộ lắp."""
+        t = _text(name)
+        prod = self.ent(f"PRODUCT('{t}','{t}','',(#{self.pctx}))")
+        pdf = self.ent(f"PRODUCT_DEFINITION_FORMATION('','',#{prod})")
+        pd = self.ent(f"PRODUCT_DEFINITION('design','',#{pdf},#{self.pdc})")
+        return prod, pd, self.ent(f"PRODUCT_DEFINITION_SHAPE('','',#{pd})")
+
+    def brep(self, verts, faces, name: str) -> int:
+        """1 khối đặc toàn mặt phẳng từ danh sách mặt."""
+        ent = self.ent
+        used = sorted({i for f in faces for loop in f for i in loop})
+        pid, vid = {}, {}
+        for i, (x, y, z) in zip(used, verts[used].tolist()):
+            pid[i] = ent(f"CARTESIAN_POINT('',({x:.6f},{y:.6f},{z:.6f}))")
+            vid[i] = ent(f"VERTEX_POINT('',#{pid[i]})")
+        edges = {}
+
+        def edge(i, j):
+            key = (i, j) if i < j else (j, i)
+            if key not in edges:
+                a_, b_ = key
+                dx, dy, dz = (verts[b_] - verts[a_]).tolist()
+                L = (dx * dx + dy * dy + dz * dz) ** 0.5 or 1e-9
+                dr = ent(f"DIRECTION('',({dx / L:.9f},{dy / L:.9f},{dz / L:.9f}))")
+                vec = ent(f"VECTOR('',#{dr},{L:.6f})")
+                ln = ent(f"LINE('',#{pid[a_]},#{vec})")
+                edges[key] = ent(f"EDGE_CURVE('',#{vid[a_]},#{vid[b_]},#{ln},.T.)")
+            return edges[key], ".T." if i == key[0] else ".F."
+
+        face_ids = []
+        for f in faces:
+            nrm = _loop_normal(verts, f[0])
+            if nrm is None:
+                continue
+            # chọn trục tham chiếu vuông góc pháp tuyến từ cạnh dài nhất, tránh vector 0 khi đỉnh trùng/thẳng hàng
+            ring = verts[f[0]]
+            cand = np.roll(ring, -1, axis=0) - ring
+            cand -= np.outer(cand @ nrm, nrm)
+            lens = np.einsum("ij,ij->i", cand, cand)
+            k = int(lens.argmax())
+            if lens[k] > 1e-18:
+                ref = cand[k] / lens[k] ** 0.5
+            else:
+                ref = np.cross(nrm, [0.0, 0.0, 1.0] if abs(nrm[2]) < 0.9 else [1.0, 0.0, 0.0])
+                ref /= np.linalg.norm(ref) or 1.0
+            nx, ny, nz = nrm.tolist()
+            rx, ry, rz = ref.tolist()
+            dn = ent(f"DIRECTION('',({nx:.9f},{ny:.9f},{nz:.9f}))")
+            du = ent(f"DIRECTION('',({rx:.9f},{ry:.9f},{rz:.9f}))")
+            pl = ent(f"PLANE('',#{ent(f'AXIS2_PLACEMENT_3D({chr(39)}{chr(39)},#{pid[f[0][0]]},#{dn},#{du})')})")
+            bounds = []
+            for j, loop in enumerate(f):
+                oes = []
+                for a_, b_ in zip(loop, loop[1:] + loop[:1]):
+                    e, sense = edge(a_, b_)
+                    oes.append(ent(f"ORIENTED_EDGE('',*,*,#{e},{sense})"))
+                el = ent("EDGE_LOOP('',(" + ",".join(f"#{x}" for x in oes) + "))")
+                kind = "FACE_OUTER_BOUND" if j == 0 else "FACE_BOUND"
+                bounds.append(ent(f"{kind}('',#{el},.T.)"))
+            face_ids.append(ent("ADVANCED_FACE('',(" + ",".join(f"#{b}" for b in bounds) + f"),#{pl},.T.)"))
+        shell = ent("CLOSED_SHELL('',(" + ",".join(f"#{fi}" for fi in face_ids) + "))")
+        return ent(f"MANIFOLD_SOLID_BREP('{_text(name)}',#{shell})")
+
+    def write(self, path: str, name: str):
+        now = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        head = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('jig2d3d mesh brep'),'2;1');",
+                f"FILE_NAME('{_text(name)}.step','{now}',(''),(''),'jig2d3d','jig2d3d','');",
+                "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", "ENDSEC;", "DATA;"]
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write("\n".join(head + self.lines + ["ENDSEC;", "END-ISO-10303-21;", ""]))
+
+
 def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "JIG"):
     import re
     import unicodedata
     name = unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode()
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", name) or "JIG"
     faces = _faces(verts, tris)
-    lines = []
-    k = [0]
+    f = _StepFile()
+    _, _, pds = f.product(name)
+    origin = f.ent("CARTESIAN_POINT('',(0.,0.,0.))")
+    ax = f.ent(f"AXIS2_PLACEMENT_3D('',#{origin},$,$)")
+    brep = f.brep(verts, faces, name)
+    rep = f.ent(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{brep},#{ax}),#{f.gctx})")
+    f.ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+    f.write(path, name)
+    return sum(1 for ln in f.lines if "=ADVANCED_FACE(" in ln)
 
-    def ent(txt):
-        k[0] += 1
-        lines.append(f"#{k[0]}={txt};")
-        return k[0]
 
-    ctx = ent("APPLICATION_CONTEXT('automotive design')")
-    ent(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{ctx})")
-    pctx = ent(f"PRODUCT_CONTEXT('',#{ctx},'mechanical')")
-    prod = ent(f"PRODUCT('{name}','{name}','',(#{pctx}))")
-    pdf = ent(f"PRODUCT_DEFINITION_FORMATION('','',#{prod})")
-    pdc = ent(f"PRODUCT_DEFINITION_CONTEXT('part definition',#{ctx},'design')")
-    pd = ent(f"PRODUCT_DEFINITION('design','',#{pdf},#{pdc})")
-    pds = ent(f"PRODUCT_DEFINITION_SHAPE('','',#{pd})")
-    ulen = ent("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
-    uang = ent("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
-    usol = ent("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
-    unc = ent(f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-05),#{ulen},'distance_accuracy_value','')")
-    gctx = ent(f"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))"
-               f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{ulen},#{uang},#{usol}))REPRESENTATION_CONTEXT('',''))")
-    o = ent("CARTESIAN_POINT('',(0.,0.,0.))")
-    ax = ent(f"AXIS2_PLACEMENT_3D('',#{o},$,$)")
+def save_step_assembly(path: str, parts, instances, name: str) -> bool:
+    """STEP lắp ráp toàn mặt phẳng, ghi thẳng không qua OpenCascade.
 
-    used = sorted({i for f in faces for loop in f for i in loop})
-    pid, vid = {}, {}
-    for i in used:
-        x, y, z = verts[i]
-        pid[i] = ent(f"CARTESIAN_POINT('',({x:.6f},{y:.6f},{z:.6f}))")
-        vid[i] = ent(f"VERTEX_POINT('',#{pid[i]})")
-    edges = {}
+    parts: [(verts, tris, tên, rgb|None)] – mỗi phần tử là 1 chi tiết; instances: [(chỉ số chi tiết, (x, y, z))].
+    Trả False (không ghi gì) nếu có lưới không ghi được thành khối đặc – khi đó đi đường OpenCascade."""
+    cache: dict[int, list | None] = {}
+    solids = []
+    for verts, tris, *_ in parts:
+        if id(verts) not in cache:
+            faces = [[[int(i) for i in loop] for loop in fc] for fc in _faces(verts, tris)]
+            ok = faces and all(_loop_normal(verts, fc[0]) is not None for fc in faces) and _closed(faces)
+            bodies = [[faces[k] for k in g] for g in _bodies(faces)] if ok else []
+            ok = ok and all(_signed_volume(verts, b) > 0 for b in bodies)     # âm = lỗ rỗng nằm kín
+            cache[id(verts)] = bodies if ok else None
+        if cache[id(verts)] is None:
+            return False
+        solids.append(cache[id(verts)])
 
-    def edge(i, j):
-        key = (i, j) if i < j else (j, i)
-        if key not in edges:
-            a_, b_ = key
-            d = verts[b_] - verts[a_]
-            L = float(np.linalg.norm(d)) or 1e-9
-            dr = ent(f"DIRECTION('',({d[0] / L:.9f},{d[1] / L:.9f},{d[2] / L:.9f}))")
-            vec = ent(f"VECTOR('',#{dr},{L:.6f})")
-            ln = ent(f"LINE('',#{pid[a_]},#{vec})")
-            edges[key] = ent(f"EDGE_CURVE('',#{vid[a_]},#{vid[b_]},#{ln},.T.)")
-        return edges[key], ".T." if (i, j) == key else ".F."
+    f = _StepFile()
+    ent = f.ent
+    dz = ent("DIRECTION('',(0.,0.,1.))")
+    dx = ent("DIRECTION('',(1.,0.,0.))")
 
-    face_ids = []
-    for f in faces:
-        nrm = _loop_normal(verts, f[0])
-        if nrm is None:
-            continue
-        # chọn trục tham chiếu vuông góc pháp tuyến từ cạnh dài nhất, tránh vector 0 khi đỉnh trùng/thẳng hàng
-        ring = f[0]
-        ref, best_len = None, 0.0
-        for a_, b_ in zip(ring, ring[1:] + ring[:1]):
-            cand = verts[b_] - verts[a_]
-            cand = cand - nrm * (cand @ nrm)
-            ln = float(np.linalg.norm(cand))
-            if ln > best_len:
-                best_len, ref = ln, cand
-        if ref is None or best_len < 1e-9:
-            ref = np.cross(nrm, [0.0, 0.0, 1.0] if abs(nrm[2]) < 0.9 else [1.0, 0.0, 0.0])
-            best_len = float(np.linalg.norm(ref)) or 1.0
-        ref = ref / best_len
-        dn = ent(f"DIRECTION('',({nrm[0]:.9f},{nrm[1]:.9f},{nrm[2]:.9f}))")
-        du = ent(f"DIRECTION('',({ref[0]:.9f},{ref[1]:.9f},{ref[2]:.9f}))")
-        pl = ent(f"PLANE('',#{ent(f'AXIS2_PLACEMENT_3D({chr(39)}{chr(39)},#{pid[f[0][0]]},#{dn},#{du})')})")
-        bounds = []
-        for j, loop in enumerate(f):
-            oes = []
-            for a_, b_ in zip(loop, loop[1:] + loop[:1]):
-                e, sense = edge(a_, b_)
-                oes.append(ent(f"ORIENTED_EDGE('',*,*,#{e},{sense})"))
-            el = ent("EDGE_LOOP('',(" + ",".join(f"#{x}" for x in oes) + "))")
-            kind = "FACE_OUTER_BOUND" if j == 0 else "FACE_BOUND"
-            bounds.append(ent(f"{kind}('',#{el},.T.)"))
-        face_ids.append(ent("ADVANCED_FACE('',(" + ",".join(f"#{b}" for b in bounds) + f"),#{pl},.T.)"))
-    shell = ent("CLOSED_SHELL('',(" + ",".join(f"#{fi}" for fi in face_ids) + "))")
-    brep = ent(f"MANIFOLD_SOLID_BREP('{name}',#{shell})")
-    rep = ent(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{brep},#{ax}),#{gctx})")
-    ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+    def axis(x, y, z):
+        p = ent(f"CARTESIAN_POINT('',({x:.6f},{y:.6f},{z:.6f}))")
+        return ent(f"AXIS2_PLACEMENT_3D('',#{p},#{dz},#{dx})")
 
-    now = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    head = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('jig2d3d mesh brep'),'2;1');",
-            f"FILE_NAME('{name}.step','{now}',(''),(''),'jig2d3d','jig2d3d','');",
-            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", "ENDSEC;", "DATA;"]
-    with open(path, "w", encoding="ascii") as fh:
-        fh.write("\n".join(head + lines + ["ENDSEC;", "END-ISO-10303-21;", ""]))
-    return len(face_ids)
+    top_prod, top_pd, top_pds = f.product(name)
+    origin = axis(0.0, 0.0, 0.0)
+    places = [axis(*(float(v) for v in xyz)) for _, xyz in instances]
+    top_rep = ent("SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *places]) + f"),#{f.gctx})")
+    ent(f"SHAPE_DEFINITION_REPRESENTATION(#{top_pds},#{top_rep})")
+
+    products, styled, made = [top_prod], [], []
+    for (verts, _, nm, rgb), bodies in zip(parts, solids):
+        prod, pd, pds = f.product(nm)
+        products.append(prod)
+        breps = [f.brep(verts, b, nm) for b in bodies]
+        rep = ent("ADVANCED_BREP_SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *breps])
+                  + f"),#{f.gctx})")
+        ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+        made.append((pd, rep, nm))
+        if rgb:
+            r, g, b = (v / 255 for v in rgb)
+            col = ent(f"COLOUR_RGB('',{r:.9f},{g:.9f},{b:.9f})")
+            area = ent(f"FILL_AREA_STYLE('',(#{ent(f'FILL_AREA_STYLE_COLOUR({chr(39)}{chr(39)},#{col})')}))")
+            side = ent(f"SURFACE_SIDE_STYLE('',(#{ent(f'SURFACE_STYLE_FILL_AREA(#{area})')}))")
+            psa = ent(f"PRESENTATION_STYLE_ASSIGNMENT((#{ent(f'SURFACE_STYLE_USAGE(.BOTH.,#{side})')}))")
+            styled += [ent(f"STYLED_ITEM('color',(#{psa}),#{brep})") for brep in breps]
+
+    for k, ((i, _), place) in enumerate(zip(instances, places), 1):
+        pd, rep, nm = made[i]
+        tr = ent(f"ITEM_DEFINED_TRANSFORMATION('','',#{origin},#{place})")
+        rel = ent(f"(REPRESENTATION_RELATIONSHIP('','',#{rep},#{top_rep})"
+                  f"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{tr})SHAPE_REPRESENTATION_RELATIONSHIP())")
+        use = ent(f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{k}','{_text(nm)}','',#{top_pd},#{pd},$)")
+        pds = ent(f"PRODUCT_DEFINITION_SHAPE('Placement','',#{use})")
+        ent(f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rel},#{pds})")
+    ent("PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(" + ",".join(f"#{p}" for p in products) + "))")
+    if styled:
+        ent("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',("
+            + ",".join(f"#{x}" for x in styled) + f"),#{f.gctx})")
+    f.write(path, name)
+    return True

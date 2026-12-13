@@ -521,22 +521,35 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
     Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
-    from .step_mesh import mesh_shape
+    from .step_mesh import mesh_shape, save_step_assembly
     asm = asm.only_shown()
+    meshes: dict[int, tuple] = {}
+    for p in asm.parts:     # dao vát V chỉ có trong khối lưới
+        if p.shape is None and id(p.model) not in meshes and p.model.layers_of("VTOOL"):
+            v, t, _ = build_solid(p.model, coarse=0.05)
+            meshes[id(p.model)] = (v, t)
+
+    # mọi linh kiện đều là lưới (chỉ mặt phẳng) -> ghi thẳng file, nhanh hơn nhiều lần
+    if asm.parts and all(p.shape is None and id(p.model) in meshes for p in asm.parts):
+        protos, keys, instances = [], {}, []
+        for p in asm.parts:
+            key = (id(p.model), p.name, part_rgb(p.color))
+            if key not in keys:
+                keys[key] = len(protos)
+                protos.append((*meshes[id(p.model)], p.name, part_rgb(p.color)))
+            instances.append((keys[key], (p.x0, p.y0, p.z0)))
+        if save_step_assembly(path, protos, instances, name):
+            return sum(mesh_volume(*meshes[id(p.model)]) for p in asm.parts)
+
     cache: dict[int, object] = {}
     items = []   # (base_shape, (x0, y0, z0), part_name)
-    faceted = True      # mọi khối đều từ lưới (chỉ có mặt phẳng)
     for p in asm.parts:
         shape = p.shape
         if shape is None:
             if id(p.model) not in cache:
-                if p.model.layers_of("VTOOL"):          # dao vát V chỉ có trong khối lưới
-                    v, t, _ = build_solid(p.model, coarse=0.05)
-                    cache[id(p.model)] = mesh_shape(v, t)
-                else:
-                    cache[id(p.model)] = build_step_shape(p.model)
+                cache[id(p.model)] = (mesh_shape(*meshes[id(p.model)]) if id(p.model) in meshes
+                                      else build_step_shape(p.model))
             shape = cache[id(p.model)]
-        faceted = faceted and p.shape is None and bool(p.model.layers_of("VTOOL"))
         items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
     from OCP.BRep import BRep_Builder
     from OCP.TopoDS import TopoDS_Compound
@@ -547,7 +560,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
         bb.Add(comp, _shifted(sh, x0, y0, z0))
     vol = shape_volume(comp)
     try:
-        _write_named(path, items, name, _fn, faceted)
+        _write_named(path, items, name, _fn)
     except Exception:
         import traceback
         traceback.print_exc()
@@ -555,7 +568,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     return vol
 
 
-def _write_named(path, items, name, _fn, faceted=False):
+def _write_named(path, items, name, _fn):
     from OCP.gp import gp_Trsf, gp_Vec
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.Interface import Interface_Static
@@ -593,14 +606,6 @@ def _write_named(path, items, name, _fn, faceted=False):
         st.AddComponent(top, lab, TopLoc_Location(tr))
     st.UpdateAssemblies()
     w = STEPCAFControl_Writer()
-    # Mặt phẳng không cần ghi thêm đường cong 2D trên mặt (pcurve): file nhỏ còn ~40%, ghi nhanh hơn.
-    # Đặt sau khi tạo writer (lúc đó tham số mới tồn tại) và trả lại ngay vì đây là cài đặt chung.
-    if faceted:
-        _fn(Interface_Static, "SetIVal")("write.surfacecurve.mode", 0)
-    try:
-        w.Transfer(doc, STEPControl_AsIs)
-    finally:
-        if faceted:
-            _fn(Interface_Static, "SetIVal")("write.surfacecurve.mode", 1)
+    w.Transfer(doc, STEPControl_AsIs)
     if w.Write(path) != IFSelect_RetDone:
         raise RuntimeError("Ghi file STEP thất bại")
