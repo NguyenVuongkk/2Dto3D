@@ -522,12 +522,15 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
     from .step_mesh import mesh_shape, save_step_assembly
+    from .step_surfaces import arc_centers
     asm = asm.only_shown()
     meshes: dict[int, tuple] = {}
+    centers: dict[int, np.ndarray] = {}
     for p in asm.parts:     # dao vát V chỉ có trong khối lưới
         if p.shape is None and id(p.model) not in meshes and p.model.layers_of("VTOOL"):
             v, t, _ = build_solid(p.model, coarse=0.05)
             meshes[id(p.model)] = (v, t)
+            centers[id(p.model)] = arc_centers(p.model)
 
     # mọi linh kiện đều là lưới (chỉ mặt phẳng) -> ghi thẳng file, nhanh hơn nhiều lần
     if asm.parts and all(p.shape is None and id(p.model) in meshes for p in asm.parts):
@@ -536,7 +539,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
             key = (id(p.model), p.name, part_rgb(p.color))
             if key not in keys:
                 keys[key] = len(protos)
-                protos.append((*meshes[id(p.model)], p.name, part_rgb(p.color)))
+                protos.append((*meshes[id(p.model)], p.name, part_rgb(p.color), centers[id(p.model)]))
             instances.append((keys[key], (p.x0, p.y0, p.z0)))
         if save_step_assembly(path, protos, instances, name):
             return sum(mesh_volume(*meshes[id(p.model)]) for p in asm.parts)

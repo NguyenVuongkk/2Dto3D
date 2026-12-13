@@ -3,13 +3,108 @@ from __future__ import annotations
 
 import numpy as np
 from manifold3d import CrossSection, Manifold, OpType
+from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.polygon import orient
 
 from .materials import DENSITY_MAP
 from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, path_rule
 from .rules import LayerRule
+from .step_surfaces import _circumcenter
 
 EPS = 0.02
+
+
+def _circles(model: JigModel) -> list[tuple]:
+    """(tâm x, tâm y, bán kính) của mọi cung / đường tròn gốc trong bản vẽ."""
+    out = set()
+    for shapes in model.shapes.values():
+        for sh in shapes:
+            for sg in sh.segs or []:
+                if sg[0] == "C":
+                    out.add((round(float(sg[1][0]), 4), round(float(sg[1][1]), 4), round(float(sg[2]), 4)))
+                elif sg[0] == "A":
+                    c = _circumcenter(*sg[1:4])
+                    if c is not None:
+                        r = np.hypot(sg[1][0] - c[0], sg[1][1] - c[1])
+                        out.add((round(float(c[0]), 4), round(float(c[1]), 4), round(float(r), 4)))
+    return sorted(out)
+
+
+def _resample(pts: np.ndarray, circles, tol: float) -> np.ndarray | None:
+    """Lấy lại điểm trên các cung theo góc chuẩn (cùng đường tròn thì cùng bộ điểm), sai số dây cung <= tol.
+    Tường hốc, đường vát, đường dao nhờ vậy khớp đỉnh nhau, mặt vát ra đúng mặt côn.
+    Trả None nếu đường không có cung nào."""
+    n = len(pts) - 1
+    if n < 2:
+        return None
+    closed = np.allclose(pts[0], pts[-1])
+    owner = np.full(n, -1)
+    c = np.asarray(circles, float).reshape(-1, 3)
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    near = np.nonzero(((c[:, :2] + c[:, 2:] >= lo - 0.01) & (c[:, :2] - c[:, 2:] <= hi + 0.01)).all(axis=1))[0]
+    if not len(near):
+        return None
+    dist = np.hypot(pts[:, 0] - c[near, 0, None], pts[:, 1] - c[near, 1, None])      # (đường tròn, điểm)
+    hits = np.abs(dist - c[near, 2, None]) < 4e-3
+    for row in np.nonzero(hits.sum(axis=1) >= 3)[0]:
+        j, on = near[row], hits[row]
+        rel = pts - c[j, :2]
+        ang = np.arctan2(rel[:, 1], rel[:, 0])
+        step = (np.diff(ang) + np.pi) % (2 * np.pi) - np.pi
+        owner[(owner < 0) & on[:-1] & on[1:] & (np.abs(step) < np.radians(40)) & (np.abs(step) > 1e-9)] = j
+    if (owner < 0).all():
+        return None
+    if closed:                                    # bắt đầu ở chỗ đổi cung để không cắt đôi 1 cung
+        cut = np.nonzero(owner != np.roll(owner, 1))[0]
+        if len(cut):
+            pts = np.vstack([pts[cut[0]:-1], pts[:cut[0] + 1]])
+            owner = np.roll(owner, -cut[0])
+    out, i = [], 0
+    while i < n:
+        j = owner[i]
+        k = i + 1
+        while k < n and owner[k] == j:
+            k += 1
+        if j < 0 or k - i < 2:
+            out.extend(pts[i:k])
+        else:
+            cx, cy, r = circles[j]
+            rel = pts[i:k + 1] - (cx, cy)
+            ang = np.unwrap(np.arctan2(rel[:, 1], rel[:, 0]))
+            m = 4 * max(3, int(np.ceil(np.pi / (4 * np.arccos(max(0.0, 1 - tol / r))))))    # điểm / vòng
+            d = 2 * np.pi / m
+            lo, hi = sorted((ang[0], ang[-1]))
+            full = closed and i == 0 and k == n and abs(hi - lo - 2 * np.pi) < 1e-3
+            marks = [t * d for t in range(int(np.floor(lo / d)), int(np.ceil(hi / d)) + 1)
+                     if full or lo + d / 4 < t * d < hi - d / 4]
+            if full:
+                marks = [t * d for t in range(m)]
+            if ang[-1] < ang[0]:
+                marks.reverse()
+            if not full:
+                out.append(pts[i])
+            out.extend(np.array([cx + r * np.cos(a), cy + r * np.sin(a)]) for a in marks)
+        i = k
+    out.append(out[0] if closed else pts[-1])
+    return np.array(out)
+
+
+def _coarsen(geom, coarse: float, circles):
+    """Làm thô cung tròn để giảm số mặt; có cung gốc thì lấy điểm theo góc chuẩn."""
+    polys = []
+    for p in _polys(geom):
+        rings, hit = [], False
+        for ring in [p.exterior, *p.interiors]:
+            c = np.array(ring.coords)
+            q = _resample(c, circles, coarse)
+            hit = hit or q is not None
+            rings.append(c if q is None else q)
+        if not hit:
+            polys.append(p.simplify(coarse, preserve_topology=True))
+            continue
+        new = Polygon(rings[0], rings[1:])
+        polys.append(new if new.is_valid else p)
+    return MultiPolygon([p for p in polys if p.geom_type == "Polygon"])
 
 
 def _cross_section(geom) -> CrossSection:
@@ -21,18 +116,18 @@ def _cross_section(geom) -> CrossSection:
     return CrossSection(contours) if contours else CrossSection()
 
 
-def _prism(geom, z0, z1, coarse: float = 0.0) -> Manifold:
+def _prism(geom, z0, z1, coarse: float = 0.0, circles=()) -> Manifold:
     if z1 <= z0:
         return Manifold()
     if coarse > 0:
-        geom = geom.simplify(coarse, preserve_topology=True)
+        geom = _coarsen(geom, coarse, circles)
     cs = _cross_section(geom)
     if cs.is_empty():
         return Manifold()
     return Manifold.extrude(cs, z1 - z0).translate((0, 0, z0))
 
 
-def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float):
+def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float, circles=()):
     c = rule.chamfer or 0
     if c <= 0:
         return []
@@ -49,6 +144,8 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float)
     d = EPS
     # tam giác cắt (n, z): ngoài mép, phía trên mặt -> vát 45°
     prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
+    if circles and (swept := _mitred_sweep(pts, normals, circles, prof)) is not None:
+        return swept
     out = []
     for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
         if n is None:
@@ -77,6 +174,52 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float)
     return out
 
 
+def _mitred_sweep(pts, normals, circles, prof):
+    """Dải vát liền mạch: 2 đoạn kề nhau dùng chung đúng 1 tiết diện ở đỉnh, nên không có nêm chồng / khe vụn.
+    Trên cung, tiết diện đặt theo phương bán kính -> mọi đỉnh nằm đúng trên mặt côn (dùng khi xuất STEP).
+    Trả None nếu có góc quá nhọn (dùng cách quạt pháp tuyến)."""
+    n = len(normals)
+    closed = len(pts) > 2 and np.allclose(pts[0], pts[-1])
+    nv = n if closed else n + 1
+
+    c = np.asarray(circles, float).reshape(-1, 3)
+
+    def radial(p, around):
+        """Phương bán kính tại đỉnh p của cung chứa 1 trong các đoạn kề, cùng phía với pháp tuyến đoạn."""
+        for i in around:
+            a, b = pts[i], pts[i + 1]
+            on = ((np.abs(np.hypot(*(a - c[:, :2]).T) - c[:, 2]) < 4e-3)
+                  & (np.abs(np.hypot(*(b - c[:, :2]).T) - c[:, 2]) < 4e-3)
+                  & (np.linalg.norm(b - a) < 2 * c[:, 2] * np.sin(np.radians(20))))
+            if on.any():
+                j = int(on.argmax())
+                v = (p - c[j, :2]) / c[j, 2]
+                return v if v @ normals[i] > 0 else -v
+        return None
+
+    offs = []
+    for v in range(nv):
+        around = [i for i in ((v - 1) % n if closed else v - 1, v) if 0 <= i < n and normals[i] is not None]
+        if not around:
+            offs.append(None)
+            continue
+        m = radial(pts[v], around)
+        if m is None:
+            n1, n2 = normals[around[0]], normals[around[-1]]
+            dot = float(n1 @ n2)
+            if dot < -0.5:
+                return None
+            m = (n1 + n2) / (1 + dot) if len(around) == 2 else n1
+        offs.append(m)
+    out = []
+    for i in range(n):
+        if normals[i] is None:
+            continue
+        cloud = [(*(pts[v] + offs[v % nv] * s), z) for v in (i, i + 1) for s, z in prof]
+        out.append(Manifold.hull_points(np.array(cloud)))
+    return out
+
+
 def tool_cone_params(rule: LayerRule, T: float):
     """(z mũi dao, hướng mở (+1 lên / -1 xuống), chiều cao nón, bán kính đáy nón)."""
     d = rule.depth
@@ -88,7 +231,7 @@ def tool_cone_params(rule: LayerRule, T: float):
     return T - d, 1.0, h, R
 
 
-def _tool_sweeps(model: JigModel, T: float, segs: int = 32, tol: float = 0.02):
+def _tool_sweeps(model: JigModel, T: float, segs: int = 32, tol: float = 0.02, circles=()):
     """Khối vật liệu bị dao vát lấy đi: nón quét dọc đường tâm dao."""
     from shapely.geometry import LineString
     out = []
@@ -100,7 +243,9 @@ def _tool_sweeps(model: JigModel, T: float, segs: int = 32, tol: float = 0.02):
         cone = Manifold.cylinder(h, 0.0 if up > 0 else R, R if up > 0 else 0.0, segs)
         z0 = zt if up > 0 else zt - h
         for pts, _ in model.tool_paths.get(n, []):
-            q = np.array(LineString(pts).simplify(tol).coords)
+            q = _resample(np.asarray(pts, float), circles, tol) if circles else None
+            if q is None:
+                q = np.array(LineString(pts).simplify(tol).coords)
             cones = [cone.translate((float(x), float(y), z0)) for x, y in q]
             hulls = [Manifold.batch_hull([a, b]) for a, b in zip(cones[:-1], cones[1:])] or cones
             out.append(Manifold.batch_boolean(hulls, OpType.Add))
@@ -117,7 +262,14 @@ def _build_solid(model: JigModel, coarse: float):
     T = model.thickness
     if not T or T <= 0:
         raise ValueError("Chiều dày phôi phải lớn hơn 0.")
-    plate = _prism(model.plate, 0, T, coarse)
+    circles = _circles(model) if coarse > 0 else []
+    prism = lambda g, z0, z1: _prism(g, z0, z1, coarse, circles)  # noqa: E731
+
+    def path(pts):                                  # đường vát lấy điểm trùng với tường hốc
+        q = _resample(np.asarray(pts, float), circles, coarse) if circles else None
+        return pts if q is None else q
+
+    plate = prism(model.plate, 0, T)
     cuts = []
     for side in ("F", "B"):
         for n in model.layers_of(side):
@@ -126,16 +278,16 @@ def _build_solid(model: JigModel, coarse: float):
             d = model.rule(n).depth or 0
             if d <= 0:
                 continue
-            c = (_prism(model.regions[n], T - d, T + 1, coarse) if side == "F"
-                 else _prism(model.regions[n], -1, d, coarse))
+            c = (prism(model.regions[n], T - d, T + 1) if side == "F"
+                 else prism(model.regions[n], -1, d))
             for dm, m, j in model.steps.get(n, []):   # bậc nông nằm trong: giữ lại phần dưới độ sâu nông
                 sh = model.step_shell(m, j)
-                c = c - (_prism(sh, T - d - 1, T - dm, coarse) if side == "F"
-                         else _prism(sh, dm, d + 1, coarse))
+                c = c - (prism(sh, T - d - 1, T - dm) if side == "F"
+                         else prism(sh, dm, d + 1))
             cuts.append(c)
     for n in model.layers_of("THR"):
         if n in model.regions:
-            cuts.append(_prism(model.regions[n], -1, T + 1, coarse))
+            cuts.append(prism(model.regions[n], -1, T + 1))
     if cuts:
         plate = plate - Manifold.batch_boolean(cuts, OpType.Add)
 
@@ -143,15 +295,15 @@ def _build_solid(model: JigModel, coarse: float):
     for n in model.layers_of("VAT"):
         r = model.rule(n)
         for pts in model.open_paths.get(n, []):
-            chams += _chamfer_solids(model, pts, r, T)
+            chams += _chamfer_solids(model, path(pts), r, T, circles)
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
             continue
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
-            chams += _chamfer_solids(model, np.array(p.exterior.coords), rr, T)
-    chams += _tool_sweeps(model, T, 24 if coarse else 32, max(coarse, 0.02))
+            chams += _chamfer_solids(model, path(np.array(p.exterior.coords)), rr, T, circles)
+    chams += _tool_sweeps(model, T, 24 if coarse else 32, max(coarse, 0.02), circles)
     if chams:
         plate = plate - Manifold.batch_boolean(chams, OpType.Add)
 

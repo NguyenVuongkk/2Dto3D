@@ -300,8 +300,9 @@ def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", co
     """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V)."""
     if mode == "mesh":
         from .step_mesh import save_step_mesh
+        from .step_surfaces import arc_centers
         v, t, _ = build_solid(pm, coarse=0.05)
-        save_step_mesh(path, v, t, name)
+        save_step_mesh(path, v, t, name, centers=arc_centers(pm))
         if part_rgb(color):
             from .step import recolor_step
             recolor_step(path, name, part_rgb(color))

@@ -1448,9 +1448,10 @@ class _StepJob(QtCore.QThread):
         if self.mode == "mesh":
             try:
                 from ..core.step_mesh import save_step_mesh
+                from ..core.step_surfaces import arc_centers
                 v, t, _ = build_solid(self.model, coarse=0.05)
                 name = os.path.splitext(os.path.basename(self.path))[0]
-                nf = save_step_mesh(self.path, v, t, name)
+                nf = save_step_mesh(self.path, v, t, name, centers=arc_centers(self.model))
                 vol = mesh_volume(v, t)
                 mb = os.path.getsize(self.path) / 1e6
                 self.done.emit(True, tr("Đã lưu STEP (đầy đủ vát V): {p}\n{nf} mặt, {mb} MB, thể tích {v} cm³",

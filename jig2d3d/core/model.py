@@ -118,12 +118,22 @@ def _entity_shapes(e, layer_override: str | None = None):
 
 def _native_segs(e, closed=True):
     """Đoạn thẳng / cung tròn gốc của nét kín: ('L', p0, p1), ('A', p0, pmid, p1), ('C', tâm, r)."""
+    ext = e.dxf.get("extrusion", (0, 0, 1))
+    if abs(abs(ext[2]) - 1) > 1e-9:
+        return None
+    segs = _ocs_segs(e, closed)
+    # đối tượng lật gương (extrusion -Z): toạ độ riêng của nó có trục X ngược; LINE thì luôn theo toạ độ thật
+    if segs is None or ext[2] > 0 or e.dxftype() == "LINE":
+        return segs
+    flip = lambda p: (-p[0], p[1])  # noqa: E731
+    return [("C", flip(s[1]), s[2]) if s[0] == "C" else (s[0], *map(flip, s[1:])) for s in segs]
+
+
+def _ocs_segs(e, closed):
+    """Như `_native_segs` nhưng theo toạ độ riêng (OCS) của đối tượng."""
     from ezdxf.math import bulge_to_arc
     t = e.dxftype()
     try:
-        ext = e.dxf.get("extrusion", (0, 0, 1))
-        if abs(ext[2] - 1) > 1e-9:
-            return None
         if t == "CIRCLE":
             c = e.dxf.center
             return [("C", (c.x, c.y), float(e.dxf.radius))]
