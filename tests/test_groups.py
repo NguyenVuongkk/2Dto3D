@@ -104,29 +104,3 @@ def test_front_view_heights_work_with_groups(tmp_path):
     assert any("4/4 linh kiện lấy theo hình chiếu đứng" in i.message for i in a.issues), [i.message for i in a.issues]
     heights = sorted(round(p.z0, 3) for p in a.parts if p.block == "A02_Tren1_0")
     assert heights == [5, 5, 9]
-
-
-def test_merged_cluster_exports_as_one_body(tmp_path):
-    from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_Reader
-
-    from jig2d3d.core.assembly import save_assembly_step, save_positions
-
-    def read(asm, name):
-        out = tmp_path / name
-        volume = save_assembly_step(asm, str(out))
-        r = STEPControl_Reader()
-        assert r.ReadFile(str(out)) == IFSelect_RetDone
-        r.TransferRoots()
-        return volume, out.read_text(errors="ignore")
-
-    asm = _build(tmp_path, _grouped())
-    assert asm.clusters == {"HE_THONG": 4} and not asm.merged
-    loose_vol, loose = read(asm, "roi.step")
-    asm.merged = {"HE_THONG"}
-    merged_vol, merged = read(asm, "gop.step")
-    assert "A02" in loose
-    assert "HE_THONG" in merged and "HE_THONG" not in loose and "A02" not in merged
-    assert abs(merged_vol - loose_vol) < loose_vol * 1e-3 + 1
-    save_positions(asm)
-    assert _build(tmp_path, _grouped()).merged == {"HE_THONG"}

@@ -105,7 +105,6 @@ class AsmPart:
     shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
     handle: str = ""                     # handle của block chèn trong bản vẽ
     view_z: float | None = None          # đáy linh kiện theo hình chiếu đứng (so với đáy BASE), None = theo tên
-    cluster: str = ""                    # tên block cụm ngoài cùng chứa linh kiện, rỗng = không nằm trong cụm
 
     @property
     def mass_g(self) -> float:
@@ -136,16 +135,6 @@ class Assembly:
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
     sets: int = 1                                             # số bộ jig cần sản xuất
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
-    merged: set[str] = field(default_factory=set)             # cụm ghép thành 1 khối trong STEP lắp ráp
-
-    @property
-    def clusters(self) -> dict[str, int]:
-        """Các cụm trong bản vẽ: tên block cụm -> số linh kiện bên trong (cộng mọi lần chèn)."""
-        out: dict[str, int] = {}
-        for p in self.parts:
-            if p.cluster:
-                out[p.cluster] = out.get(p.cluster, 0) + 1
-        return out
 
     @property
     def errors(self):
@@ -285,10 +274,8 @@ def build_assembly(base: JigModel) -> Assembly:
     inserts, groups = expand(base.doc, base.asm_inserts, lambda n: parse_block_name(n) is not None)
     for name, n in groups:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
-    outer = {i.dxf.handle: i.dxf.name for i in base.asm_inserts}
     for ins, handle in inserts:
         name = ins.dxf.name
-        cluster = outer.get(handle.split(".")[0], "") if "." in handle else ""
         bn = parse_block_name(name)
         if bn is None:
             add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
@@ -296,7 +283,7 @@ def build_assembly(base: JigModel) -> Assembly:
             bn = BlockName(strip_standard(name), "TREN", 1, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
-            linked.handle, linked.cluster = handle, cluster
+            linked.handle = handle
             asm.parts.append(linked)
             continue
         key = _transform_key(ins)
@@ -320,7 +307,7 @@ def build_assembly(base: JigModel) -> Assembly:
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
         asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
-                                 handle=handle, cluster=cluster))
+                                 handle=handle))
 
     asm.read_issues = list(asm.issues)
     asm.source = base.path
@@ -472,8 +459,6 @@ def save_positions(asm: Assembly):
             data[key] = entry
     if asm.sort:
         data["_sort"] = [*asm.sort, 3]           # 3: bảng không còn cột Vị trí / Cấp / Khe
-    if asm.merged:
-        data["_merge"] = sorted(asm.merged)
     if asm.sets != 1:
         data["_sets"] = asm.sets
     if asm.extra:
@@ -508,7 +493,6 @@ def load_positions(asm: Assembly):
                 col = col - 3 if col >= 7 else None
             asm.sort = None if col is None else (col, bool(down))
         asm.sets = max(1, int(data.get("_sets", 1)))
-        asm.merged = {str(n) for n in data.get("_merge", [])} & set(asm.clusters)
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
         for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
@@ -584,14 +568,13 @@ def _sort_issues(asm: Assembly):
 
 # ------------------------------------------------------------------------------ STEP
 def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
-    """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng);
-    cụm người dùng chọn ghép (asm.merged) thì cả cụm là 1 chi tiết mang tên block cụm. Trả về thể tích (mm³)."""
+    """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
+    Trả về thể tích (mm³)."""
     from .step import _fn, build_step_shape, save_step, shape_volume
     from .step_mesh import mesh_shape
     asm = asm.only_shown()
     cache: dict[int, object] = {}
-    items = []   # (base_shape, (x0, y0, z0), part_name, màu)
-    bodies: dict[str, list] = {}    # lần chèn cụm cần ghép -> [(linh kiện, khối đã đặt đúng chỗ)]
+    items = []   # (base_shape, (x0, y0, z0), part_name)
     for p in asm.parts:
         shape = p.shape
         if shape is None:
@@ -602,16 +585,14 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
                 else:
                     cache[id(p.model)] = build_step_shape(p.model)
             shape = cache[id(p.model)]
-        if p.cluster in asm.merged:
-            bodies.setdefault(p.handle.split(".")[0], []).append((p, _shifted(shape, p.x0, p.y0, p.z0)))
-        else:
-            items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
-    for members in bodies.values():
-        # gom nguyên các thân vào 1 chi tiết, không hợp khối (Fuse): bộ vài chục linh kiện hợp hàng phút không xong
-        colors = {p.color for p, _ in members}
-        items.append((_compound([s for _, s in members]), (0.0, 0.0, 0.0), members[0][0].cluster,
-                      part_rgb(colors.pop() if len(colors) == 1 else "")))
-    comp = _compound([_shifted(sh, x0, y0, z0) for sh, (x0, y0, z0), *_ in items])
+        items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+    comp = TopoDS_Compound()
+    bb = BRep_Builder()
+    bb.MakeCompound(comp)
+    for sh, (x0, y0, z0), *_ in items:
+        bb.Add(comp, _shifted(sh, x0, y0, z0))
     vol = shape_volume(comp)
     try:
         _write_named(path, items, name, _fn)
@@ -620,17 +601,6 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
         traceback.print_exc()
         save_step(path, comp, name)      # không có tên từng chi tiết nhưng vẫn đúng vị trí
     return vol
-
-
-def _compound(shapes):
-    from OCP.BRep import BRep_Builder
-    from OCP.TopoDS import TopoDS_Compound
-    comp = TopoDS_Compound()
-    bb = BRep_Builder()
-    bb.MakeCompound(comp)
-    for s in shapes:
-        bb.Add(comp, s)
-    return comp
 
 
 def _write_named(path, items, name, _fn):

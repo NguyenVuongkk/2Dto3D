@@ -252,10 +252,6 @@ ZH = {
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
     "SL tổng": "总数量", "SL/bộ": "每套数量", "Trọng lượng/bộ": "每套重量", "Tổng số lượng": "总数量",
     "Số bộ jig cần sản xuất:": "治具生产套数：", "Số bộ sản xuất: {n}": "生产套数：{n}",
-    "Ghép cụm thành 1 khối (STEP lắp ráp)": "组件合并为一个实体（装配STEP）", "Tất cả các cụm": "全部组件",
-    "{name} ({n} linh kiện)": "{name}（{n} 个零件）",
-    "Tích: cả cụm là 1 chi tiết (gồm nhiều thân, không hàn dính). Bỏ tích: mỗi linh kiện 1 chi tiết. Màn hình 3D, bảng vật tư và PDF không đổi.":
-        "勾选：整个组件为一个零件（含多个实体，不熔合）。不勾选：每个零件单独输出。三维视图、物料表和PDF不变。",
     "Bộ lắp ráp:": "装配组：",
     "Bản vẽ có {n} linh kiện và {s} bộ lắp ghép (mỗi khung 'lapghep' 1 bộ).\nBạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?":
         "图纸中有 {n} 个零件和 {s} 个装配组（每个 'lapghep' 框一组）。\n是否批量导出3D（含装配）？",
