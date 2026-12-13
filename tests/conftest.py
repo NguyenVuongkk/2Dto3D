@@ -1,4 +1,6 @@
 """Cô lập cấu hình người dùng: không test nào được đọc/ghi `~/.jig2d3d/vat_lieu.json` thật."""
+import os
+
 import pytest
 
 from jig2d3d.core import materials as mt
@@ -11,3 +13,21 @@ def _isolated_materials(tmp_path_factory):
         yield
     finally:
         mt.set_materials_path(None)
+
+
+@pytest.fixture(autouse=True)
+def _no_3d_render_on_ci(monkeypatch):
+    """Máy build của GitHub không có card đồ hoạ: dựng ảnh 3D làm sập cả pytest (access violation).
+    Ở đó thay bằng ảnh giả; phần còn lại (dàn trang PDF, hộp thoại) vẫn được kiểm."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    import numpy as np
+    import pyvista as pv
+
+    def blank(self, *args, **kwargs):
+        w, h = self.window_size
+        img = np.zeros((h, w, 3), np.uint8)
+        img[h // 4:-h // 4, w // 4:-w // 4, 0] = 1            # 1 khối giữa ảnh (mã linh kiện đầu) để còn cắt được hình
+        return img
+
+    monkeypatch.setattr(pv.Plotter, "screenshot", blank)
