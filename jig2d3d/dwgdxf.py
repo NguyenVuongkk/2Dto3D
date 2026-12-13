@@ -46,7 +46,7 @@ FOLDER_SUFFIX = " DXF"
 VERSIONS = ["R12", "2000", "2004", "2007", "2010", "2013", "2018"]
 # File gốc phải vắng mặt chừng này giây mới coi là đã xóa (AutoCAD lúc lưu có đổi tên tạm).
 DELETE_DELAY_SECONDS = 5
-SCAN_SECONDS = 1.5
+SCAN_SECONDS = 0.5
 TIMEOUT_SECONDS = 300
 
 
