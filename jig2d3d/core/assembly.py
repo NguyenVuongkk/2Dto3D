@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import datetime
 import json
 import os
 import re
@@ -127,6 +128,8 @@ class Assembly:
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
     sets: int = 1                                             # số bộ jig cần sản xuất
+    ordered: str = ""                                         # ngày khách đặt đơn 'YYYY-MM-DD', '' = chưa điền
+    delivery: str = ""                                        # ngày giao hàng, cùng dạng
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
 
     @property
@@ -407,7 +410,7 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vị trí khác tên block, vật liệu đã chọn, số bộ và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu vị trí khác tên block, vật liệu đã chọn, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
@@ -425,6 +428,8 @@ def save_positions(asm: Assembly):
         data["_sort"] = [*asm.sort, 2]           # 2: bảng đã có cột 'SL tổng'
     if asm.sets != 1:
         data["_sets"] = asm.sets
+    if asm.ordered or asm.delivery:
+        data["_order"] = {"ordered": asm.ordered, "delivery": asm.delivery}
     if asm.extra:
         data["_extra"] = extra_to_json(asm)
     path = positions_path(asm)
@@ -449,6 +454,12 @@ def load_positions(asm: Assembly):
                 col += 1
             asm.sort = (col, bool(down))
         asm.sets = max(1, int(data.get("_sets", 1)))
+        dates = data.get("_order", {})
+        for attr in ("ordered", "delivery"):
+            value = str(dates.get(attr, ""))
+            if value:
+                datetime.date.fromisoformat(value)         # sai dạng -> ValueError (file hỏng)
+                setattr(asm, attr, value)
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
         for block in missing:
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))

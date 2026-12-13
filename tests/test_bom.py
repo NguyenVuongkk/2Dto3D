@@ -110,19 +110,15 @@ def test_pdf_with_three_tables(tmp_path):
     assert data.startswith(b"%PDF") and len(re.findall(rb"/Type\s*/Page[^s]", data)) == 1
 
 
-def test_long_sections_repeat_their_header_on_each_page():
+def test_long_sections_stay_on_one_page():
     from PySide6 import QtGui
-    from jig2d3d.ui.asm_pdf import COLUMNS, Section, layout_table, table_pages, text_px
+    from jig2d3d.ui.asm_pdf import M, Section, choose_page
     _app()
     import os
     dev = QtGui.QPdfWriter(os.devnull)
     dev.setResolution(254)
     row = ["1", "KTD1-01", "A", "250", "165", "5", "Nhôm", "1", "10", "400 g"]
-    table = layout_table(dev, text_px(dev), COLUMNS, [Section("LINH KIỆN GIA CÔNG", [row] * 40),
-                                                     Section("BẢNG PHỤ", [row] * 40, True)], 2830)
-    pages = table_pages(table, 1960)
-    data = [r for r in range(len(table.cells)) if not table.bold[r]]
-    assert len(pages) > 1 and [r for pg in pages for r in pg if not table.bold[r]] == data
-    for pg in pages:
-        first = next(r for r in pg if not table.bold[r])
-        assert set(table.heads[first]) <= set(pg)
+    sections = [Section("LINH KIỆN GIA CÔNG", [row] * 40), Section("BẢNG PHỤ", [row] * 40, True)]
+    page = choose_page(dev, (1000, 800), sections, ("BẢN VẼ", [], []), lambda px: (300, 300, 90, 4))
+    assert page.table.height * page.table_scale <= page.size[1] - 2 * M - page.area.height()
+    assert len(page.table.cells) == 84                        # 2 tiêu đề bảng + 2 dòng cột + 80 dòng

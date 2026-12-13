@@ -156,14 +156,17 @@ phóng bằng chuột) với:
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
-- nút **Xuất bản vẽ lắp ráp PDF**: khổ A4, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
+- nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
-  nhau gộp 1 dòng. Phần mềm **tự chọn khổ dọc hay ngang** và chỗ đặt bảng (dưới hình / bên phải) sao cho hình 3D
-  to nhất; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị cắt. Thường là 1 trang; bảng quá dài làm
-  hình bé đi nhiều thì bảng chuyển sang trang sau. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;
+  nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
+  cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
+  càng nhỏ. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;
+- **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
+  (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
+  sớm hơn ngày đặt thì có cảnh báo;
 - tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở** (hỗ trợ cả khe âm khi lắp lọt vào hốc hoặc chốt thụt), **vật liệu** từng linh
   kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Bấm vào dòng lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
   lên trên tấm nền). Phần vị trí và vật liệu đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
