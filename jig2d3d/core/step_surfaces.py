@@ -18,6 +18,7 @@ import numpy as np
 TOL_Z = 2e-3          # mm – coi là cùng cao độ
 TOL_ON = 4e-3         # mm – đỉnh nằm trên mặt trụ
 TOL_CONE = 0.05       # mm – vát theo cung dựng bằng nhiều mặt phẳng ghép mí nên đỉnh lệch mặt côn chút ít
+SAG = 0.06            # mm – điểm giao của mép hốc với dây cung lọt vào trong đường tròn tối đa chừng này
 SLOPES = (1.0, float(np.tan(np.radians(30))), float(np.tan(np.radians(60))))     # dao vát 90°, 60°, 120°
 TOL_CHORD = 0.01      # mm – tâm nằm trên trung trực dây cung
 MAX_SPAN = 65.0       # độ – 1 mảnh phẳng của cung không rộng hơn thế
@@ -101,12 +102,15 @@ def _wrap(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
-def _on(verts, loop, c, k, r0):
-    """Mọi đỉnh của mảnh nằm trên mặt tròn xoay, và mảnh không rộng quá 1 đoạn cung."""
+def _on(verts, loop, c, k, r0, sag=0.0):
+    """Mọi đỉnh của mảnh nằm trên mặt tròn xoay, và mảnh không rộng quá 1 đoạn cung.
+    sag: cho phép đỉnh mặt trụ lọt vào trong đường tròn (điểm cắt giữa dây cung)."""
     p = verts[loop]
     rel = p[:, :2] - c
     d = np.hypot(rel[:, 0], rel[:, 1])
-    if np.abs(d - r0 - k * p[:, 2]).max() > (TOL_ON if k == 0 else TOL_CONE):
+    dev = d - r0 - k * p[:, 2]
+    tol = TOL_ON if k == 0 else TOL_CONE
+    if dev.max() > tol or dev.min() < -(tol + (sag if k == 0 else 0.0)):
         return False
     ang = np.degrees(np.arctan2(rel[d > APEX, 1], rel[d > APEX, 0]))
     if not len(ang):
@@ -190,10 +194,80 @@ def _group_facets(verts, faces, normals, centers, edge_owner):
         loop = faces[i][0]
         for a, b in zip(loop, loop[1:] + loop[:1]):
             j = edge_owner.get((b, a))
-            if j in allowed and j not in facet and _on(verts, faces[j][0], centers[h], k, r0):
+            if j in allowed and j not in facet and _on(verts, faces[j][0], centers[h], k, r0, SAG):
                 facet[j] = s
                 todo.append(j)
     return facet, surfs
+
+
+def _snap_cuts(verts, faces, normals, centers, facet, surfs):
+    """Đỉnh mặt trụ do mép hốc cắt ngang dây cung (lọt vào trong đường tròn) được đưa ra đúng đường tròn,
+    trượt dọc theo thành hốc nên thành hốc vẫn phẳng. Chỉ đẩy điểm thuộc đúng 1 đường tròn và nằm trên
+    thành thẳng (giao 2 cung mà đẩy ra 1 bên thì hỏng biên bên kia). Trả về toạ độ đỉnh mới."""
+    cut = {}
+    for i, s in facet.items():
+        h, k, r0 = surfs[s][:3]
+        if k:
+            continue
+        for v in faces[i][0]:
+            if r0 - np.hypot(*(verts[v][:2] - centers[h])) > TOL_ON:
+                cut[tuple(np.round(verts[v][:2], 4))] = (centers[h], r0)
+    if not cut:
+        return verts
+    same = defaultdict(list)                    # (x, y) -> mọi đỉnh ở mọi cao độ
+    for v, q in enumerate(np.round(verts[:, :2], 4)):
+        key = tuple(q)
+        if key in cut:
+            same[key].append(v)
+    walls = defaultdict(list)
+    for i, f in enumerate(faces):
+        if i not in facet and abs(normals[i][2]) < 1e-3:
+            for loop in f:
+                for v in loop:
+                    key = tuple(np.round(verts[v][:2], 4))
+                    if key in cut:
+                        walls[key].append(normals[i][:2])
+    circles = defaultdict(set)
+    for i, s in facet.items():
+        h, _, r0 = surfs[s][:3]
+        for v in faces[i][0]:
+            key = tuple(np.round(verts[v][:2], 4))
+            if key in cut:
+                circles[key].add((h, round(float(r0), 2)))
+    out = verts.copy()
+    for key, (c, r) in cut.items():
+        ids = same[key]
+        w = verts[ids[0]][:2] - c
+        ns = walls.get(key)
+        if len(circles[key]) != 1 or not ns or any(abs(ns[0][0] * n[1] - ns[0][1] * n[0]) > 1e-3 for n in ns):
+            continue
+        t = np.array([-ns[0][1], ns[0][0]])
+        b = float(w @ t)
+        disc = b * b - (float(w @ w) - r * r)
+        if disc >= 0:
+            step = min((-b + disc ** 0.5, -b - disc ** 0.5), key=abs)
+            if abs(step) < 0.5:
+                out[ids, :2] = verts[ids[0]][:2] + step * t
+    return out
+
+
+def _connected(ids, owner_edge):
+    """Chia 1 tập mảnh thành các mảng liền cạnh."""
+    left, out = set(ids), []
+    while left:
+        todo = [left.pop()]
+        group = []
+        while todo:
+            i = todo.pop()
+            group.append(i)
+            for loop in owner_edge["loops"][i]:
+                for a, b in zip(loop, loop[1:] + loop[:1]):
+                    j = owner_edge["edge"].get((b, a))
+                    if j in left:
+                        left.remove(j)
+                        todo.append(j)
+        out.append(group)
+    return out
 
 
 def _walk(half):
@@ -228,6 +302,7 @@ class _Comp:
         self.facets, self.center = facets, center
         _, self.k, self.r0, self.outward, _ = surf
         self.loops, self.rings, self.apex, self.patch = [], [], None, False
+        self.surf, self.halved = surf, False
 
 
 def _components(verts, faces, facet, surfs, centers, owner):
@@ -312,7 +387,18 @@ def _components(verts, faces, facet, surfs, centers, owner):
                             bad.add(id(c))
         if not bad:
             return comps
-        comps = [c for c in comps if id(c) not in bad]
+        # mảng không ghi được nguyên khối (miệng nhiều bậc…): thử chia 2 nửa 0–180° / 180–360°, rồi mới bỏ
+        kept = [c for c in comps if id(c) not in bad]
+        for c in comps:
+            if id(c) not in bad or c.halved:
+                continue
+            upper = [i for i in c.facets if verts[faces[i][0], 1].mean() > c.center[1]]
+            for half in (upper, [i for i in c.facets if i not in set(upper)]):
+                for g in _connected(half, owner):
+                    part = _Comp(g, c.surf, c.center)
+                    part.halved = True
+                    kept.append(part)
+        comps = kept
 
 
 def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
@@ -325,6 +411,8 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
             for a, b in zip(loop, loop[1:] + loop[:1]):
                 owner["edge"][(a, b)] = i
     facet, surfs = _group_facets(verts, faces, normals, centers, owner["edge"])
+    owner["loops"] = faces
+    verts = _snap_cuts(verts, faces, normals, centers, facet, surfs)
     comps = _components(verts, faces, facet, surfs, centers, owner) if facet else []
 
     points = verts.tolist()

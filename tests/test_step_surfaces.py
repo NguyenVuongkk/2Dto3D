@@ -96,3 +96,34 @@ def test_chamfer_along_arc(tmp_path):
     _, ok, kinds = _export(tmp_path, fill)
     assert ok and kinds["Cone"] == 1 and kinds["Cylinder"] == 1
     assert sum(kinds.values()) <= 12
+
+
+@pytest.mark.parametrize("x", [10.0, 8.3, 11.7])
+def test_hole_cut_by_shallow_pocket(tmp_path, x):
+    """Lỗ bị mép hốc nông cắt ngang (miệng lỗ 2 cao độ): thành lỗ vẫn là mặt trụ, không còn mảnh phẳng."""
+    def fill(b):
+        b.add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True, dxfattribs={"layer": "PHOI 5"})
+        b.add_lwpolyline([(10, 5), (30, 5), (30, 25), (10, 25)], close=True, dxfattribs={"layer": "F1"})
+        b.add_circle((x, 15), 4, dxfattribs={"layer": "THR"})
+
+    vol, ok, kinds = _export(tmp_path, fill)
+    assert ok and kinds["Cylinder"] == 2
+    assert kinds["Plane"] == 4 + 5 + 3          # hông phôi, thành hốc (lỗ cắt đôi 1 thành), đáy, mặt, đáy hốc
+    # phần lỗ nằm trong hốc thì hốc đã lấy mất 1 mm trên cùng
+    d = 10 - x
+    inside = 16 * math.acos(d / 4) - d * math.sqrt(16 - d * d)
+    assert vol == pytest.approx(40 * 30 * 5 - 20 * 20 * 1 - math.pi * 16 * 5 + inside, abs=0.05)
+
+
+@pytest.mark.parametrize("x, y", [(11.0, 6.0), (10.3, 7.4), (12.2, 5.1)])
+def test_hole_cut_by_pocket_corner(tmp_path, x, y):
+    """Lỗ cắt ngay góc bo của hốc (2 cung giao nhau): khối vẫn phải hợp lệ."""
+    def fill(b):
+        b.add_lwpolyline([(0, 0), (40, 0), (40, 30), (0, 30)], close=True, dxfattribs={"layer": "PHOI 5"})
+        k = math.tan(math.radians(22.5))
+        b.add_lwpolyline([(12, 5, 0), (28, 5, k), (30, 7, 0), (30, 23, k), (28, 25, 0), (12, 25, k),
+                          (10, 23, 0), (10, 7, k)], format="xyb", close=True, dxfattribs={"layer": "F1"})
+        b.add_circle((x, y), 3, dxfattribs={"layer": "THR"})
+
+    _, ok, kinds = _export(tmp_path, fill)
+    assert ok and kinds["Cylinder"] >= 5
