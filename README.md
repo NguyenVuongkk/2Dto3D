@@ -224,7 +224,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
 | | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90 sau 1.0`… đều được | |
-| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15), kiểm tra chữ nằm trên vùng phay | Chữ / nét |
+| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15; chữ Trung dùng font bigfont của CAD như `fangsongII.shx`, `gbcbig.shx` thì khắc theo nét đơn, giữ cỡ như trên CAD và cùng đường đáy với chữ Latin), kiểm tra chữ nằm trên vùng phay. Font bigfont được tìm cạnh bản vẽ, trong `~/.jig2d3d/fonts`, `Documents/FontCAD` và thư mục `Fonts` của AutoCAD | Chữ / nét |
 | Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
 

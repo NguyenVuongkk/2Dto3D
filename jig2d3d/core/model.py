@@ -1,6 +1,7 @@
 """Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
 from __future__ import annotations
 
+import os
 import traceback
 
 from collections import deque
@@ -14,6 +15,8 @@ from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
+from .bigfont import find_bigfont
+from .cad_text import cjk_text_paths, has_cjk
 from .naming_config import is_frame_block
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
 
@@ -317,7 +320,7 @@ class JigModel:
         self.layers: dict[str, LayerInfo] = {}
         self.shapes: dict[str, list[Shape]] = {}
         self._laser_entities: list | None = None    # block_model: danh sách TEXT/MTEXT riêng của block
-        self._laser_cache: dict[str, list[np.ndarray]] = {}
+        self._laser_cache: dict[str, tuple] = {}
         self._read()
         if overrides:
             self.overrides = {k: v for k, v in overrides.items() if k in self.layers}
@@ -424,10 +427,10 @@ class JigModel:
         self.polys: dict[str, list[Polygon]] = {}
         self.segs: dict[str, list] = {}           # đoạn gốc tương ứng từng polygon (hoặc None)
         self.plate_segs = None
-        self.open_paths: dict[str, list[np.ndarray]] = {}   # VAT, LASER
+        self.open_paths: dict[str, tuple] = {}   # VAT, LASER
         self._rim: dict[str, bool] = {}
         self._bands: dict[str, list] = {}
-        self._laser_cache: dict[str, list[np.ndarray]] = {}
+        self._laser_cache: dict[str, tuple] = {}
         self.open_lines: list = []   # [(layer, LineString)] nét hở
         self.steps: dict[str, list] = {}
         add = self.issues.append
@@ -975,7 +978,8 @@ class JigModel:
 
     def laser_paths(self, layer: str) -> list[np.ndarray]:
         """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""
-        return [s.pts for s in self.shapes.get(layer, [])] + [v for group in self._laser_texts(layer) for v in group]
+        groups, strokes, _ = self._laser_texts(layer)
+        return [s.pts for s in self.shapes.get(layer, [])] + [v for group in groups for v in group] + strokes
 
     def _text_entities(self, layer: str) -> list:
         """TEXT/MTEXT của 1 layer: chữ rời và chữ nằm trong block (trừ block của bộ lắp ghép)."""
@@ -1001,18 +1005,36 @@ class JigModel:
         walk(self.doc.modelspace(), None, 0)
         return out
 
-    def _laser_texts(self, layer: str) -> list[list[np.ndarray]]:
-        """Đường bao chữ, mỗi TEXT/MTEXT một nhóm (để biết nét nào là lỗ của chữ 'O', 'A'…)."""
+    def _bigfont(self, entity):
+        """Font chữ Trung (bigfont) của kiểu chữ, None nếu kiểu chữ không dùng hoặc không tìm thấy."""
+        try:
+            name = self.doc.styles.get(entity.dxf.get("style", "Standard")).dxf.get("bigfont", "")
+        except Exception:
+            return None
+        folder = os.path.dirname(self.doc.filename or "")
+        return find_bigfont(name, [folder] if folder else [])
+
+    def _laser_texts(self, layer: str) -> tuple[list[list[np.ndarray]], list[np.ndarray], set]:
+        """(đường bao chữ theo nhóm – để biết nét nào là lỗ của chữ 'O', 'A'…, nét đơn, chữ thiếu font)."""
         if not hasattr(self, "_laser_cache"):
             self._laser_cache = {}
         if layer in self._laser_cache:
             return self._laser_cache[layer]
         out: list[list[np.ndarray]] = []
+        strokes: list[np.ndarray] = []
+        missing: set = set()
         try:
             from ezdxf.addons import MTextExplode, text2path
             tmp_blocks = []
             try:
                 for idx, e in enumerate(self._text_entities(layer)):
+                    plain = e.plain_text()
+                    if has_cjk(plain):
+                        o, s, m = cjk_text_paths(self.doc, e, self._bigfont(e))
+                        out += [g for g in o if g]
+                        strokes += s
+                        missing |= m
+                        continue
                     texts = [e]
                     if e.dxftype() == "MTEXT":
                         tmp_name = f"JIG_TMP_{id(self)}_{idx}_{e.dxf.get('handle', '0')}"
@@ -1038,8 +1060,8 @@ class JigModel:
                         self.doc.blocks.delete_block(tmp_name, safe=False)
         except Exception:
             traceback.print_exc()
-        self._laser_cache[layer] = out
-        return out
+        self._laser_cache[layer] = (out, strokes, missing)
+        return self._laser_cache[layer]
 
     def engrave_region(self, side: str = "F"):
         """Vùng bị laser khắc chìm trên mặt F / B: ruột chữ (chẵn-lẻ) và rãnh theo các nét vẽ."""
@@ -1048,7 +1070,9 @@ class JigModel:
             if (self.rule(n).side or "F") != side:
                 continue
             lines = [s.pts for s in self.shapes.get(n, [])]
-            for group in self._laser_texts(n):
+            groups, strokes, _ = self._laser_texts(n)
+            lines += strokes                        # font chữ Trung: nét đơn, không tô đặc
+            for group in groups:
                 fill = Polygon()
                 for v in group:
                     if len(v) >= 4 and np.linalg.norm(v[0] - v[-1]) < 0.01:
@@ -1064,6 +1088,11 @@ class JigModel:
         return unary_union([p for p in _polys(region) if p.area > 1e-3])
 
     def _check_laser(self):
+        for n in self.layers_of("LASER"):
+            missing = self._laser_texts(n)[2]
+            if missing:
+                self.issues.append(Issue("warning", f"Layer '{n}': thiếu font, không khắc được chữ "
+                                                    f"'{''.join(sorted(missing))}'.", n))
         cut = [self.regions[n] for n in self.layers_of("F", "THR") if n in self.regions]
         if not cut:
             return

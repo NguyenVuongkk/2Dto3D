@@ -593,6 +593,7 @@ PATTERNS = [
     ("Không vát được {n} nhóm cạnh", "有 {n} 组边无法倒角"),
     ("Lỗi phép {c}", "布尔运算 {c} 出错"),
     ("Nét/chữ laser nằm trên vùng phay ({n}): {c} nét.", "激光线条/文字位于铣削区域上（{n}）：{c} 条。"),
+    ("Layer '{n}': thiếu font, không khắc được chữ '{c}'.", "图层 '{n}'：缺少字体，无法雕刻文字 '{c}'。"),
 ]
 
 _SIDE = {"mặt trước": "正面", "mặt sau": "背面"}
