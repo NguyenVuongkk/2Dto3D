@@ -74,7 +74,7 @@ def _line(text: str, latin_face, cap: float, cjk_height: float, big: BigFont | N
             if glyph:
                 k = cjk_height / big.height
                 strokes += [np.array([(px * k + x, py * k) for px, py in s]) for s in glyph]
-                x += big.width * k
+                x += big.advance(char) * k
                 continue
             found = _ttf_glyph(char, cjk_height, latin_face)
             if found:

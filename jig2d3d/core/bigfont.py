@@ -40,12 +40,21 @@ class BigFont:
         # font mở rộng: cao, 0, kiểu, rộng; font thường: trên, dưới, kiểu
         self.height = info[0] if info else 1
         self.width = info[3] if len(info) >= 5 and info[1] == 0 else self.height
-        self._cache: dict[int, list] = {}
+        self._cache: dict[int, tuple] = {}      # mã -> (các nét, bước sang chữ sau)
         ys = [y for c in _REF_CHARS for s in self.strokes(c) or [] for _, y in s]
         self.ref = (min(ys), max(ys)) if ys else (0.0, float(self.height))
 
     def strokes(self, char: str) -> list[list[tuple[float, float]]] | None:
         """Các nét của 1 chữ, gốc ở điểm bắt đầu chữ. None nếu font không có chữ này."""
+        found = self._glyph(char)
+        return found[0] if found else None
+
+    def advance(self, char: str) -> float:
+        """Khoảng cách tới chữ sau: điểm bút dừng lại sau khi vẽ (thường rộng hơn ô chữ)."""
+        found = self._glyph(char)
+        return found[1] if found and found[1] > 0 else float(self.width)
+
+    def _glyph(self, char: str) -> tuple[list, float] | None:
         for enc in ENCODING:
             try:
                 raw = char.encode(enc)
@@ -57,8 +66,8 @@ class BigFont:
                 if code in self._shapes:
                     if code not in self._cache:
                         out: list = []
-                        self._run(code, 0.0, 0.0, 1.0, 1.0, out, 0)
-                        self._cache[code] = [s for s in out if len(s) > 1]
+                        end_x, _ = self._run(code, 0.0, 0.0, 1.0, 1.0, out, 0)
+                        self._cache[code] = ([s for s in out if len(s) > 1], end_x)
                     return self._cache[code]
         return None
 

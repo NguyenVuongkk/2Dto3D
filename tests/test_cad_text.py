@@ -12,8 +12,8 @@ SIZE = 128
 
 
 def bigfont_bytes(chars="国全") -> bytes:
-    """Font bigfont tối thiểu: mỗi chữ là 1 hình vuông 100x100 trong ô 128."""
-    square = b"\0" + bytes([2, 8, 10, 10, 1, 8, 100, 0, 8, 0, 100, 8, 156, 0, 8, 0, 156, 2, 8, 118, 246, 0])
+    """Font bigfont tối thiểu: mỗi chữ là 1 hình vuông 100x100 trong ô 128, bước 148."""
+    square = b"\0" + bytes([2, 8, 10, 10, 1, 8, 100, 0, 8, 0, 100, 8, 156, 0, 8, 0, 156, 2, 8, 118, 246, 8, 20, 0, 0])
     shapes = {0: b"test\0" + bytes([SIZE, 0, 2, SIZE, 0])}
     for c in chars:
         raw = c.encode("gbk")
@@ -48,6 +48,7 @@ def test_bigfont_strokes():
     assert f.ref == (10, 110)
     (square,) = f.strokes("全")
     assert square[0] == square[-1] == (10, 10)
+    assert f.advance("全") == 148
     assert f.strokes("A") is None
 
 
@@ -66,6 +67,8 @@ def test_chinese_keeps_cad_size_on_latin_baseline(tmp_path, add_text, cjk_height
         assert s[:, 1].max() == pytest.approx(baseline + cjk_height * 110 / SIZE, abs=0.02)
         assert s[:, 0].min() > latin[:, 0].max() + 1      # còn dấu cách giữa Latin và chữ Trung
     assert latin[:, 1].min() == pytest.approx(baseline, abs=0.15)
+    step = strokes[1][:, 0].min() - strokes[0][:, 0].min()
+    assert step == pytest.approx(cjk_height * 148 / SIZE, abs=0.02)
     assert model.engrave_region("F").area > 0
 
 
