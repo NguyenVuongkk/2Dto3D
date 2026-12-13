@@ -17,6 +17,7 @@ from shapely.ops import unary_union
 
 from .bigfont import find_bigfont
 from .cad_text import cjk_text_paths, has_cjk
+from . import ignored
 from .naming_config import is_frame_block
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
 
@@ -72,6 +73,9 @@ def _to_xy(vs) -> np.ndarray:
     return np.array([(v.x, v.y) for v in vs], dtype=float)
 
 
+VIEW_PREFIX = "HC_"      # block hình chiếu đứng do phần mềm xuất (core/asm_views.py)
+
+
 def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
     """INSERT của block có tên 'lapghep' / 'xuatbanve' (người dùng đặt cả khung thành 1 block)."""
     if e.dxftype() != "INSERT":
@@ -81,9 +85,45 @@ def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
     return parse_layer(e.dxf.name).kind == kind
 
 
+def _nested_views(doc) -> list:
+    """Block hình chiếu nằm trong block khác (người dùng gom cụm), đã đổi sang toạ độ bản vẽ."""
+    holds: dict[str, bool] = {}
+
+    def has_view(name: str, depth: int) -> bool:
+        if name not in holds:
+            holds[name] = False                    # chặn block tự chứa chính nó
+            holds[name] = depth < 8 and any(
+                e.dxftype() == "INSERT" and (e.dxf.name.upper().startswith(VIEW_PREFIX)
+                                             or has_view(e.dxf.name, depth + 1))
+                for e in doc.blocks.get(name) or ())
+        return holds[name]
+
+    out: list = []
+
+    def walk(ins, depth: int):
+        if not has_view(ins.dxf.name, depth):
+            return
+        try:
+            children = [e for e in ins.virtual_entities() if e.dxftype() == "INSERT"]
+        except Exception:
+            return
+        for c in children:
+            if c.dxf.name.upper().startswith(VIEW_PREFIX):
+                out.append(c)
+            elif depth < 8:
+                walk(c, depth + 1)
+
+    for e in doc.modelspace().query("INSERT"):
+        if not e.dxf.name.upper().startswith(VIEW_PREFIX):
+            walk(e, 0)
+    return out
+
+
 def _entity_shapes(e, layer_override: str | None = None):
     t = e.dxftype()
     if t == "INSERT":
+        if e.dxf.name.upper().startswith(VIEW_PREFIX):
+            return                 # hình chiếu nằm trong block cụm: không phải nét gia công
         try:
             ves = list(e.virtual_entities())
         except Exception:        # block tham chiếu thiếu định nghĩa / không biến đổi được: bỏ qua
@@ -341,7 +381,12 @@ class JigModel:
     def _read(self):
         doc = self.doc
         totals: dict[str, int] = {}
-        per = [(e, list(_entity_shapes(e))) for e in doc.modelspace()]
+        # block hình chiếu chỉ để đọc chiều cao: không phải linh kiện, không phải nét gia công
+        top = [e for e in doc.modelspace()
+               if e.dxftype() == "INSERT" and e.dxf.name.upper().startswith(VIEW_PREFIX)]
+        views = {e.dxf.handle for e in top}
+        self.view_inserts = top + _nested_views(doc)        # kể cả block hình chiếu đã gom vào block cụm
+        per = [(e, list(_entity_shapes(e))) for e in doc.modelspace() if e.dxf.handle not in views]
         # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)
         export_ins = [e for e, _ in per if _is_frame_insert(e, "XUAT")]
         marks = [s for e, ss in per
@@ -391,7 +436,9 @@ class JigModel:
             chosen = [f for f in self.asm_frames if self.in_export(f)]
             self.asm_skipped = sum(1 for f in self.asm_frames
                                    if f not in chosen and any(f.contains(c) for c in asm_at))
-            self.asm_inserts = [e for e, c in zip(self.asm_inserts, asm_at) if any(f.contains(c) for f in chosen)]
+            keep = [(e, c) for e, c in zip(self.asm_inserts, asm_at) if any(f.contains(c) for f in chosen)]
+            self.asm_inserts, asm_at = [e for e, _ in keep], [c for _, c in keep]
+        self.asm_at = asm_at            # tâm từng block trong asm_inserts, để chia theo khung (core/asm_sets.py)
         for lay in doc.layers:
             name = lay.dxf.name
             self.layers[name] = LayerInfo(name, abs(lay.color), parse_layer(name),
@@ -431,6 +478,7 @@ class JigModel:
     # ------------------------------------------------------------ phân tích
     def analyze(self):
         self.issues: list[Issue] = []
+        self.ignored: list[Issue] = []          # người dùng bỏ qua
         self.plate: Polygon | None = None
         self.thickness: float | None = None
         self.regions: dict[str, object] = {}     # layer -> vùng (shapely) đã chẵn-lẻ
@@ -459,6 +507,7 @@ class JigModel:
         cands = self._plate_cands()
         if not cands:
             add(Issue("error", "Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6')."))
+            ignored.apply(self, self.path)
             return
         cands.sort(key=lambda c: -c[0].area)
         if self.plate_hint is not None:
@@ -545,6 +594,7 @@ class JigModel:
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
+        ignored.apply(self, self.path)
 
     def _plate_cands(self):
         """Mọi nét kín trên layer PHOI: [(polygon, layer, segs)]."""

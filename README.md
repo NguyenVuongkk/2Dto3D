@@ -148,6 +148,37 @@ Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo:
 dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
+### Nhiều bộ lắp ráp trong 1 bản vẽ
+
+Vẽ nhiều khung `lapghep` (không chồng lên nhau) thì **mỗi khung là 1 bộ riêng**, mỗi bộ cần 1 tấm `BASE` của nó. Ghi chữ ngay **dưới khung** để đặt tên bộ (không ghi thì `Bo1`, `Bo2`… theo thứ tự trên → dưới, trái → phải).
+
+- Cửa sổ xem trước có ô **Bộ lắp ráp** để chuyển bộ. STEP lắp ráp và PDF xuất cho bộ đang xem, tên file kèm tên bộ; xuất STEP xong cửa sổ mở lại để làm bộ tiếp theo.
+- Vật liệu, màu, số bộ, bảng phụ nhớ riêng trong `<tên DXF>.<tên bộ>.lapghep.json` (đổi tên bộ thì thiết lập của bộ đó trở về mặc định).
+- Có khung `xuatbanve` thì chỉ lấy các khung `lapghep` nằm hẳn trong nó.
+
+### Gom cụm thành block
+
+Trong khung `lapghep` có thể gom nhiều linh kiện thành 1 block cụm, cụm lại nằm trong cụm lớn hơn. Phần mềm tự mở ra lấy từng linh kiện, không sửa bản vẽ, không cần explode. Tên block cụm đặt tuỳ ý (đừng ghi vị trí lắp); vị trí lắp vẫn ghi ở tên từng block linh kiện. Block hình chiếu `HC_…` cũng gom cụm được.
+
+- Block tự vẽ viền phôi (`PHOI`) luôn là 1 linh kiện, không bị mở.
+
+### Chỉnh chiều cao bằng hình chiếu đứng
+Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉnh bằng mắt:
+
+1. Trong cửa sổ xem trước bấm **Xuất hình chiếu đứng** → file DXF, mỗi linh kiện 1 block `HC_<tên block>~…` đang nằm
+   đúng chiều cao hiện tại (nhìn từ phía trước, cùng toạ độ X với mặt bằng).
+2. Trong CAD chép các block đó vào bản vẽ gốc (**ngoài** khung `lapghep`), kéo linh kiện lên / xuống.
+3. Mở lại bản vẽ gốc.
+
+- Chiều cao trên hình chiếu **luôn thắng** tên block. Đo tương đối so với block của tấm **BASE** trong hình chiếu.
+- Vị trí XY và góc xoay **luôn theo bản vẽ gốc**: block hình chiếu dời ngang thế nào cũng không sao.
+- Nội dung block hình chiếu do phần mềm sinh ra, sửa trong CAD không có tác dụng; linh kiện đổi hình thì xuất lại
+  (tên block đổi theo nên CAD không dùng lại hình cũ) và xoá block cũ.
+- Tên block **không** có tiền tố `HC_` là block gốc (mặt bằng) như trước.
+- Linh kiện không có trong hình chiếu thì theo tên block. Phần mềm cảnh báo: thiếu BASE, 2 block cùng linh kiện khác
+  độ cao, hình chiếu đã cũ. Chiều dày vẫn theo `PHOI`.
+- Các linh kiện cùng tên che khít nhau trên hình đứng được gộp 1 block (kéo là đi cùng).
+
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
 phóng bằng chuột) với:
 
@@ -155,7 +186,7 @@ phóng bằng chuột) với:
   chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
-- linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
+- linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
@@ -167,15 +198,24 @@ phóng bằng chuột) với:
 - **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
   (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
   sớm hơn ngày đặt thì có cảnh báo;
-- tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở** (hỗ trợ cả khe âm khi lắp lọt vào hốc hoặc chốt thụt), **vật liệu** từng linh
-  kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Bấm vào dòng lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
-  lên trên tấm nền). Phần vị trí và vật liệu đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
+- tab **Lắp ghép**: bảng tên thay thế, số lượng, **vật liệu**, màu, khối lượng. Bảng không đổi vị trí lắp: chỉnh chiều
+  cao bằng hình chiếu đứng (mục trên) hoặc tên block (tên không ghi vị trí thì tạm đặt lên trên tấm nền). Bấm vào dòng
+  lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Vật liệu, màu, tên thay thế lưu ở
+  file `<tên DXF>.lapghep.json` cạnh bản vẽ;
 - tab **Linh kiện**: thẻ nhỏ gồm hình và tên từng linh kiện, **bấm vào để phóng to** (xoay 3D, đổi tên file, vật liệu,
   xem lỗi). Tên lấy theo chữ ghi dưới bản vẽ; không có chữ thì lấy tên block; không phải block thì `ngày_số`.
 
 Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
+
+## Bỏ qua báo lỗi
+
+Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ Ctrl / Shift để chọn nhiều) rồi bấm **Bỏ qua lỗi đã chọn**, phím Delete hoặc chuột phải. Dùng được ở danh sách của cửa sổ chính và của cửa sổ lắp ghép.
+
+- Các dòng trùng nguyên văn được bỏ cùng một lượt.
+- Được nhớ theo bản vẽ trong `<tên DXF>.boqua.json`; bấm **Hiện lại lỗi đã bỏ qua** để trả lại.
+- Chỉ ẩn báo lỗi, không đổi khối 3D. Nội dung báo lỗi đổi (vd thể tích chạm nhau khác đi) thì hiện lại.
 
 ## Xem lỗi trên 3D, khối lượng
 - Bản vẽ 2D giữ nguyên như file DXF, không vẽ thêm gì.

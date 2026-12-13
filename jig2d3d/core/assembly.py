@@ -10,8 +10,8 @@ Tên block:  <Mã bản vẽ>_<Vị trí>_<Khoảng cách>
 Nội dung block là bản vẽ linh kiện (úp/ngửa đã chỉnh sẵn trong block); layer PHOI <dày> là chiều dày
 (với chốt là chiều dài). Vị trí XY và góc xoay lấy thẳng từ hình học đặt trong khung.
 
-Vị trí/khoảng cách trong tên block chỉ là giá trị ban đầu: người dùng đổi được trên giao diện (set_position),
-phần đã đổi lưu ở file '<tên DXF>.lapghep.json' cạnh bản vẽ. Tên sai quy tắc thì tạm đặt Tren1 để chọn sau.
+Vị trí/khoảng cách trong tên block chỉ là chiều cao SƠ BỘ: block hình chiếu đứng 'HC_…' trong bản vẽ (xem
+core/asm_views.py) luôn được ưu tiên. Tên sai quy tắc thì tạm đặt Tren1.
 """
 from __future__ import annotations
 
@@ -27,6 +27,9 @@ import numpy as np
 from shapely import affinity
 from shapely.geometry import Polygon
 
+from . import ignored
+from .groups import expand
+from .asm_views import read_view_heights
 from .batch import outer_plates
 from .bom import ExtraRow, extra_from_json, extra_to_json, strip_standard
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
@@ -101,6 +104,8 @@ class AsmPart:
     color: str = ""                      # màu người dùng chọn "#rrggbb", rỗng = tự động
     alias: str = ""                      # tên thay thế trong chú thích bản vẽ, rỗng = theo tên block
     shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
+    handle: str = ""                     # handle của block chèn trong bản vẽ
+    view_z: float | None = None          # đáy linh kiện theo hình chiếu đứng (so với đáy BASE), None = theo tên
 
     @property
     def mass_g(self) -> float:
@@ -123,7 +128,9 @@ class Assembly:
     parts: list[AsmPart] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
+    ignored: list[Issue] = field(default_factory=list)        # người dùng bỏ qua (core/ignored.py)
     source: str = ""                                          # đường dẫn DXF
+    tag: str = ""                                             # tên bộ khi bản vẽ có nhiều khung 'lapghep'
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
@@ -176,7 +183,7 @@ def explode_layers(asm: Assembly) -> list[int]:
             return p.z0 if sign > 0 else -p.z1
 
         done: list[tuple[AsmPart, int]] = []
-        for i, p in sorted(((i, p) for i, p in enumerate(asm.parts) if p.bn.pos == side),
+        for i, p in sorted(((i, p) for i, p in enumerate(asm.parts) if _side(asm, p) == side),
                            key=lambda t: near(t[1])):
             inner = [k for q, k in done
                      if near(q) < near(p) - 1e-6 and q.plate.intersection(p.plate).area > MIN_OVERLAP]
@@ -185,6 +192,16 @@ def explode_layers(asm: Assembly) -> list[int]:
             layers[i] = sign * k
     top = max(layers, default=0)
     return [max(top, 0) + 1 if p.bn.pos == "CHOT" else k for p, k in zip(asm.parts, layers)]
+
+
+def _side(asm: Assembly, p: AsmPart) -> str:
+    """Phía tách ra khi nổ: theo tên; linh kiện đặt theo hình chiếu thì theo chiều cao thật so với BASE."""
+    if p.view_z is None or p.bn.pos not in ("TREN", "DUOI"):
+        return p.bn.pos
+    base = next((q for q in asm.parts if q.bn.pos == "BASE"), None)
+    if base is None:
+        return p.bn.pos
+    return "TREN" if p.z0 + p.z1 >= base.z0 + base.z1 else "DUOI"
 
 
 def explode_offsets(asm: Assembly, amount: float) -> list[float]:
@@ -242,7 +259,8 @@ def block_model(base: JigModel, insert) -> JigModel:
 def _transform_key(ins):
     d = ins.dxf
     return (d.name, round(d.get("rotation", 0.0), 6), round(d.get("xscale", 1.0), 6),
-            round(d.get("yscale", 1.0), 6), round(d.get("zscale", 1.0), 6))
+            round(d.get("yscale", 1.0), 6), round(d.get("zscale", 1.0), 6),
+            tuple(round(v, 6) for v in d.get("extrusion", (0, 0, 1))))
 
 
 def build_assembly(base: JigModel) -> Assembly:
@@ -256,20 +274,24 @@ def build_assembly(base: JigModel) -> Assembly:
         return asm
 
     cache: dict = {}
-    for ins in base.asm_inserts:
+    inserts, groups = expand(base.doc, base.asm_inserts, lambda n: parse_block_name(n) is not None)
+    for name, n in groups:
+        add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
+    for ins, handle in inserts:
         name = ins.dxf.name
         bn = parse_block_name(name)
         if bn is None:
             add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
-                                 "(chọn lại trong bảng lắp ghép)."))
+                                 "(chỉnh trên hình chiếu đứng hoặc sửa tên block)."))
             bn = BlockName(strip_standard(name), "TREN", 1, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
+            linked.handle = handle
             asm.parts.append(linked)
             continue
         key = _transform_key(ins)
         hit = cache.get(key)
-        ix, iy = ins.dxf.insert.x, ins.dxf.insert.y
+        ix, iy, _ = ins.ocs().to_wcs(ins.dxf.insert)
         if hit is None:
             m = block_model(base, ins)
             if m.plate is None:
@@ -287,11 +309,14 @@ def build_assembly(base: JigModel) -> Assembly:
         m, v, t, lab, ix0, iy0, x0, y0 = hit
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
-        asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn))
+        asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
+                                 handle=handle))
 
     asm.read_issues = list(asm.issues)
     asm.source = base.path
+    asm.tag = getattr(base, "asm_set", "")
     load_positions(asm)
+    read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
 
@@ -354,11 +379,15 @@ def restack(asm: Assembly):
         placed: dict[int, list[AsmPart]] = {0: [base_part]}
         for lv in sorted(groups):
             below = max((k for k in placed if k < lv), default=0)
-            if below != lv - 1:
+            if below != lv - 1 and any(p.view_z is None for p in groups[lv]):
                 add(Issue("warning", f"Có {side.title()}{lv} nhưng thiếu {side.title()}{lv - 1}: "
                                      "xếp tạm lên cấp thấp nhất hiện có."))
             for p in groups[lv]:
                 sup = [q for q in placed[below] if q.plate.intersection(p.plate).area > MIN_OVERLAP]
+                if p.view_z is not None:                    # hình chiếu đứng quyết định, không cần chỗ đỡ
+                    p.z0 = base_part.z0 + p.view_z
+                    p.z1 = p.z0 + p.T
+                    continue
                 if not sup:
                     add(Issue("error", f"'{p.block}' ({side.title()}{lv}) không chồng lên linh kiện nào "
                                        "ở cấp dưới -> lơ lửng, xếp tạm lên cấp đó."))
@@ -374,6 +403,9 @@ def restack(asm: Assembly):
         if p.bn.pos == "CHOT":
             p.z1 = base_part.z1 + p.bn.gap
             p.z0 = p.z1 - p.T
+            if p.view_z is not None:
+                p.z0 = base_part.z0 + p.view_z
+                p.z1 = p.z0 + p.T
     _check_interference(asm)
 
 
@@ -397,6 +429,12 @@ def reset_positions(asm: Assembly):
 
 
 def positions_path(asm: Assembly) -> str:
+    """'<tên DXF>.lapghep.json'; bản vẽ nhiều bộ thì mỗi bộ 1 file '<tên DXF>.<tên bộ>.lapghep.json'."""
+    return os.path.splitext(asm.source)[0] + (f".{asm.tag}" if asm.tag else "") + ".lapghep.json"
+
+
+def _shared_path(asm: Assembly) -> str:
+    """File lưu chung từ lúc bản vẽ còn 1 khung: bộ chưa có file riêng thì đọc tạm file này."""
     return os.path.splitext(asm.source)[0] + ".lapghep.json"
 
 
@@ -410,12 +448,10 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vị trí khác tên block, vật liệu đã chọn, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu vật liệu đã chọn, màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
-        if p.bn != p.named:
-            entry.update({"pos": p.bn.pos, "level": p.bn.level, "gap": p.bn.gap})
         if p.material != default_name():
             entry["material"] = p.material
         if p.color:
@@ -425,7 +461,7 @@ def save_positions(asm: Assembly):
         if entry:
             data[key] = entry
     if asm.sort:
-        data["_sort"] = [*asm.sort, 2]           # 2: bảng đã có cột 'SL tổng'
+        data["_sort"] = [*asm.sort, 3]           # 3: bảng không còn cột Vị trí / Cấp / Khe
     if asm.sets != 1:
         data["_sets"] = asm.sets
     if asm.ordered or asm.delivery:
@@ -436,12 +472,18 @@ def save_positions(asm: Assembly):
     if data:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
+    elif asm.tag and os.path.exists(_shared_path(asm)):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")                        # không để đọc lại thiết lập cũ trong file chung
     elif os.path.exists(path):
         os.remove(path)
 
 
 def load_positions(asm: Assembly):
     path = positions_path(asm)
+    shared = bool(asm.tag) and not os.path.exists(path)
+    if shared:
+        path = _shared_path(asm)
     if not asm.source or not os.path.exists(path):
         return
     try:
@@ -452,7 +494,9 @@ def load_positions(asm: Assembly):
             col = int(col)
             if not version and col >= 3:             # file cũ chưa có cột 'SL tổng'
                 col += 1
-            asm.sort = (col, bool(down))
+            if version != [3] and col >= 4:          # file cũ còn 3 cột vị trí (4, 5, 6)
+                col = col - 3 if col >= 7 else None
+            asm.sort = None if col is None else (col, bool(down))
         asm.sets = max(1, int(data.get("_sets", 1)))
         dates = data.get("_order", {})
         for attr in ("ordered", "delivery"):
@@ -461,16 +505,17 @@ def load_positions(asm: Assembly):
                 datetime.date.fromisoformat(value)         # sai dạng -> ValueError (file hỏng)
                 setattr(asm, attr, value)
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
-        for block in missing:
+        for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
         for row in asm.extra:
             if row.material not in PART_DENSITY:
                 row.material = ""
+        old = []                                     # vị trí đổi bằng bảng ở bản cũ, nay không dùng nữa
         for key, p in _part_keys(asm):
             if key in data:
                 d = data[key]
-                if "pos" in d and d["pos"] in ("BASE", "TREN", "DUOI", "CHOT"):
-                    p.bn = dataclasses.replace(p.bn, pos=d["pos"], level=int(d["level"]), gap=float(d["gap"]))
+                if "pos" in d:
+                    old.append(p.block)
                 if d.get("color") in PART_COLORS:
                     p.color = d["color"]
                 p.alias = str(d.get("alias", ""))
@@ -481,6 +526,10 @@ def load_positions(asm: Assembly):
                         asm.read_issues.append(Issue(
                             "warning", f"Vật liệu '{d['material']}' của {p.block} không còn trong danh sách "
                                        f"(Cài đặt → Vật liệu), dùng vật liệu mặc định '{default_name()}'."))
+        if old:
+            asm.read_issues.append(Issue(
+                "warning", f"Vị trí từng đổi trong bảng lắp ghép không còn dùng ({', '.join(sorted(set(old)))}): "
+                           "chỉnh trên hình chiếu đứng hoặc sửa tên block."))
     except (OSError, ValueError, KeyError, TypeError):
         asm.read_issues.append(Issue("warning", "File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block."))
 
@@ -525,6 +574,7 @@ def _check_interference(asm: Assembly):
 def _sort_issues(asm: Assembly):
     order = {"error": 0, "warning": 1, "info": 2}
     asm.issues.sort(key=lambda i: order[i.level])
+    ignored.apply(asm, asm.source)
 
 
 # ------------------------------------------------------------------------------ STEP

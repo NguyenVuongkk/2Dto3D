@@ -368,9 +368,11 @@ class BatchDialog(QtWidgets.QDialog):
     chỉ bản lắp ráp (mặc định), chỉ linh kiện đã tích chọn, hoặc toàn bộ."""
 
     RELANG = 2          # mã đóng: người dùng đổi ngôn ngữ, cửa sổ chính mở lại hộp thoại bằng ngôn ngữ mới
+    SWITCH = 3          # mã đóng: chọn bộ lắp ráp khác (chosen_set), mở lại hộp thoại với bộ đó
 
     def __init__(self, parent, title: str, items: list[Built],
-                 asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None):
+                 asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None,
+                 sets: list[str] | None = None, current: int = 0):
         super().__init__(parent)
         self.base_model = base
         self.items = items
@@ -388,6 +390,16 @@ class BatchDialog(QtWidgets.QDialog):
         theme.set_prop(head, role="heading")
         top = QtWidgets.QHBoxLayout()
         top.addWidget(head, 1)
+        self.chosen_set = current
+        self.cb_set = None
+        if sets and len(sets) > 1:           # bản vẽ có nhiều khung 'lapghep'
+            top.addWidget(QtWidgets.QLabel(tr("Bộ lắp ráp:")))
+            self.cb_set = QtWidgets.QComboBox()
+            self.cb_set.addItems(sets)
+            self.cb_set.setCurrentIndex(current)
+            self.cb_set.setMinimumWidth(180)
+            self.cb_set.currentIndexChanged.connect(self._switch_set)
+            top.addWidget(self.cb_set)
         top.addWidget(QtWidgets.QLabel(tr(" Ngôn ngữ / 语言: ")))
         self.cb_lang = QtWidgets.QComboBox()
         for code, name in LANGS:
@@ -462,8 +474,8 @@ class BatchDialog(QtWidgets.QDialog):
         for card in self.cards:
             card.toggled.connect(show_errors)
         show_errors()
-        if self.view is not None:
-            editor.moved.connect(show_errors)
+        if self.editor is not None:
+            self.editor.issues_changed.connect(show_errors)
         if items:
             b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
             b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
@@ -614,6 +626,10 @@ class BatchDialog(QtWidgets.QDialog):
             self.view.sl.setValue(explode)
         if self.tabs is not None and tab is not None:
             self.tabs.setCurrentIndex(tab)
+
+    def _switch_set(self, index: int):
+        self.chosen_set = index
+        self.done(self.SWITCH)
 
     def done(self, r):
         if self.view is not None:
