@@ -153,6 +153,7 @@ dưới, block không có viền phôi, đối tượng không phải block tron
 Trong khung `lapghep` có thể gom nhiều linh kiện thành 1 block cụm, cụm lại nằm trong cụm lớn hơn. Phần mềm tự mở ra lấy từng linh kiện, không sửa bản vẽ, không cần explode. Tên block cụm đặt tuỳ ý (đừng ghi vị trí lắp); vị trí lắp vẫn ghi ở tên từng block linh kiện. Block hình chiếu `HC_…` cũng gom cụm được.
 
 - Block tự vẽ viền phôi (`PHOI`) luôn là 1 linh kiện, không bị mở.
+- Khung **Ghép cụm thành 1 khối** (chỉ hiện khi bản vẽ có cụm): tích cụm nào thì trong STEP lắp ráp cả cụm là 1 chi tiết mang tên block cụm (bên trong vẫn là các thân rời, không hàn dính); không tích thì mỗi linh kiện 1 chi tiết. Tính theo cụm ngoài cùng trong khung; nhớ theo bản vẽ. Màn hình 3D, bảng vật tư, PDF và STEP từng linh kiện không đổi.
 
 ### Chỉnh chiều cao bằng hình chiếu đứng
 Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉnh bằng mắt:

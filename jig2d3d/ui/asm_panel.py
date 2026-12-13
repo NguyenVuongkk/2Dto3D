@@ -667,6 +667,57 @@ class AssemblyView(QtWidgets.QWidget):
             pass
 
 
+class ClusterBox(QtWidgets.QGroupBox):
+    """Chọn cụm nào ghép thành 1 khối trong STEP lắp ráp, cụm nào để rời từng linh kiện."""
+    changed = QtCore.Signal()
+
+    def __init__(self, asm: Assembly):
+        super().__init__(tr("Ghép cụm thành 1 khối (STEP lắp ráp)"))
+        self.asm = asm
+        v = QtWidgets.QVBoxLayout(self)
+        self.all = QtWidgets.QCheckBox(tr("Tất cả các cụm"))
+        self.all.clicked.connect(self._all_clicked)
+        v.addWidget(self.all)
+        self.list = QtWidgets.QListWidget()
+        for name, n in asm.clusters.items():
+            it = QtWidgets.QListWidgetItem(tr("{name} ({n} linh kiện)", name=name, n=n))
+            it.setData(QtCore.Qt.UserRole, name)
+            it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
+            it.setCheckState(QtCore.Qt.Checked if name in asm.merged else QtCore.Qt.Unchecked)
+            self.list.addItem(it)
+        row = self.list.sizeHintForRow(0) if self.list.count() else 0
+        self.list.setFixedHeight(min(4, self.list.count()) * row + 2 * self.list.frameWidth() + 2)
+        self.list.itemChanged.connect(self._item_changed)
+        v.addWidget(self.list)
+        self.setToolTip(tr("Tích: cả cụm là 1 chi tiết (gồm nhiều thân, không hàn dính). Bỏ tích: mỗi linh kiện "
+                           "1 chi tiết. Màn hình 3D, bảng vật tư và PDF không đổi."))
+        self._sync_all()
+        self.setVisible(self.list.count() > 0)
+
+    def _items(self):
+        return [self.list.item(i) for i in range(self.list.count())]
+
+    def _sync_all(self):
+        n = len(self.asm.merged)
+        self.all.setTristate(0 < n < self.list.count())
+        self.all.setCheckState(QtCore.Qt.Unchecked if not n else QtCore.Qt.Checked if n == self.list.count()
+                               else QtCore.Qt.PartiallyChecked)
+
+    def _all_clicked(self, _=None):
+        on = len(self.asm.merged) < self.list.count()
+        self.list.blockSignals(True)
+        for it in self._items():
+            it.setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
+        self.list.blockSignals(False)
+        self._item_changed()
+
+    def _item_changed(self, _=None):
+        self.asm.merged = {it.data(QtCore.Qt.UserRole) for it in self._items()
+                           if it.checkState() == QtCore.Qt.Checked}
+        self._sync_all()
+        self.changed.emit()
+
+
 class AssemblyEditor(QtWidgets.QWidget):
     """Cột bên phải: kích thước, khối lượng, bảng linh kiện, danh sách lỗi."""
     issues_changed = QtCore.Signal()     # bỏ qua / hiện lại báo lỗi
@@ -700,6 +751,9 @@ class AssemblyEditor(QtWidgets.QWidget):
         row.addWidget(self.sets)
         row.addStretch(1)
         v.addLayout(row)
+        self.clusters = ClusterBox(asm)
+        self.clusters.changed.connect(self._material_changed)    # lưu cùng file .lapghep.json
+        v.addWidget(self.clusters)
 
         host = QtWidgets.QWidget()
         tables = QtWidgets.QVBoxLayout(host)
