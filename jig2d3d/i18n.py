@@ -71,6 +71,11 @@ ZH = {
     "(Chưa có file gần đây)": "（暂无最近文件）",
     "Xoá danh sách gần đây": "清除最近列表",
     "Tải lại": "重新加载",
+    "Tự nạp lại khi lưu DXF": "保存 DXF 时自动重新加载",
+    "Phần mềm theo dõi file DXF đang xem: CAD lưu xong là tự đọc lại, dựng lại 3D.":
+        "软件监视当前 DXF 文件：CAD 保存后自动重新读取并重建 3D。",
+    "Bản vẽ không còn linh kiện hay khung 'lapghep'.": "图纸中已没有零件或 'lapghep' 框。",
+    "Không nạp lại được DXF mới, đang hiện bản cũ: {e}": "无法重新加载新的 DXF，当前显示旧版本：{e}",
     "File DXF vừa thay đổi trên đĩa.": "磁盘上的 DXF 文件已更新。",
     "Tự động": "自动",
     "Làm mới": "重置",

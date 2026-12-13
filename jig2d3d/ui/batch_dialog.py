@@ -369,6 +369,7 @@ class BatchDialog(QtWidgets.QDialog):
 
     RELANG = 2          # mã đóng: người dùng đổi ngôn ngữ, cửa sổ chính mở lại hộp thoại bằng ngôn ngữ mới
     SWITCH = 3          # mã đóng: chọn bộ lắp ráp khác (chosen_set), mở lại hộp thoại với bộ đó
+    RELOAD = 4          # mã đóng: DXF vừa được CAD lưu, cửa sổ chính đọc lại và mở lại hộp thoại
 
     def __init__(self, parent, title: str, items: list[Built],
                  asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None,
@@ -400,6 +401,11 @@ class BatchDialog(QtWidgets.QDialog):
             self.cb_set.setMinimumWidth(180)
             self.cb_set.currentIndexChanged.connect(self._switch_set)
             top.addWidget(self.cb_set)
+        self.ck_auto = QtWidgets.QCheckBox(tr("Tự nạp lại khi lưu DXF"))
+        self.ck_auto.setToolTip(tr("Phần mềm theo dõi file DXF đang xem: CAD lưu xong là tự đọc lại, dựng lại 3D."))
+        self.ck_auto.setChecked(str(QtCore.QSettings("jig2d3d", "jig2d3d").value("auto_reload", "true")).lower() == "true")
+        self.ck_auto.toggled.connect(self._auto_toggled)
+        top.addWidget(self.ck_auto)
         top.addWidget(QtWidgets.QLabel(tr(" Ngôn ngữ / 语言: ")))
         self.cb_lang = QtWidgets.QComboBox()
         for code, name in LANGS:
@@ -408,6 +414,17 @@ class BatchDialog(QtWidgets.QDialog):
         self.cb_lang.currentIndexChanged.connect(lambda _: self.done(self.RELANG))
         top.addWidget(self.cb_lang)
         lay.addLayout(top)
+        self.banner = QtWidgets.QFrame()          # DXF vừa đổi mà chưa nạp lại (tắt tự động / đang mở hộp thoại con)
+        brow = QtWidgets.QHBoxLayout(self.banner)
+        brow.setContentsMargins(8, 4, 8, 4)
+        blbl = QtWidgets.QLabel(tr("File DXF vừa thay đổi trên đĩa."))
+        theme.set_prop(blbl, tone="warning", weight="bold")
+        brow.addWidget(blbl, 1)
+        b_rel = QtWidgets.QPushButton(tr("Tải lại"))
+        b_rel.clicked.connect(lambda: self.done(self.RELOAD))
+        brow.addWidget(b_rel)
+        self.banner.setVisible(False)
+        lay.addWidget(self.banner)
         if note:                         # khung 'xuatbanve' đã chọn / bỏ những gì
             info = QtWidgets.QLabel(note)
             info.setWordWrap(True)
@@ -626,6 +643,27 @@ class BatchDialog(QtWidgets.QDialog):
             self.view.sl.setValue(explode)
         if self.tabs is not None and tab is not None:
             self.tabs.setCurrentIndex(tab)
+
+    def _auto_toggled(self, on: bool):
+        QtCore.QSettings("jig2d3d", "jig2d3d").setValue("auto_reload", bool(on))
+        if on and self.banner.isVisible():
+            self._reload_when_free()
+
+    def show_changed(self):
+        """Cửa sổ chính báo DXF vừa được lưu xong: tự nạp lại (nếu bật) hoặc hiện thanh báo."""
+        self.banner.setVisible(True)
+        if self.ck_auto.isChecked():
+            self._reload_when_free()
+
+    def _reload_when_free(self):
+        """Chỉ đóng để nạp lại khi không có hộp thoại con (phóng to linh kiện, hỏi đáp…) đang mở."""
+        if not self.isVisible():
+            return
+        modal = QtWidgets.QApplication.activeModalWidget()
+        if modal is None or modal is self:
+            self.done(self.RELOAD)
+        else:
+            QtCore.QTimer.singleShot(1000, lambda: self.ck_auto.isChecked() and self._reload_when_free())
 
     def _switch_set(self, index: int):
         self.chosen_set = index

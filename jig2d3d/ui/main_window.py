@@ -26,6 +26,7 @@ from .settings_dialog import NamingSettingsDialog
 from ..core.asm_sets import asm_sets, use_set
 from ..core.assembly import save_positions
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
+from .dxf_watch import DxfWatcher
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
 
@@ -268,14 +269,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._step_job = None
 
         # theo dõi thay đổi file DXF bên ngoài (vd kỹ sư vừa Ctrl+S trong AutoCAD)
-        self._watcher = QtCore.QFileSystemWatcher(self)
-        self._watch_timer = QtCore.QTimer(self)
-        self._watch_timer.setSingleShot(True)
-        self._watch_timer.setInterval(500)
-        self._watch_timer.timeout.connect(self._on_file_changed)
-        self._watcher.fileChanged.connect(lambda _: self._watch_timer.start())
-        self._watcher.directoryChanged.connect(self._on_dir_changed)
-        self._watched_mtime: float = 0.0
+        self._watcher = DxfWatcher(self)               # bản vẽ 1 linh kiện đang mở
+        self._watcher.changed.connect(self._on_file_changed)
+        self._batch_watch = DxfWatcher(self)           # bản vẽ nhiều linh kiện / lắp ghép đang xem trước
+        self._batch_watch.changed.connect(self._on_batch_file_changed)
+        self._batch_box = None                         # hộp thoại xem trước đang mở (nếu có)
+        self._batch_stale = False                      # DXF đã đổi lúc không có hộp thoại nào mở
 
         # ---------------- bên trái
         left = QtWidgets.QWidget()
@@ -303,7 +302,7 @@ class MainWindow(QtWidgets.QMainWindow):
         rb.addWidget(b_rel)
         self.ck_auto_reload = QtWidgets.QCheckBox()
         self.tx.add(self.ck_auto_reload.setText, "Tự động")
-        auto_on = str(self.settings.value("auto_reload", "false")).lower() == "true"
+        auto_on = str(self.settings.value("auto_reload", "true")).lower() == "true"
         self.ck_auto_reload.setChecked(auto_on)
         self.ck_auto_reload.toggled.connect(lambda on: self.settings.setValue("auto_reload", bool(on)))
         rb.addWidget(self.ck_auto_reload)
@@ -642,44 +641,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self._rebuild_recent_menu()
 
     def _watch_file(self, path: str | None):
-        self._watch_timer.stop()
-        if self._watcher.files():
-            self._watcher.removePaths(self._watcher.files())
-        if self._watcher.directories():
-            self._watcher.removePaths(self._watcher.directories())
         self.reload_bar.setVisible(False)
-        if path and os.path.isfile(path):
-            self._watched_mtime = os.path.getmtime(path)
-            self._watcher.addPath(path)
-            parent = os.path.dirname(os.path.abspath(path))
-            if os.path.isdir(parent):
-                self._watcher.addPath(parent)
-
-    def _on_dir_changed(self, _):
-        if self.model and os.path.isfile(self.model.path):
-            try:
-                mt = os.path.getmtime(self.model.path)
-            except OSError:
-                return
-            if mt > self._watched_mtime + 1e-3:
-                self._watch_timer.start()
+        self._watcher.watch(path if path and os.path.isfile(path) else None)
 
     def _on_file_changed(self):
+        """CAD vừa lưu xong file đang mở (bản vẽ 1 linh kiện)."""
         if not self.model or not os.path.isfile(self.model.path):
             return
-        try:
-            mt = os.path.getmtime(self.model.path)
-        except OSError:
-            return
-        if mt <= self._watched_mtime + 1e-3:
-            return
-        self._watched_mtime = mt
-        if self.model.path not in self._watcher.files():
-            self._watcher.addPath(self.model.path)
         if self.ck_auto_reload.isChecked() and not self._busy():
             self.reload()
         else:
             self.reload_bar.setVisible(True)
+
+    def _on_batch_file_changed(self):
+        """CAD vừa lưu xong DXF đang xem trước hàng loạt / lắp ghép."""
+        box = self._batch_box
+        if box is None:
+            self._batch_stale = True          # đang dựng / xuất: nạp lại ở vòng sau
+            return
+        box.show_changed()
+
     def dragEnterEvent(self, ev):
         if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
             ev.acceptProposedAction()
@@ -949,7 +930,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if status:
             self.statusBar().showMessage(status)
 
-    def _run_batch_inner(self, base, parts, note=""):
+    def _reread_batch(self, base):
+        """Đọc lại DXF đang xem trước (CAD vừa lưu) với cùng ngưỡng và chỉnh sửa layer. -> (model, select_parts)."""
+        m = JigModel(base.path, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
+                     min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
+                     overrides=base.overrides)
+        return m, select_parts(m)
+
+    def _build_batch(self, base, parts):
+        """Dựng 3D từng linh kiện + từng bộ lắp ghép + ảnh xem trước. -> (items, sets, asms)."""
         n = len(parts)
         dlg = self._progress(tr("Đang dựng 3D từng linh kiện..."), n)
         job = BuildJob(base, parts)
@@ -973,27 +962,65 @@ class MainWindow(QtWidgets.QMainWindow):
         material = self.view3d.cb_mat.currentData()
         render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0)
         dlg.close()
-        stem = os.path.splitext(os.path.basename(base.path))[0]
+        return items, sets, asms
 
-        title = os.path.basename(base.path)
+    def _run_batch_inner(self, base, parts, note=""):
+        items, sets, asms = self._build_batch(base, parts)
         state = None
         current, exported = 0, ""            # bộ đang xem; thông báo của lần xuất gần nhất
+        warn = ""                            # cảnh báo nạp lại DXF không thành (hiện kèm ghi chú)
+        reload_now = False
+        self._batch_stale = False
+        self._batch_watch.watch(base.path)   # CAD lưu lại DXF -> cửa sổ xem trước tự nạp lại
+        try:
+            return self._batch_loop(base, items, sets, asms, note, state, current, exported, warn, reload_now)
+        finally:
+            self._batch_watch.stop()
+            self._batch_box = None
+
+    def _batch_loop(self, base, items, sets, asms, note, state, current, exported, warn, reload_now):
         while True:
+            if reload_now or self._batch_stale:      # DXF đã đổi: đọc lại, dựng lại, giữ bộ + mức tách đang xem
+                reload_now = self._batch_stale = False
+                try:
+                    nb, nsel = self._reread_batch(base)
+                    if not nsel.parts and not nb.asm_inserts:
+                        raise ValueError(tr("Bản vẽ không còn linh kiện hay khung 'lapghep'."))
+                    items, sets, asms = self._build_batch(nb, nsel.parts)
+                except Exception as e:
+                    traceback.print_exc()
+                    warn = "⚠ " + tr("Không nạp lại được DXF mới, đang hiện bản cũ: {e}", e=e)
+                else:
+                    base, warn = nb, ""
+                    note = "\n".join(export_notes(nb, nsel)) if nb.export_marked else ""
+                    current = min(current, max(0, len(sets) - 1))
+            stem = os.path.splitext(os.path.basename(base.path))[0]
+            title = os.path.basename(base.path)
             asm = asms[current] if asms else None
             tag = f"_{asm.tag}" if asm is not None and asm.tag else ""
-            box = BatchDialog(self, title, items, asm, stem + tag + "_lapghep", note, base=base,
+            shown = (note + "\n" + warn).strip() if warn else note
+            box = BatchDialog(self, title, items, asm, stem + tag + "_lapghep", shown, base=base,
                               sets=[s.name for s in sets], current=current)
-            box.finished.connect(lambda _: self._follow_renames(box.renames))
+            box.finished.connect(lambda _, b=box: self._follow_renames(b.renames))
             if state is not None:
                 box.restore_state(state)
                 state = None
-            code = box.exec()
+            self._batch_box = box
+            try:
+                code = box.exec()
+            finally:
+                self._batch_box = None
             for renames in box.renames:      # đổi tên vật liệu: các bộ chưa hiện cũng theo
                 for other in asms:
                     if other is not asm:
                         for q in (*other.parts, *other.extra):
                             q.material = renames.get(q.material, q.material)
                         save_positions(other)
+            if code == BatchDialog.RELOAD:           # CAD vừa lưu DXF
+                state = box.view_state()
+                current = box.chosen_set
+                reload_now = True
+                continue
             if code == BatchDialog.SWITCH:
                 state = box.view_state()
                 current = box.chosen_set
