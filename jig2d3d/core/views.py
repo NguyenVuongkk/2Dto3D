@@ -56,7 +56,16 @@ class Difference:
 
     @property
     def same(self) -> bool:
-        return self.missing < MIN_DIFF and self.extra < MIN_DIFF
+        return not self.failed and self.missing < MIN_DIFF and self.extra < MIN_DIFF
+
+    @property
+    def failed(self) -> bool:
+        """Phép khối của OpenCascade hỏng (hay gặp với file nhiều mặt): trả về rỗng mà không báo lỗi.
+
+        Phần chung tính từ 2 phía phải bằng nhau, và khối dựng từ chính linh kiện thì không thể không chung gì."""
+        a, b = self.original - self.missing, self.rebuilt - self.extra
+        small = min(self.original, self.rebuilt)
+        return a < 0.01 * small or abs(a - b) > max(MIN_DIFF, 0.01 * small)
 
 
 def _transform(shape, rows, move=(0.0, 0.0, 0.0)):

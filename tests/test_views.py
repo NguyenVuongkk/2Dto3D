@@ -2,6 +2,7 @@
 import ezdxf
 import pytest
 
+from jig2d3d.core import views
 from jig2d3d.core.views import compare, export_views, load_solids, make_sample, rebuild
 
 
@@ -48,3 +49,22 @@ def test_size_mismatch(sample):
     doc.saveas(bad)
     with pytest.raises(ValueError, match="không khớp"):
         rebuild(bad)
+
+
+def test_projected_silhouette_matches_sample(tmp_path, monkeypatch):
+    """Khối nhiều cao độ: viền/lỗ lấy bằng chiếu lưới (cắt lát mất hàng giờ) vẫn dựng lại đúng khối."""
+    from jig2d3d.core import step_drawing
+    monkeypatch.setattr(step_drawing, "MAX_SLICES", 0)
+    step, out = str(tmp_path / "ke.step"), str(tmp_path / "ke.dxf")
+    views.make_sample(step)
+    solids = views.load_solids([step])
+    views.export_views(solids, out)
+    d = views.compare(solids[0][1], views.rebuild(out)[0].shape)
+    assert d.same, (d.missing, d.extra)
+
+
+def test_failed_boolean_is_not_reported_as_mismatch():
+    """Phép khối hỏng trả về rỗng: thiếu = cả khối gốc, thừa = cả khối dựng lại."""
+    d = views.Difference(1000.0, 1001.0, 1000.0, 1001.0)
+    assert d.failed and not d.same
+    assert not views.Difference(1000.0, 900.0, 100.0, 0.0).failed

@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import logging
+import multiprocessing
 import os
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core import views
-from ..core.step import save_step
-from ..core.step_part import _mesh, orientation_code
+from ..core import views_jobs as jobs
+from ..core.step_part import orientation_code
 from .theme import apply_theme
 from .view2d import View2D
 
@@ -43,9 +46,10 @@ class Window(QtWidgets.QMainWindow):
         self.setWindowTitle(APP)
         self.resize(1200, 760)
         self.settings = QtCore.QSettings("jig2d3d", "hinhchieu")
-        self.solids: list = []          # [(mã, khối gốc)] của file STEP đang mở, để đối chiếu
-        self.parts: list = []           # khối dựng lại
+        self.parts: list = []           # thông tin các khối dựng lại (khối thật nằm ở tiến trình tính)
         self.dxf = ""
+        self.pool = None
+        self.busy = False
 
         side = QtWidgets.QVBoxLayout()
         self.buttons = {}
@@ -84,34 +88,80 @@ class Window(QtWidgets.QMainWindow):
         self._enable()
 
     def closeEvent(self, ev):
+        self._stop_pool()
         self.plotter.close()
         super().closeEvent(ev)
 
     def _enable(self):
-        for key in ("cad", "reload"):
-            self.buttons[key].setEnabled(bool(self.dxf))
-        self.buttons["save"].setEnabled(bool(self.parts))
+        for b in self.buttons.values():
+            b.setEnabled(not self.busy)
+        self.buttons["cad"].setEnabled(bool(self.dxf))
+        if not self.busy:
+            self.buttons["reload"].setEnabled(bool(self.dxf))
+            self.buttons["save"].setEnabled(bool(self.parts))
 
     def say(self, text: str):
         self.log.appendPlainText(text)
 
     def run(self, what: str, fn):
-        """Chạy 1 việc nặng, lỗi thì báo hộp thoại."""
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        """Chạy 1 việc nặng (fn gọi self.call), lỗi thì báo hộp thoại. Cửa sổ vẫn dùng được trong lúc chạy."""
+        if self.busy:
+            return
+        self.busy = True
+        self._enable()
+        self.setCursor(QtCore.Qt.BusyCursor)
         self.say(what + "…")
-        QtWidgets.QApplication.processEvents()
+        start = time.monotonic()
         try:
             fn()
             error = None
+        except BrokenProcessPool:
+            self._stop_pool()
+            error = "Tiến trình tính toán dừng đột ngột (có thể hết bộ nhớ)."
         except Exception as e:
             LOG.exception(what)
             error = str(e)
         finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
+            self.busy = False
+            self.unsetCursor()
             self._enable()
+        if not self.isVisible():
+            return
+        self.statusBar().showMessage(f"{what}: xong sau {time.monotonic() - start:.0f} giây")
         if error:
             self.say("LỖI: " + error)
             QtWidgets.QMessageBox.warning(self, APP, error)
+
+    def call(self, what: str, fn, *args):
+        """Gọi 1 hàm trong tiến trình tính, chờ kết quả mà không đứng giao diện."""
+        if self.pool is None:
+            self.pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
+                                            initializer=jobs.init)
+        future = self.pool.submit(fn, *args)
+        loop, timer, start = QtCore.QEventLoop(), QtCore.QTimer(), time.monotonic()
+
+        def tick():
+            self.statusBar().showMessage(f"{what}… {time.monotonic() - start:.0f} giây")
+            if future.done() or not self.isVisible():
+                loop.quit()
+
+        timer.timeout.connect(tick)
+        timer.start(100)
+        tick()
+        if not future.done():
+            loop.exec()
+        timer.stop()
+        if not future.done():
+            raise RuntimeError("Đã đóng cửa sổ.")
+        return future.result()
+
+    def _stop_pool(self):
+        if self.pool is None:
+            return
+        for p in list((self.pool._processes or {}).values()):     # đang tính dở thì dừng luôn
+            p.terminate()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.pool = None
 
     def _folder(self) -> str:
         return str(self.settings.value("folder", ""))
@@ -121,6 +171,8 @@ class Window(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------ 3D -> 2D
     def export(self):
+        if self.busy:
+            return
         files, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Chọn file 3D", self._folder(),
                                                           "STEP (*.step *.stp)")
         if not files:
@@ -142,8 +194,7 @@ class Window(QtWidgets.QMainWindow):
             self.run("Xuất hình chiếu", lambda: self.do_export(files, orients, out))
 
     def do_export(self, files, orients, out):
-        self.solids = views.load_solids(files, orients)
-        views.export_views(self.solids, out)
+        self.call("Xuất hình chiếu", jobs.export, files, orients, out)
         self.say("Đã ghi " + out)
         self.do_rebuild(out)                    # đối chiếu ngay để biết bản vẽ có đủ thông tin không
         self.tabs.setCurrentIndex(0)
@@ -154,9 +205,14 @@ class Window(QtWidgets.QMainWindow):
                                                         "DXF (*.dxf)")
         if path:
             self._remember(path)
-            if path != self.dxf:
-                self.solids = []                # DXF khác: không còn biết khối gốc
-            self.run("Dựng lại 3D", lambda: self.do_rebuild(path))
+            other = path != self.dxf
+
+            def work():
+                if other:
+                    self.call("Chuẩn bị", jobs.forget)
+                self.do_rebuild(path)
+
+            self.run("Dựng lại 3D", work)
             self.tabs.setCurrentIndex(1)
 
     def reload(self):
@@ -167,42 +223,48 @@ class Window(QtWidgets.QMainWindow):
         self.dxf, self.parts = path, []
         self.plotter.clear()
         self.view2d.load(ezdxf.readfile(path))
-        self.parts = views.rebuild(path)
-        originals = dict(self.solids)
-        x = 0.0
+        self.parts = self.call("Dựng lại 3D", jobs.rebuild, path)
+        x, drawn = 0.0, []
         for part in self.parts:
-            self.say(f"• {part.name}: {' + '.join('@' + v for v in part.views)}, "
-                     f"{part.size[0]:g} × {part.size[1]:g} × {part.size[2]:g} mm")
-            for note in part.notes:
+            size = part["size"]
+            self.say(f"• {part['name']}: {' + '.join('@' + v for v in part['views'])}, "
+                     f"{size[0]:g} × {size[1]:g} × {size[2]:g} mm")
+            for note in part["notes"]:
                 self.say("    " + note)
-            shown = [(part.shape, "#b8bec6", 1.0)]
-            if part.name in originals:
-                d = views.compare(originals[part.name], part.shape)
-                if d.same:
-                    self.say(f"    KHỚP với file STEP (thể tích {d.rebuilt:.1f} mm³)")
-                else:
-                    self.say(f"    LỆCH: thiếu {d.missing:.1f} mm³ (đỏ), thừa {d.extra:.1f} mm³ (cam)")
-                    shown = [(part.shape, "#b8bec6", 0.45)]
-                    if d.missing >= views.MIN_DIFF:
-                        shown.append((d.missing_shape, "#d33", 1.0))
-                    if d.extra >= views.MIN_DIFF:
-                        shown.append((d.extra_shape, "#f80", 1.0))
-            for shape, color, opacity in shown:
-                self._draw(shape, color, opacity, x)
-            x += part.size[0] + 20
+            drawn.append((part, x, self._draw(part["mesh"], "#b8bec6", x)))
+            x += size[0] + 20
+        self._look()
+        for part, x, actors in drawn:               # hiện khối trước rồi mới đối chiếu (lâu)
+            if not part["has_original"]:
+                continue
+            d = self.call("Đối chiếu với file STEP", jobs.compare, part["name"])
+            if d["failed"]:
+                self.say(f"    KHÔNG ĐỐI CHIẾU ĐƯỢC: phép so khối thất bại với linh kiện này. Thể tích file "
+                         f"STEP {d['original']:.1f}, dựng lại {d['rebuilt']:.1f} mm³ – hãy so bằng mắt.")
+            elif d["same"]:
+                self.say(f"    KHỚP với file STEP (thể tích {d['rebuilt']:.1f} mm³)")
+            else:
+                self.say(f"    LỆCH: thiếu {d['missing']:.1f} mm³ (đỏ), thừa {d['extra']:.1f} mm³ (cam)")
+                for actor in actors[:1]:
+                    actor.prop.opacity = 0.45
+                for mesh, color in d["shapes"]:
+                    self._draw(mesh, color, x)
+
+    def _look(self):
         self.plotter.view_vector((0.6, -1.0, 0.7), viewup=(0, 0, 1))
         self.plotter.reset_camera()
 
-    def _draw(self, shape, color, opacity, x):
+    def _draw(self, mesh, color, x) -> list:
         import pyvista as pv
-        verts, tris = _mesh(shape)
+        verts, tris = mesh
         mesh = pv.PolyData(verts + np.array([x, 0.0, 0.0]),
                            np.hstack([np.full((len(tris), 1), 3), tris]).ravel())
-        self.plotter.add_mesh(mesh, color=color, opacity=opacity, ambient=0.2, smooth_shading=False)
+        actors = [self.plotter.add_mesh(mesh, color=color, ambient=0.2, smooth_shading=False)]
         edges = mesh.extract_feature_edges(30, boundary_edges=False, non_manifold_edges=False,
                                            manifold_edges=False)
         if edges.n_points:
-            self.plotter.add_mesh(edges, color="#111111", line_width=1.5)
+            actors.append(self.plotter.add_mesh(edges, color="#111111", line_width=1.5))
+        return actors
 
     # ------------------------------------------------------------ khác
     def open_cad(self):
@@ -214,9 +276,7 @@ class Window(QtWidgets.QMainWindow):
             return
 
         def write():
-            for part in self.parts:
-                fn = os.path.join(folder, part.name + "_dunglai.step")
-                save_step(fn, part.shape, part.name)
+            for fn in self.call("Lưu STEP", jobs.save, folder):
                 self.say("Đã ghi " + fn)
 
         self.run("Lưu STEP", write)
@@ -226,7 +286,7 @@ class Window(QtWidgets.QMainWindow):
             self, "Lưu STEP mẫu", os.path.join(self._folder(), "ke_L.step"), "STEP (*.step)")
         if out:
             self._remember(out)
-            self.run("Tạo mẫu", lambda: (views.make_sample(out), self.say("Đã ghi " + out)))
+            self.run("Tạo mẫu", lambda: (self.call("Tạo mẫu", jobs.sample, out), self.say("Đã ghi " + out)))
 
 
 def main():

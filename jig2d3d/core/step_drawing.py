@@ -27,12 +27,13 @@ from shapely.ops import unary_union
 from .batch import safe_name, unique_names
 from .rules import fmt
 from .step import _bool, _fn, _occ
-from .step_part import orient_shape, read_step_shape
+from .step_part import _mesh, orient_shape, read_step_shape
 
 FIT_TOL = 0.02              # sai lệch cho phép khi gộp đoạn thẳng vụn thành cung (mm)
 MAX_STEP = math.radians(31)  # 1 đoạn thẳng chắn góc lớn hơn thế này thì là cạnh thật, không phải cung
 MAX_SAG = 0.05              # cung được phình xa đoạn thẳng nó thay thế tối đa bấy nhiêu (mm)
 TEXT_H = 5.0
+MAX_SLICES = 40             # nhiều cao độ hơn thế thì cắt lát quá chậm (hàng giờ) -> chiếu lưới tam giác
 
 
 @dataclass
@@ -381,6 +382,57 @@ def _z_range(face) -> tuple[float, float]:
     return (min(zs), max(zs)) if zs else (0.0, 0.0)
 
 
+def _manifold(solid):
+    """Lưới của khối dạng Manifold để chiếu nhanh; None nếu lưới không kín."""
+    import manifold3d as mf
+    verts, tris = _mesh(solid)
+    m = mf.Manifold(mf.Mesh(np.asarray(verts, np.float32), np.asarray(tris, np.uint32)))
+    return None if m.is_empty() else m
+
+
+def _projected_silhouette(m) -> tuple[list, list]:
+    """(viền phôi, lỗ thủng) bằng cách chiếu cả lưới xuống XY: đỉnh lưới nằm đúng trên mặt cong nên
+    fit_loop vẫn dựng lại được cung/tròn thật."""
+    outline, holes = [], []
+    for ring in m.project().to_polygons():
+        pts = [tuple(float(v) for v in p) for p in ring]
+        pts = [p for k, p in enumerate(pts) if math.dist(p, pts[k - 1]) > 1e-4]
+        if len(pts) < 3:
+            continue
+        x, y = np.array(pts).T
+        area = float(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2
+        if abs(area) > 0.05:
+            loop = fit_loop([("L", a, b) for a, b in zip(pts, pts[1:] + pts[:1])])
+            (outline if area > 0 else holes).append(loop)
+    return outline, holes
+
+
+class _Cover:
+    """Trả lời nhanh _covered cho nhiều mặt: mỗi cao độ chỉ chiếu phần vật liệu phía trên 1 lần."""
+
+    def __init__(self, solid, m):
+        self.solid, self.m, self.cache = solid, m, {}
+
+    def __call__(self, face, up: bool, z: float, height: float) -> bool:
+        outer, inner = _face_loops(face)
+        if self.m is None:
+            return _covered(self.solid, face, up, height)
+        full = outer.polygon().difference(unary_union([h.polygon() for h in inner]))
+        area, least = full.buffer(-0.1), 0.05    # co mép để bỏ sai số dây cung của lưới
+        if area.is_empty:                        # mặt hẹp hơn 0.2 mm: tính là bị che khi che quá nửa
+            area, least = full, full.area / 2
+        key = (up, round(z, 3))
+        if key not in self.cache:
+            sign = 1.0 if up else -1.0
+            above = self.m.trim_by_plane((0.0, 0.0, sign), sign * z + 0.01).project()
+            region = Polygon()
+            for ring in above.to_polygons():     # chẵn lẻ: vòng trong vòng là lỗ
+                if len(ring) >= 3:
+                    region = region.symmetric_difference(make_valid(Polygon(ring)))
+            self.cache[key] = region
+        return area.intersection(self.cache[key]).area > least
+
+
 def _silhouette(solid, levels, bbox) -> tuple[list, list]:
     """(viền phôi, lỗ thủng) theo hình chiếu chính xác của khối.
 
@@ -491,6 +543,8 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
     chamfers: dict[tuple, list] = {}
     skipped = 0
     levels = {z_low, z_high}
+    mesh = _manifold(solid) if visible_only else None
+    covered = _Cover(solid, mesh)
     for face, (lo, hi) in zip(faces, ranges):
         levels.update((lo, hi))
         surf = BRepAdaptor_Surface(face)
@@ -505,7 +559,7 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
             if depth < 0.005:
                 skins[side].append(outer.polygon())
             elif depth < T - 0.005:
-                if visible_only and _covered(solid, face, side == "F", depth + 1):
+                if visible_only and covered(face, side == "F", lo, depth + 1):
                     skipped += 1
                     continue
                 floors.setdefault((side, depth), []).append((outer, inner))
@@ -532,7 +586,14 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
     _fn(BRepBndLib, "Add")(solid, box)
     lo_p, hi_p = box.CornerMin(), box.CornerMax()
     bbox = (lo_p.X(), lo_p.Y(), hi_p.X(), hi_p.Y())
-    outline, thr = _silhouette(solid, sorted(levels), bbox)
+    levels = sorted(levels)
+    outline, thr = [], []
+    if sum(b - a >= 0.005 for a, b in zip(levels, levels[1:])) > MAX_SLICES:
+        mesh = mesh or _manifold(solid)
+        if mesh is not None:
+            outline, thr = _projected_silhouette(mesh)
+    if not outline:
+        outline, thr = _silhouette(solid, levels, bbox)
     if not outline:
         raise ValueError("File 3D không có khối nào.")
 
