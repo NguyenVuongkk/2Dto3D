@@ -114,6 +114,20 @@ class _PosBox(QtWidgets.QComboBox):
         e.ignore()
 
 
+class _Date(QtWidgets.QDateEdit):
+    """Ô ngày dd/mm/yyyy có lịch chọn; chưa có ngày thì để sẵn hôm nay."""
+
+    def __init__(self, iso: str):
+        super().__init__()
+        self.setDisplayFormat("dd/MM/yyyy")
+        self.setCalendarPopup(True)
+        self.setDate(QtCore.QDate.fromString(iso, QtCore.Qt.ISODate) if iso else QtCore.QDate.currentDate())
+        self.setMinimumWidth(140)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 class _Spin(QtWidgets.QDoubleSpinBox):
     def __init__(self, lo: float, hi: float, decimals: int):
         super().__init__()
@@ -728,6 +742,23 @@ class AssemblyEditor(QtWidgets.QWidget):
         row.addStretch(1)
         v.addLayout(row)
 
+        row = QtWidgets.QHBoxLayout()
+        self.dates: dict[str, tuple[QtWidgets.QCheckBox, QtWidgets.QDateEdit]] = {}
+        for attr, text in (("ordered", "Ngày khách đặt đơn:"), ("delivery", "Ngày giao hàng:")):
+            check = QtWidgets.QCheckBox(tr(text))
+            check.setToolTip(tr("Tích để điền ngày; ngày đã điền được in ở đầu bản vẽ PDF"))
+            edit = _Date(getattr(asm, attr))
+            check.setChecked(bool(getattr(asm, attr)))
+            edit.setEnabled(check.isChecked())
+            check.toggled.connect(lambda _, a=attr: self._date_changed(a))
+            edit.dateChanged.connect(lambda _, a=attr: self._date_changed(a))
+            row.addWidget(check)
+            row.addWidget(edit)
+            row.addSpacing(16)
+            self.dates[attr] = (check, edit)
+        row.addStretch(1)
+        v.addLayout(row)
+
         host = QtWidgets.QWidget()
         tables = QtWidgets.QVBoxLayout(host)
         tables.setContentsMargins(0, 0, 0, 0)
@@ -847,6 +878,12 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.show_totals()
         self._material_changed()
 
+    def _date_changed(self, attr: str):
+        check, edit = self.dates[attr]
+        edit.setEnabled(check.isChecked())
+        setattr(self.asm, attr, edit.date().toString(QtCore.Qt.ISODate) if check.isChecked() else "")
+        self._material_changed()
+
     def _edited(self):
         self.extra.show_values()
         self._material_changed()
@@ -902,6 +939,10 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
+        if self.asm.ordered and self.asm.delivery and self.asm.delivery < self.asm.ordered:
+            late = QtWidgets.QListWidgetItem("⚠ " + tr("Ngày giao hàng đang sớm hơn ngày khách đặt đơn."))
+            late.setForeground(QtGui.QColor(theme.WARNING))
+            self.issues.addItem(late)
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         for i in self.asm.issues:
             it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")

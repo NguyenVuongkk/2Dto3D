@@ -358,10 +358,10 @@ GUIDE: list[tuple[Pair, Pair]] = [
     (("6. Lắp ghép + PDF", "6. 装配 + PDF"),
      ("Vẽ khung layer lapghep và đặt các block đặt tên theo quy tắc block (BASE / Tren / Duoi / CHOT). Cửa sổ xem trước "
       "hiện bộ lắp ghép: kéo thanh mức tách, đổi vị trí / cấp / khe hở / vật liệu trong bảng, bấm dòng lỗi chạm nhau "
-      "để thấy vùng giao. Nút Xuất bản vẽ lắp ráp PDF ra 1 trang A4 ngang có mã bản vẽ và bảng thông số.",
+      "để thấy vùng giao. Nút Xuất bản vẽ lắp ráp PDF ra 1 trang A4 dọc có mã bản vẽ, bảng thông số, ngày khách đặt đơn và ngày giao hàng (điền ở bảng bên phải).",
       "绘制 lapghep 图层的框，并按块命名规则（BASE / Tren / Duoi / CHOT）放置块。预览窗口显示装配体："
       "拖动分离程度滑块，在表中修改位置 / 级数 / 间隙 / 材料，点击“相互接触”的错误行可看到干涉区域。"
-      "“导出装配图 PDF”生成带图号和参数表的 A4 横向单页。")),
+      "“导出装配图 PDF”生成带图号和参数表的 A4 纵向单页（含右侧填写的下单日期和交货日期）。")),
     (("7. Nhập STEP 3D, 3D → 2D", "7. 导入 STEP 3D，3D → 2D"),
      ("Nhập 3D → block 2D: biến file STEP thành block 2D để chép vào bản vẽ lắp ghép (khi dựng 3D vẫn dùng khối "
       "gốc). 3D → bản vẽ 2D: xuất STEP thành DXF gia công (cùng độ sâu chung 1 layer, nét kín, cung tròn thật).",

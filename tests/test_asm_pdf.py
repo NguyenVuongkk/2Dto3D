@@ -1,4 +1,4 @@
-"""PDF lắp ráp: khổ dọc/ngang cho hình to nhất, chữ cao 3,5 mm, chữ dài xuống dòng chứ không bị cắt."""
+"""PDF lắp ráp: đúng 1 trang A4 dọc, chữ 3,5 mm (nhiều linh kiện thì nhỏ lại), chữ dài xuống dòng."""
 from __future__ import annotations
 
 import os
@@ -58,27 +58,21 @@ def test_text_at_least_3_5_mm():
 ROW = ["1", "KTD002122-01", "全程载具", "250", "165", "5", "Nhôm A6061", "1", "10", "400.0 g"]
 
 
-@pytest.mark.parametrize("pic,portrait", [((550, 1000), True), ((1600, 700), False)])
-def test_orientation_follows_picture(pic, portrait):
-    """Hình cao -> khổ dọc, hình rộng -> khổ ngang; bảng không đè lên vùng hình."""
-    from jig2d3d.ui.asm_pdf import M, choose_page, text_px
-    dev = _device()
-    page = choose_page(dev, text_px(dev), pic, [ROW] * 8, ("BẢN VẼ", ["Kích thước"]), (400, 400, 90, 4))
-    assert page.portrait == portrait and page.mode == "bottom"
-    assert page.area.bottom() <= page.size[1] - M - page.table.height
-    assert page.table.width <= page.size[0] - 2 * M
+HEAD = ("BẢN VẼ", ["Kích thước"], ["Ngày giao hàng: 20/12/2026"])
 
 
-def test_long_table_moves_to_next_page():
-    from jig2d3d.ui.asm_pdf import COLUMNS, choose_page, layout_table, table_pages, text_px
+@pytest.mark.parametrize("n,full_size", [(8, True), (60, False), (300, False)])
+def test_everything_on_one_portrait_page(n, full_size):
+    """Bảng ngắn giữ chữ 3,5 mm; bảng dài thì thu nhỏ chữ / bảng, không đè lên hình, không tràn trang."""
+    from jig2d3d.ui.asm_pdf import M, MIN_PIC_H, choose_page, text_px
     dev = _device()
-    px = text_px(dev)
-    rows = [ROW] * 60
-    assert choose_page(dev, px, (550, 1000), rows, ("BẢN VẼ", ["Kích thước"]), (400, 400, 90, 4)).mode == "next"
-    table = layout_table(dev, px, COLUMNS, rows, 2830)
-    pages = table_pages(table, 1960)
-    assert len(pages) > 1 and all(p[0] == 0 for p in pages)
-    assert [r for p in pages for r in p[1:]] == list(range(1, 61))                  # không mất dòng nào
+    page = choose_page(dev, (1600, 700), [ROW] * n, HEAD, lambda px: (300, 300, 90, 4))
+    w, h = page.size
+    assert w < h and (page.px == text_px(dev)) == full_size
+    top = h - M - page.table.height * page.table_scale
+    assert page.area.bottom() <= top and page.area.height() >= MIN_PIC_H
+    assert page.table.width * page.table_scale <= w - 2 * M + 1
+    assert len(page.table.cells) == n + 1                                            # không mất dòng nào
 
 
 @pytest.mark.parametrize("n", [4, 9, 30])
@@ -87,13 +81,39 @@ def test_pdf_export(tmp_path, n):
     _device()
     asm = build_asm(tmp_path, n)
     assert len(asm.parts) == n
+    asm.ordered, asm.delivery = "2026-12-01", "2026-12-20"
     out = tmp_path / f"o{n}.pdf"
     asm_pdf.export_assembly_pdf(asm, str(out), "test", ["#6fa8dc"] * n, 0.6)
     data = out.read_bytes()
     assert data.startswith(b"%PDF")
     import re
-    pages = len(re.findall(rb"/Type\s*/Page[^s]", data))
-    assert pages == 1 if n < 10 else pages >= 1
+    assert len(re.findall(rb"/Type\s*/Page[^s]", data)) == 1
+    box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", data)
+    assert float(box[1]) < float(box[2])                                             # khổ dọc
+
+
+def test_order_dates_saved_and_printed(tmp_path):
+    from jig2d3d.core.assembly import build_assembly, positions_path, save_positions
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView
+    from jig2d3d.ui.asm_pdf import order_info
+    _device()
+    asm = build_asm(tmp_path, 3)
+    assert order_info(asm) == []
+    view = AssemblyView(asm, "don")
+    ed = AssemblyEditor(asm, view)
+    from PySide6 import QtCore
+    for attr, day in (("ordered", 1), ("delivery", 20)):
+        check, edit = ed.dates[attr]
+        check.setChecked(True)
+        edit.setDate(QtCore.QDate(2026, 12, day))
+    again = build_assembly(JigModel(asm.source))
+    assert (again.ordered, again.delivery) == ("2026-12-01", "2026-12-20")
+    assert order_info(again) == ["Ngày khách đặt đơn: 01/12/2026", "Ngày giao hàng: 20/12/2026"]
+    ed.dates["ordered"][0].setChecked(False)
+    ed.dates["delivery"][0].setChecked(False)
+    assert not os.path.exists(positions_path(asm)) and order_info(asm) == []
+    view.close_plotter()
 
 
 def test_heading_project_code_and_materials():
