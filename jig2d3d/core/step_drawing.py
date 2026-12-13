@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 import ezdxf
 import numpy as np
+from ezdxf.enums import TextEntityAlignment
 from shapely import make_valid
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
@@ -461,8 +462,23 @@ def _join(segs: list) -> list:
     return chains
 
 
-def read_drawing(solid, name: str) -> PartDrawing:
-    """Phân tích 1 khối đã đặt đúng hướng (đáy z = 0) thành các nét theo độ sâu."""
+def _covered(solid, face, up: bool, height: float) -> bool:
+    """Phía trước mặt phẳng ngang còn vật liệu che (đứng từ phía nhìn không thấy trọn mặt này)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.gp import gp_Vec
+    from OCP.GProp import GProp_GProps
+    o = _occ()
+    prism = o["BRepPrimAPI"].BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, height if up else -height)).Shape()
+    props = GProp_GProps()
+    _fn(BRepGProp, "VolumeProperties")(_bool(o, "BRepAlgoAPI_Common", [solid], [prism]), props)
+    return props.Mass() > 0.01
+
+
+def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
+    """Phân tích 1 khối đã đặt đúng hướng (đáy z = 0) thành các nét theo độ sâu.
+
+    visible_only: bỏ đáy hốc bị vật liệu che (hốc ngang, gầm) – dùng cho hình chiếu ghép, để khối đùn từ
+    1 hình chiếu không bao giờ cắt lẹm vào linh kiện thật."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane
     faces = _faces(solid)
@@ -489,6 +505,9 @@ def read_drawing(solid, name: str) -> PartDrawing:
             if depth < 0.005:
                 skins[side].append(outer.polygon())
             elif depth < T - 0.005:
+                if visible_only and _covered(solid, face, side == "F", depth + 1):
+                    skipped += 1
+                    continue
                 floors.setdefault((side, depth), []).append((outer, inner))
         elif (kind == GeomAbs_Plane and abs(nz) < 1e-3) or \
                 (kind == GeomAbs_Cylinder and abs(surf.Cylinder().Axis().Direction().Z()) > 0.999):
@@ -582,8 +601,10 @@ def _needs_inside(part: PartDrawing, loops) -> bool:
             and big.exterior.hausdorff_distance(plate.exterior) <= 0.1 * min(x1 - x0, y1 - y0) + 0.01)
 
 
-def write_drawing(parts: list[PartDrawing], out_path: str) -> list[str]:
-    """Ghi các linh kiện thành 1 file DXF xếp theo hàng, tên ghi dưới từng cái. Trả về tên layer đã tạo."""
+def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None = None) -> list[str]:
+    """Ghi các linh kiện thành 1 file DXF, tên ghi dưới từng cái. Trả về tên layer đã tạo.
+
+    places: góc trái-dưới (x, y) của từng linh kiện; không có thì xếp thành 1 hàng."""
     inside = {key for p in parts for key, loops in p.pockets.items() if loops and _needs_inside(p, loops)}
     doc = ezdxf.new("R2018", units=4)
     msp = doc.modelspace()
@@ -599,9 +620,10 @@ def write_drawing(parts: list[PartDrawing], out_path: str) -> list[str]:
     depths = sorted({k for p in parts for k in p.pockets})
     colors = {k: palette[i % len(palette)] for i, k in enumerate(depths)}
     x = 0.0
-    for part in parts:
+    for n, part in enumerate(parts):
         x0, y0, x1, _ = part.bounds
-        dx, dy = x - x0, -y0
+        left, bottom = places[n] if places else (x, 0.0)
+        dx, dy = left - x0, bottom - y0
         for lp in part.outline:
             _add_path(msp, lp.segs, True, layer(f"PHOI {fmt(part.T)}", 7), dx, dy)
         for key in sorted(part.pockets):
@@ -615,8 +637,11 @@ def write_drawing(parts: list[PartDrawing], out_path: str) -> list[str]:
             name = "VAT " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
             for segs, closed in chains:
                 _add_path(msp, segs, closed, layer(name, 8), dx, dy)
-        msp.add_text(part.name, height=TEXT_H, dxfattribs={"layer": layer("TEN", 9)}).set_placement(
-            (x, -TEXT_H * 2))
+        label = msp.add_text(part.name, height=TEXT_H, dxfattribs={"layer": layer("TEN", 9)})
+        if places:      # canh giữa: hình chiếu hẹp hơn chữ vẫn nhận đúng tên
+            label.set_placement((left + (x1 - x0) / 2, bottom - TEXT_H), align=TextEntityAlignment.TOP_CENTER)
+        else:
+            label.set_placement((x, -TEXT_H * 2))
         x += (x1 - x0) + 30
     doc.saveas(out_path)
     return used
