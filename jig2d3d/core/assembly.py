@@ -130,6 +130,7 @@ class Assembly:
     read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
     ignored: list[Issue] = field(default_factory=list)        # người dùng bỏ qua (core/ignored.py)
     source: str = ""                                          # đường dẫn DXF
+    tag: str = ""                                             # tên bộ khi bản vẽ có nhiều khung 'lapghep'
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
@@ -323,6 +324,7 @@ def build_assembly(base: JigModel) -> Assembly:
 
     asm.read_issues = list(asm.issues)
     asm.source = base.path
+    asm.tag = getattr(base, "asm_set", "")
     load_positions(asm)
     read_view_heights(asm, base.view_inserts)
     restack(asm)
@@ -437,6 +439,12 @@ def reset_positions(asm: Assembly):
 
 
 def positions_path(asm: Assembly) -> str:
+    """'<tên DXF>.lapghep.json'; bản vẽ nhiều bộ thì mỗi bộ 1 file '<tên DXF>.<tên bộ>.lapghep.json'."""
+    return os.path.splitext(asm.source)[0] + (f".{asm.tag}" if asm.tag else "") + ".lapghep.json"
+
+
+def _shared_path(asm: Assembly) -> str:
+    """File lưu chung từ lúc bản vẽ còn 1 khung: bộ chưa có file riêng thì đọc tạm file này."""
     return os.path.splitext(asm.source)[0] + ".lapghep.json"
 
 
@@ -474,12 +482,18 @@ def save_positions(asm: Assembly):
     if data:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
+    elif asm.tag and os.path.exists(_shared_path(asm)):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")                        # không để đọc lại thiết lập cũ trong file chung
     elif os.path.exists(path):
         os.remove(path)
 
 
 def load_positions(asm: Assembly):
     path = positions_path(asm)
+    shared = bool(asm.tag) and not os.path.exists(path)
+    if shared:
+        path = _shared_path(asm)
     if not asm.source or not os.path.exists(path):
         return
     try:
@@ -496,7 +510,7 @@ def load_positions(asm: Assembly):
         asm.sets = max(1, int(data.get("_sets", 1)))
         asm.merged = {str(n) for n in data.get("_merge", [])} & set(asm.clusters)
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
-        for block in missing:
+        for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
         for row in asm.extra:
             if row.material not in PART_DENSITY:

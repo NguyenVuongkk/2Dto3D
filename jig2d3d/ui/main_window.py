@@ -23,6 +23,8 @@ from .help_data import collect_from_model
 from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
 from .settings_dialog import NamingSettingsDialog
+from ..core.asm_sets import asm_sets, use_set
+from ..core.assembly import save_positions
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .view2d import View2D
 from .view3d import MATERIALS, View3D, aci_rgb
@@ -793,6 +795,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.show_name_check(note, model=base)
                 return
             q = note + "\n\n" + tr("Bạn có muốn xuất 3D không?")
+        elif len(asm_sets(base)) > 1:
+            q = tr("Bản vẽ có {n} linh kiện và {s} bộ lắp ghép (mỗi khung 'lapghep' 1 bộ).\n"
+                   "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?", n=len(parts), s=len(asm_sets(base)))
         elif base.asm_inserts:
             q = tr("Bản vẽ có {n} linh kiện và 1 bộ lắp ghép ({k} block trong khung 'lapghep').\n"
                    "Bạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?", n=len(parts), k=len(base.asm_inserts))
@@ -952,15 +957,16 @@ class MainWindow(QtWidgets.QMainWindow):
             tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
         self._wait(job)
         items = job.result
-        asm = None
-        if base.asm_inserts:
-            dlg.setLabelText(tr("Đang dựng bộ lắp ghép..."))
+        sets = asm_sets(base)
+        asms = []                            # mỗi khung 'lapghep' 1 bộ
+        for k in range(len(sets)):
+            dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {sets[k].name}" if sets[k].name else ""))
             dlg.setRange(0, 0)
-            aj = AsmJob(base)
+            aj = AsmJob(use_set(base, sets, k))
             self._wait(aj)
             if aj.error:
                 raise RuntimeError(aj.error)
-            asm = aj.result
+            asms.append(aj.result)
         dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
         dlg.setRange(0, 0)
         QtWidgets.QApplication.processEvents()
@@ -971,13 +977,27 @@ class MainWindow(QtWidgets.QMainWindow):
 
         title = os.path.basename(base.path)
         state = None
+        current, exported = 0, ""            # bộ đang xem; thông báo của lần xuất gần nhất
         while True:
-            box = BatchDialog(self, title, items, asm, stem + "_lapghep", note, base=base)
+            asm = asms[current] if asms else None
+            tag = f"_{asm.tag}" if asm is not None and asm.tag else ""
+            box = BatchDialog(self, title, items, asm, stem + tag + "_lapghep", note, base=base,
+                              sets=[s.name for s in sets], current=current)
             box.finished.connect(lambda _: self._follow_renames(box.renames))
             if state is not None:
                 box.restore_state(state)
                 state = None
             code = box.exec()
+            for renames in box.renames:      # đổi tên vật liệu: các bộ chưa hiện cũng theo
+                for other in asms:
+                    if other is not asm:
+                        for q in (*other.parts, *other.extra):
+                            q.material = renames.get(q.material, q.material)
+                        save_positions(other)
+            if code == BatchDialog.SWITCH:
+                state = box.view_state()
+                current = box.chosen_set
+                continue
             if code == BatchDialog.RELANG:          # đổi ngôn ngữ ngay trong cửa sổ xem trước
                 state = box.view_state()
                 self.cb_lang.setCurrentIndex(self.cb_lang.findData(box.cb_lang.currentData()))
@@ -985,7 +1005,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     note = "\n".join(export_notes(base, select_parts(base)))
                 continue
             if code != QtWidgets.QDialog.Accepted:
-                return tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
+                return exported or tr("Đã huỷ xuất hàng loạt. Sửa bản vẽ rồi làm lại từ đầu.")
             todo, asm_out = box.export_plan()
             models = [b.model for b, _ in todo if b.model is not None]
             bad = sum(1 for m in models if m.errors) + (1 if asm_out is not None and asm_out.errors else 0)
@@ -1007,12 +1027,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 continue
             self.settings.setValue("last_out_dir", d)
             jobs = [(b, os.path.join(d, nm + ".step"), nm) for b, nm in todo]
-            asm_path = os.path.join(d, stem + "_lapghep.step") if asm_out is not None else ""
+            asm_path = os.path.join(d, stem + tag + "_lapghep.step") if asm_out is not None else ""
             exist = [j for j in jobs if os.path.exists(j[1])] + ([1] if asm_path and os.path.exists(asm_path) else [])
             if exist and not self._ask(tr("Có {n} file đã tồn tại trong thư mục. Ghi đè?", n=len(exist))):
                 continue
-            break
+            exported = self._export_step_files(base, jobs, mode, asm_out, asm_path, d)
+            if len(sets) < 2:
+                return exported
+            state = box.view_state()         # nhiều bộ: quay lại để chọn bộ khác, đóng cửa sổ khi xong
 
+    def _export_step_files(self, base, jobs, mode, asm_out, asm_path, d) -> str:
         total = len(jobs) + (1 if asm_path else 0)
         if not total:
             return tr("Không có gì để xuất.")

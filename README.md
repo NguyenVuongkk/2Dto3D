@@ -148,6 +148,14 @@ Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo:
 dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
+### Nhiều bộ lắp ráp trong 1 bản vẽ
+
+Vẽ nhiều khung `lapghep` (không chồng lên nhau) thì **mỗi khung là 1 bộ riêng**, mỗi bộ cần 1 tấm `BASE` của nó. Ghi chữ ngay **dưới khung** để đặt tên bộ (không ghi thì `Bo1`, `Bo2`… theo thứ tự trên → dưới, trái → phải).
+
+- Cửa sổ xem trước có ô **Bộ lắp ráp** để chuyển bộ. STEP lắp ráp và PDF xuất cho bộ đang xem, tên file kèm tên bộ; xuất STEP xong cửa sổ mở lại để làm bộ tiếp theo.
+- Vật liệu, màu, số bộ, bảng phụ nhớ riêng trong `<tên DXF>.<tên bộ>.lapghep.json` (đổi tên bộ thì thiết lập của bộ đó trở về mặc định).
+- Có khung `xuatbanve` thì chỉ lấy các khung `lapghep` nằm hẳn trong nó.
+
 ### Gom cụm thành block
 
 Trong khung `lapghep` có thể gom nhiều linh kiện thành 1 block cụm, cụm lại nằm trong cụm lớn hơn. Phần mềm tự mở ra lấy từng linh kiện, không sửa bản vẽ, không cần explode. Tên block cụm đặt tuỳ ý (đừng ghi vị trí lắp); vị trí lắp vẫn ghi ở tên từng block linh kiện. Block hình chiếu `HC_…` cũng gom cụm được.

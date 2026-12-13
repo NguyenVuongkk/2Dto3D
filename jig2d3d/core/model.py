@@ -423,7 +423,9 @@ class JigModel:
             chosen = [f for f in self.asm_frames if self.in_export(f)]
             self.asm_skipped = sum(1 for f in self.asm_frames
                                    if f not in chosen and any(f.contains(c) for c in asm_at))
-            self.asm_inserts = [e for e, c in zip(self.asm_inserts, asm_at) if any(f.contains(c) for f in chosen)]
+            keep = [(e, c) for e, c in zip(self.asm_inserts, asm_at) if any(f.contains(c) for f in chosen)]
+            self.asm_inserts, asm_at = [e for e, _ in keep], [c for _, c in keep]
+        self.asm_at = asm_at            # tâm từng block trong asm_inserts, để chia theo khung (core/asm_sets.py)
         for lay in doc.layers:
             name = lay.dxf.name
             self.layers[name] = LayerInfo(name, abs(lay.color), parse_layer(name),

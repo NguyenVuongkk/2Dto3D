@@ -256,6 +256,9 @@ ZH = {
     "{name} ({n} linh kiện)": "{name}（{n} 个零件）",
     "Tích: cả cụm là 1 chi tiết (gồm nhiều thân, không hàn dính). Bỏ tích: mỗi linh kiện 1 chi tiết. Màn hình 3D, bảng vật tư và PDF không đổi.":
         "勾选：整个组件为一个零件（含多个实体，不熔合）。不勾选：每个零件单独输出。三维视图、物料表和PDF不变。",
+    "Bộ lắp ráp:": "装配组：",
+    "Bản vẽ có {n} linh kiện và {s} bộ lắp ghép (mỗi khung 'lapghep' 1 bộ).\nBạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?":
+        "图纸中有 {n} 个零件和 {s} 个装配组（每个 'lapghep' 框一组）。\n是否批量导出3D（含装配）？",
     "Linh kiện gia công": "加工件", "Linh kiện tiêu chuẩn": "标准件", "Bảng phụ": "附加表",
     "LINH KIỆN GIA CÔNG": "加工件", "LINH KIỆN TIÊU CHUẨN": "标准件", "BẢNG PHỤ": "附加表",
     "Chuyển sang bảng phụ": "移到附加表", "Xoá": "删除", "Thêm dòng bảng phụ": "附加表添加行", "Trả về": "移回",

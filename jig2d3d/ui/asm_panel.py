@@ -508,7 +508,7 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
 
 def ask_export_views(parent, asm: Assembly):
     """Hỏi nơi lưu rồi xuất DXF hình chiếu đứng (block HC_…) để chỉnh chiều cao trong CAD."""
-    stem = os.path.splitext(asm.source)[0]
+    stem = os.path.splitext(asm.source)[0] + (f"_{asm.tag}" if asm.tag else "")
     path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất hình chiếu đứng"), stem + "_hinhchieu.dxf",
                                                     "DXF (*.dxf)")
     if not path:
