@@ -69,6 +69,9 @@ def _to_xy(vs) -> np.ndarray:
     return np.array([(v.x, v.y) for v in vs], dtype=float)
 
 
+VIEW_PREFIX = "HC_"      # block hình chiếu đứng do phần mềm xuất (core/asm_views.py)
+
+
 def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
     """INSERT của block có tên 'lapghep' / 'xuatbanve' (người dùng đặt cả khung thành 1 block)."""
     if e.dxftype() != "INSERT":
@@ -328,7 +331,11 @@ class JigModel:
     def _read(self):
         doc = self.doc
         totals: dict[str, int] = {}
-        per = [(e, list(_entity_shapes(e))) for e in doc.modelspace()]
+        # block hình chiếu chỉ để đọc chiều cao: không phải linh kiện, không phải nét gia công
+        self.view_inserts = [e for e in doc.modelspace()
+                             if e.dxftype() == "INSERT" and e.dxf.name.upper().startswith(VIEW_PREFIX)]
+        views = {e.dxf.handle for e in self.view_inserts}
+        per = [(e, list(_entity_shapes(e))) for e in doc.modelspace() if e.dxf.handle not in views]
         # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)
         export_ins = [e for e, _ in per if _is_frame_insert(e, "XUAT")]
         marks = [s for e, ss in per

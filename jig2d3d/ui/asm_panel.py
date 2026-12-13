@@ -1,4 +1,4 @@
-"""Khung xem 3D bộ lắp ghép: hình lớn (nét cạnh, mức tách), bảng đổi vị trí lắp + vật liệu, xuất PDF."""
+"""Khung xem 3D bộ lắp ghép: hình lớn (nét cạnh, mức tách), bảng vật liệu, xuất PDF và hình chiếu đứng."""
 from __future__ import annotations
 
 import os
@@ -7,7 +7,8 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
+from ..core.assembly import Assembly, explode_offsets, save_positions
+from ..core.asm_views import export_front_view
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, remove_row, row_parts, standard_parts,
                         strip_standard)
 from ..core.materials import material_label
@@ -67,7 +68,6 @@ def make_plotter(parent, center):
 
 
 CHROME_COMBO = 44     # lề + nút thả xuống của ô chọn trong bảng (theme.py: padding 6 + 18, viền 2)
-CHROME_SPIN = 32      # lề + cặp nút tăng/giảm của ô số trong bảng
 CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
 
 
@@ -99,43 +99,15 @@ class MaterialBox(QtWidgets.QComboBox):
         e.ignore()
 
 
-class _PosBox(QtWidgets.QComboBox):
-    def __init__(self):
-        super().__init__()
-        labels = (("BASE", "Tấm nền"), ("TREN", "Lắp trên"), ("DUOI", "Lắp dưới"), ("CHOT", "Chốt"))
-        for key, text in labels:
-            self.addItem(tr(text), key)
-        f13 = QtGui.QFont("Segoe UI")
-        f13.setPixelSize(13)
-        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(tr(t)) for _, t in labels)
-        self.setMinimumWidth(w + CHROME_COMBO)
-
-    def wheelEvent(self, e):
-        e.ignore()
-
-
-class _Spin(QtWidgets.QDoubleSpinBox):
-    def __init__(self, lo: float, hi: float, decimals: int):
-        super().__init__()
-        self.setRange(lo, hi)
-        self.setDecimals(decimals)
-        self.setKeyboardTracking(False)          # gõ xong mới xếp lại
-
-    def wheelEvent(self, e):
-        e.ignore()
-
-
-HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu",
-           "Khối lượng")
-C_ALIAS, C_QTY, C_TOTAL, C_POS, C_COLOR, C_MASS = 1, 2, 3, 4, 8, 9
+HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", "Màu", "Khối lượng")
+C_ALIAS, C_QTY, C_TOTAL, C_MAT, C_COLOR, C_MASS = 1, 2, 3, 4, 5, 6
 
 
 class PartTable(QtWidgets.QTableWidget):
-    """Bảng linh kiện trong bộ lắp ghép: đổi vị trí, cấp, khoảng cách, vật liệu từng dòng."""
+    """Bảng linh kiện trong bộ lắp ghép: tên thay thế, số lượng, vật liệu, màu từng dòng."""
     changed = QtCore.Signal()      # đổi vật liệu
     painted = QtCore.Signal()      # đổi màu
     renamed = QtCore.Signal()      # đổi tên thay thế
-    moved = QtCore.Signal()        # đổi vị trí -> đã xếp lại
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
     resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
@@ -168,7 +140,7 @@ class PartTable(QtWidgets.QTableWidget):
 
     @staticmethod
     def _group(parts) -> list[list]:
-        """Linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng."""
+        """Linh kiện giống nhau (cùng tên block, vị trí theo tên, vật liệu) gộp thành 1 dòng, ghi số lượng."""
         groups: dict[tuple, list] = {}
         for q in parts:
             groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
@@ -226,18 +198,13 @@ class PartTable(QtWidgets.QTableWidget):
             alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
-            pos, level, gap = _PosBox(), _Spin(1, 20, 0), _Spin(-2000, 2000, 2)
             mat = MaterialBox(p.material)
-            for c, w in enumerate((pos, level, gap, mat), start=C_POS):
-                self.setCellWidget(row, c, w)
+            self.setCellWidget(row, C_MAT, mat)
             color = PaletteButton(p.color)
             self.setCellWidget(row, C_COLOR, color)
             self.colors.append(color)
             self.setItem(row, C_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
-            self.rows.append((pos, level, gap, mat))
-            pos.currentIndexChanged.connect(lambda _, r=row: self._move(r))
-            level.valueChanged.connect(lambda _, r=row: self._move(r))
-            gap.valueChanged.connect(lambda _, r=row: self._move(r))
+            self.rows.append(mat)
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
             color.changed.connect(lambda _, r=row: self._paint(r))
             alias.textChanged.connect(lambda _, r=row: self._alias(r))
@@ -272,9 +239,6 @@ class PartTable(QtWidgets.QTableWidget):
                 lambda: natural(p.alias or part_code(p)),
                 lambda: len(grp),
                 lambda: len(grp),
-                lambda: (("TREN", "BASE", "DUOI", "CHOT").index(p.bn.pos), p.bn.level),
-                lambda: p.bn.level,
-                lambda: p.bn.gap,
                 lambda: natural(material_label(p.material)),
                 lambda: PART_COLORS.index(p.color) if p.color in PART_COLORS else -1,
                 lambda: sum(q.mass_g for q in grp),
@@ -316,16 +280,12 @@ class PartTable(QtWidgets.QTableWidget):
         fb.setBold(True)
         fmb = QtGui.QFontMetrics(fb)
         head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in HEADERS]
-        pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
-        gap_txt = "-2000.00"
+        mat = self.rows[0] if self.rows else None
         want = [
             max((fm.horizontalAdvance(strip_standard(p.block)) for p in self.parts), default=0) + CHROME_CELL + 22,
             130,                                                              # cột tên thay thế
             fm.horizontalAdvance("0000") + CHROME_CELL,
             fm.horizontalAdvance("000000") + CHROME_CELL,
-            pos.minimumWidth() if pos else 0,
-            fm.horizontalAdvance("20") + CHROME_SPIN + 8,
-            fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
             mat.minimumWidth() if mat else 0,
             fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
@@ -343,31 +303,17 @@ class PartTable(QtWidgets.QTableWidget):
 
     def sync(self):
         """Đưa giá trị đang dùng của từng linh kiện lên bảng."""
-        for row, (p, (pos, level, gap, _)) in enumerate(zip(self.parts, self.rows)):
-            for w in (pos, level, gap):
-                w.blockSignals(True)
-            pos.setCurrentIndex(pos.findData(p.bn.pos))
-            level.setValue(max(1, p.bn.level))
-            gap.setValue(p.bn.gap)
-            level.setEnabled(p.bn.pos in ("TREN", "DUOI"))
-            gap.setEnabled(p.bn.pos != "BASE")
-            for w in (pos, level, gap):
-                w.blockSignals(False)
+        for row, p in enumerate(self.parts):
             it = self.item(row, 0)
             it.setForeground(QtGui.QColor(role_color(p)))
-            it.setToolTip(tr("{name}: z {a} → {b} mm, dày {t} mm", name=p.block,
-                             a=f"{p.z0:g}", b=f"{p.z1:g}", t=f"{p.T:g}"))
-
-    def _move(self, row: int):
-        pos, level, gap, _ = self.rows[row]
-        for q in self.groups[row]:
-            set_position(self.asm, q, pos.currentData(), int(level.value()), gap.value())
-        self.sync()
-        self.moved.emit()
+            tip = tr("{name}: z {a} → {b} mm, dày {t} mm", name=p.block, a=f"{p.z0:g}", b=f"{p.z1:g}", t=f"{p.T:g}")
+            if p.view_z is not None:
+                tip += "\n" + tr("Chiều cao theo hình chiếu đứng")
+            it.setToolTip(tip)
 
     def _pick(self, row: int):
         for q in self.groups[row]:
-            q.material = self.rows[row][3].currentData()
+            q.material = self.rows[row].currentData()
         self.item(row, C_MASS).setText(self._mass_text(row))
         self.changed.emit()
 
@@ -382,14 +328,14 @@ class PartTable(QtWidgets.QTableWidget):
         self.renamed.emit()
 
     def reload_materials(self):
-        for (*_, mat), p in zip(self.rows, self.parts):
+        for mat, p in zip(self.rows, self.parts):
             mat.reload(p.material)
         self._fit_columns()
 
     def show_values(self):
         """Vật liệu / màu bị đổi từ bên ngoài bảng (thẻ linh kiện): đưa lên bảng, không phát tín hiệu."""
         for row, p in enumerate(self.parts):
-            mat = self.rows[row][3]
+            mat = self.rows[row]
             mat.blockSignals(True)
             mat.setCurrentIndex(mat.findData(p.material))
             mat.blockSignals(False)
@@ -559,6 +505,27 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
             QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
 
 
+def ask_export_views(parent, asm: Assembly):
+    """Hỏi nơi lưu rồi xuất DXF hình chiếu đứng (block HC_…) để chỉnh chiều cao trong CAD."""
+    stem = os.path.splitext(asm.source)[0]
+    path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất hình chiếu đứng"), stem + "_hinhchieu.dxf",
+                                                    "DXF (*.dxf)")
+    if not path:
+        return
+    if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(asm.source)):
+        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Không được ghi đè lên bản vẽ gốc, hãy chọn tên khác."))
+        return
+    try:
+        export_front_view(asm, path)
+    except Exception as e:
+        traceback.print_exc()
+        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Lỗi xuất hình chiếu:\n{e}", e=str(e)))
+        return
+    QtWidgets.QMessageBox.information(parent, "DXF", tr(
+        "Đã lưu: {fn}\n\nMở trong CAD, chép các block HC_… vào bản vẽ gốc (ngoài khung 'lapghep'), kéo lên / "
+        "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.", fn=path))
+
+
 def size_text(asm: Assembly) -> str:
     x, y, z = (f"{round(v, 2):g}" for v in asm.only_shown().size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
@@ -610,8 +577,13 @@ class AssemblyView(QtWidgets.QWidget):
         pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100,
                                                    self.cb_open_pdf.isChecked()))
         pdf.setEnabled(bool(asm.parts))
+        views = QtWidgets.QPushButton(tr("Xuất hình chiếu đứng"))
+        views.setToolTip(tr("DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao"))
+        views.clicked.connect(lambda: ask_export_views(self, asm))
+        views.setEnabled(bool(asm.parts))
         row3.addWidget(self.cb_open_pdf)
         row3.addStretch(1)
+        row3.addWidget(views)
         row3.addWidget(pdf)
         for r in (row1, row2, row3):
             bar.addLayout(r)
@@ -695,17 +667,16 @@ class AssemblyView(QtWidgets.QWidget):
 
 
 class AssemblyEditor(QtWidgets.QWidget):
-    """Cột bên phải: kích thước, khối lượng, bảng đổi vị trí, danh sách lỗi."""
+    """Cột bên phải: kích thước, khối lượng, bảng linh kiện, danh sách lỗi."""
     materials_renamed = QtCore.Signal(dict)      # {tên cũ: tên mới}
     edited = QtCore.Signal()                     # vật liệu / màu đổi ở một bảng
-    moved = QtCore.Signal()                      # đổi vị trí lắp
 
     def __init__(self, asm: Assembly, view: AssemblyView):
         super().__init__()
         self.asm, self.view = asm, view
         v = QtWidgets.QVBoxLayout(self)
-        hint = QtWidgets.QLabel(tr("Đổi vị trí lắp ngay tại bảng này, không cần sửa bản vẽ. "
-                                   "Phần mềm tự nhớ cho file DXF này."))
+        hint = QtWidgets.QLabel(tr("Chiều cao lắp lấy theo hình chiếu đứng (block HC_…) trong bản vẽ; không có "
+                                   "thì theo tên block."))
         hint.setWordWrap(True)
         theme.set_prop(hint, role="muted")
         v.addWidget(hint)
@@ -751,7 +722,6 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.painted.connect(self._edited)                      # cùng được lưu theo file DXF
             t.painted.connect(view.restyle)
             t.renamed.connect(self._material_changed)
-            t.moved.connect(self._moved)
             t.picked.connect(lambda p, src=t: self._picked(src, p))
             t.shown_changed.connect(self._shown_changed)
             t.resorted.connect(self._material_changed)
@@ -782,12 +752,10 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.scroll.setWidget(host)
         v.addWidget(self.scroll, 3)
-        reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
-        reset.clicked.connect(self._reset)
         names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
         names.clicked.connect(self._rename_materials)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(reset, 1)
+        row.addStretch(1)
         row.addWidget(names)
         v.addLayout(row)
         self.issues = QtWidgets.QListWidget()
@@ -913,20 +881,3 @@ class AssemblyEditor(QtWidgets.QWidget):
                     break
             self.issues.addItem(it)
         self.issues.setVisible(self.issues.count() > 0)
-
-    def _moved(self):
-        try:
-            save_positions(self.asm)
-            self.save_error = ""
-        except OSError as e:
-            traceback.print_exc()
-            self.save_error = str(e)
-        for t in self.tables:                    # đổi tấm BASE kéo theo dòng ở bảng kia
-            t.sync()
-        self.view.place(refit=True)
-        self.refresh()
-        self.moved.emit()
-
-    def _reset(self):
-        reset_positions(self.asm)
-        self._moved()

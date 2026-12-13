@@ -34,7 +34,6 @@ def test_part_table_shows_full_codes(tmp_path):
     for r, part in enumerate(t.parts):
         assert t.columnWidth(0) >= fm.horizontalAdvance(part.block)        # không bị cắt thành "…"
     assert not t.horizontalScrollBar().isVisible()
-    assert t.columnWidth(5) < 70 and t.columnWidth(6) < 100                # Cấp, Khe thu gọn
 
 
 def test_part_table_groups_same_parts(tmp_path):
@@ -92,7 +91,7 @@ def test_part_table_sort_by_header(tmp_path):
     """Bấm tiêu đề cột: sắp dòng theo cột đó (ô chọn đi theo dòng), bấm lại thì đảo chiều."""
     from jig2d3d.core.assembly import build_assembly
     from jig2d3d.core.model import JigModel
-    from jig2d3d.ui.asm_panel import C_MASS, PartTable
+    from jig2d3d.ui.asm_panel import C_MASS, C_MAT, PartTable
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     doc = ezdxf.new()
     for n, w in (("P10_BASE", 80), ("P2_Tren1_0", 30)):
@@ -108,7 +107,7 @@ def test_part_table_sort_by_header(tmp_path):
     names = lambda: [t.item(r, 0).text() for r in range(t.rowCount())]
     t.sort_by(0)
     assert names() == ["P2_Tren1_0", "P10_BASE"]          # số trong tên so theo giá trị
-    assert t.rows[0][0].currentData() == "TREN"
+    assert t.cellWidget(0, C_MAT) is t.rows[0]           # ô vật liệu đi theo dòng
     t.sort_by(0)
     assert names() == ["P10_BASE", "P2_Tren1_0"]
     t.sort_by(C_MASS)
@@ -153,7 +152,7 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
     k = next(k for k, links in enumerate(dlg.links) if links[0].block == "B_Tren1_0")
     card, part = dlg.cards[k], dlg.links[k][0]
     row = dlg.editor.table.parts.index(part)
-    box = dlg.editor.table.rows[row][3]
+    box = dlg.editor.table.rows[row]
     other = next(n for n in PART_DENSITY if n != default_name())
     card.b.material = other                            # như khi chọn trong cửa sổ phóng to
     dlg._push(card, "material")

@@ -357,10 +357,13 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "文件名取自图纸下方的文字，没有则按日期 + 序号命名。xuatbanve 框用于限定导出范围。")),
     (("6. Lắp ghép + PDF", "6. 装配 + PDF"),
      ("Vẽ khung layer lapghep và đặt các block đặt tên theo quy tắc block (BASE / Tren / Duoi / CHOT). Cửa sổ xem trước "
-      "hiện bộ lắp ghép: kéo thanh mức tách, đổi vị trí / cấp / khe hở / vật liệu trong bảng, bấm dòng lỗi chạm nhau "
-      "để thấy vùng giao. Nút Xuất bản vẽ lắp ráp PDF ra 1 trang A4 ngang có mã bản vẽ và bảng thông số.",
+      "hiện bộ lắp ghép: kéo thanh mức tách, chọn vật liệu trong bảng, bấm dòng lỗi chạm nhau "
+      "để thấy vùng giao. Chỉnh chiều cao: bấm Xuất hình chiếu đứng, chép các block HC_… vào bản vẽ gốc, kéo lên / "
+      "xuống rồi mở lại (chiều cao trên hình chiếu thắng tên block). Nút Xuất bản vẽ lắp ráp PDF ra 1 trang A4 ngang "
+      "có mã bản vẽ và bảng thông số.",
       "绘制 lapghep 图层的框，并按块命名规则（BASE / Tren / Duoi / CHOT）放置块。预览窗口显示装配体："
-      "拖动分离程度滑块，在表中修改位置 / 级数 / 间隙 / 材料，点击“相互接触”的错误行可看到干涉区域。"
+      "拖动分离程度滑块，在表中选择材料，点击“相互接触”的错误行可看到干涉区域。"
+      "调整高度：点击“导出主视图”，把 HC_… 块复制到原图，上下拖动后重新打开（主视图高度优先于块名称）。"
       "“导出装配图 PDF”生成带图号和参数表的 A4 横向单页。")),
     (("7. Nhập STEP 3D, 3D → 2D", "7. 导入 STEP 3D，3D → 2D"),
      ("Nhập 3D → block 2D: biến file STEP thành block 2D để chép vào bản vẽ lắp ghép (khi dựng 3D vẫn dùng khối "

@@ -779,27 +779,17 @@ def test_assembly_missing_base(tmp_path):
     assert any("Thiếu tấm BASE" in i.message for i in a.errors)
 
 
-def test_assembly_change_position_in_app_is_remembered(tmp_path):
-    """Đổi vị trí/khoảng cách trên giao diện: xếp lại ngay, lưu cạnh DXF, mở lại vẫn giữ; trả về thì xoá."""
-    from jig2d3d.core.assembly import (build_assembly, positions_path, reset_positions, save_positions,
-                                       set_position)
+def test_assembly_saved_table_positions_are_ignored(tmp_path):
+    """Vị trí từng đổi bằng bảng (bản cũ) không còn được áp dụng, chỉ cảnh báo."""
+    import json
+    from jig2d3d.core.assembly import build_assembly, positions_path
     m = _asm(tmp_path, _asm_doc())
     a = build_assembly(m)
-    part = {p.block: p for p in a.parts}
-    set_position(a, part["A06_Duoi2_0"], "TREN", 3, 1.5)
-    top = part["A04_Tren2_0"].z1
-    assert np.isclose(part["A06_Duoi2_0"].z0, top + 1.5)
-    save_positions(a)
+    with open(positions_path(a), "w", encoding="utf-8") as f:
+        json.dump({"A06_Duoi2_0#0": {"pos": "TREN", "level": 3, "gap": 1.5}}, f)
     b = build_assembly(m)
-    q = {p.block: p for p in b.parts}["A06_Duoi2_0"]
-    assert (q.bn.pos, q.bn.level, q.bn.gap) == ("TREN", 3, 1.5) and np.isclose(q.z0, top + 1.5)
-    set_position(b, q, "BASE")                                      # đổi tấm nền: tấm cũ thành Tren1
-    assert [p.block for p in b.parts if p.bn.pos == "BASE"] == ["A06_Duoi2_0"]
-    assert len(b.parts) == 7
-    reset_positions(b)
-    save_positions(b)
-    assert not os.path.exists(positions_path(b))
     assert {p.block: p for p in b.parts}["A06_Duoi2_0"].z1 == -4
+    assert any("không còn dùng" in i.message for i in b.issues)
 
 
 def test_part_drawn_as_block_is_named_after_block(tmp_path):

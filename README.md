@@ -148,6 +148,23 @@ Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo:
 dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
+### Chỉnh chiều cao bằng hình chiếu đứng
+Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉnh bằng mắt:
+
+1. Trong cửa sổ xem trước bấm **Xuất hình chiếu đứng** → file DXF, mỗi linh kiện 1 block `HC_<tên block>~…` đang nằm
+   đúng chiều cao hiện tại (nhìn từ phía trước, cùng toạ độ X với mặt bằng).
+2. Trong CAD chép các block đó vào bản vẽ gốc (**ngoài** khung `lapghep`), kéo linh kiện lên / xuống.
+3. Mở lại bản vẽ gốc.
+
+- Chiều cao trên hình chiếu **luôn thắng** tên block. Đo tương đối so với block của tấm **BASE** trong hình chiếu.
+- Vị trí XY và góc xoay **luôn theo bản vẽ gốc**: block hình chiếu dời ngang thế nào cũng không sao.
+- Nội dung block hình chiếu do phần mềm sinh ra, sửa trong CAD không có tác dụng; linh kiện đổi hình thì xuất lại
+  (tên block đổi theo nên CAD không dùng lại hình cũ) và xoá block cũ.
+- Tên block **không** có tiền tố `HC_` là block gốc (mặt bằng) như trước.
+- Linh kiện không có trong hình chiếu thì theo tên block. Phần mềm cảnh báo: thiếu BASE, 2 block cùng linh kiện khác
+  độ cao, hình chiếu đã cũ. Chiều dày vẫn theo `PHOI`.
+- Các linh kiện cùng tên che khít nhau trên hình đứng được gộp 1 block (kéo là đi cùng).
+
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
 phóng bằng chuột) với:
 
@@ -155,7 +172,7 @@ phóng bằng chuột) với:
   chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
-- linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vị trí / vật liệu áp cho cả nhóm)
+- linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: khổ A4, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
@@ -164,9 +181,10 @@ phóng bằng chuột) với:
   nhau gộp 1 dòng. Phần mềm **tự chọn khổ dọc hay ngang** và chỗ đặt bảng (dưới hình / bên phải) sao cho hình 3D
   to nhất; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị cắt. Thường là 1 trang; bảng quá dài làm
   hình bé đi nhiều thì bảng chuyển sang trang sau. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;
-- tab **Lắp ghép**: bảng đổi **vị trí** (tấm nền / lắp trên / lắp dưới / chốt), **cấp**, **khe hở** (hỗ trợ cả khe âm khi lắp lọt vào hốc hoặc chốt thụt), **vật liệu** từng linh
-  kiện – hình 3D xếp lại ngay, không cần sửa bản vẽ. Bấm vào dòng lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Tên block chỉ là giá trị ban đầu (tên không ghi vị trí thì tạm đặt
-  lên trên tấm nền). Phần vị trí và vật liệu đã đổi lưu ở file `<tên DXF>.lapghep.json` cạnh bản vẽ; có nút trả về như tên block;
+- tab **Lắp ghép**: bảng tên thay thế, số lượng, **vật liệu**, màu, khối lượng. Bảng không đổi vị trí lắp: chỉnh chiều
+  cao bằng hình chiếu đứng (mục trên) hoặc tên block (tên không ghi vị trí thì tạm đặt lên trên tấm nền). Bấm vào dòng
+  lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Vật liệu, màu, tên thay thế lưu ở
+  file `<tên DXF>.lapghep.json` cạnh bản vẽ;
 - tab **Linh kiện**: thẻ nhỏ gồm hình và tên từng linh kiện, **bấm vào để phóng to** (xoay 3D, đổi tên file, vật liệu,
   xem lỗi). Tên lấy theo chữ ghi dưới bản vẽ; không có chữ thì lấy tên block; không phải block thì `ngày_số`.
 
