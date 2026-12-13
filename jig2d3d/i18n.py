@@ -241,6 +241,14 @@ ZH = {
     "DWG → DXF": "DWG → DXF",
     "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称",
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
+    "SL tổng": "总数量", "SL/bộ": "每套数量", "Trọng lượng/bộ": "每套重量", "Tổng số lượng": "总数量",
+    "Số bộ jig cần sản xuất:": "治具生产套数：", "Số bộ sản xuất: {n}": "生产套数：{n}",
+    "Linh kiện gia công": "加工件", "Linh kiện tiêu chuẩn": "标准件", "Bảng phụ": "附加表",
+    "LINH KIỆN GIA CÔNG": "加工件", "LINH KIỆN TIÊU CHUẨN": "标准件", "BẢNG PHỤ": "附加表",
+    "Chuyển sang bảng phụ": "移到附加表", "Xoá": "删除", "Thêm dòng bảng phụ": "附加表添加行", "Trả về": "移回",
+    "Chọn 1 dòng ở bảng trên rồi bấm: linh kiện đó rời sang bảng phụ": "先在上面的表中选一行，再点击：该零件移到附加表",
+    "Hãy bấm chọn 1 linh kiện trong bảng trước.": "请先在表中选择一个零件。",
+    "Tên / mã linh kiện": "零件名称 / 编号",
     "(để trống)": "（留空）", "Thu gọn bảng": "收起面板", "Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều": "点击列标题排序，再次点击反向", "Mở bảng": "展开面板",
     "Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ": "填入装配图 PDF 的“零件名称”列和标注；留空时标注只显示图号",
     "Mở công cụ tự động chuyển DWG sang DXF bằng AutoCAD": "打开 AutoCAD 自动 DWG 转 DXF 工具",
@@ -504,6 +512,7 @@ ZH = {
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    ("Bảng phụ: bản vẽ không còn block '{b}', đã bỏ dòng này.", "附加表：图纸中已没有图块 '{b}'，该行已删除。"),
     ("Block '{b}': không tìm thấy file 3D '{f}', dựng tạm theo hình 2D.",
      "块 '{b}'：找不到 3D 文件 '{f}'，暂按 2D 图形生成。"),
     ("Block '{b}': không đọc được file 3D ({e}), dựng tạm theo hình 2D.",

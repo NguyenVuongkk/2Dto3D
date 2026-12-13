@@ -55,7 +55,7 @@ def test_text_at_least_3_5_mm():
     assert QtGui.QFontMetricsF(_font(text_px(dev)), dev).capHeight() >= 35          # 10 đơn vị = 1 mm
 
 
-ROW = ["1", "KTD002122-01", "全程载具", "250", "165", "5", "Nhôm A6061", "1", "400.0 g"]
+ROW = ["1", "KTD002122-01", "全程载具", "250", "165", "5", "Nhôm A6061", "1", "10", "400.0 g"]
 
 
 @pytest.mark.parametrize("pic,portrait", [((550, 1000), True), ((1600, 700), False)])

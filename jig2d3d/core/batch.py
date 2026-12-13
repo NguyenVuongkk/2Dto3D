@@ -19,6 +19,7 @@ from shapely.geometry import Polygon, box
 
 from ..i18n import tr
 
+from .bom import strip_standard
 from .model import JigModel
 from .part_colors import part_rgb
 from .rules import parse_layer
@@ -169,7 +170,7 @@ def select_parts(model: JigModel, today: datetime.date | None = None) -> Selecti
     for pt in parts:
         for bounds, name in blocks:
             if max(abs(a - b) for a, b in zip(bounds, pt.plate.bounds)) < 1.0:
-                pt.default = safe_name(name) or pt.default
+                pt.default = safe_name(strip_standard(name)) or pt.default
                 break
 
     # chữ bên dưới: chữ thuộc về viền phôi nằm ngay phía trên nó (x của chữ nằm trong bề ngang phôi)
@@ -245,7 +246,7 @@ def link_asm_parts(items, parts) -> list[list]:
         return safe_name(s).casefold()
 
     def code(p) -> str:
-        return key((p.named or p.bn).code or p.block)
+        return key((p.named or p.bn).code or strip_standard(p.block))
 
     names = [{key(b.part.label), key(b.part.default)} - {""} for b in items]
     codes: dict[str, set] = {}
@@ -255,7 +256,7 @@ def link_asm_parts(items, parts) -> list[list]:
     links: list[list] = [[] for _ in items]
     rest = []
     for p in parts:
-        hit = [k for k, n in enumerate(names) if key(p.block) in n]
+        hit = [k for k, n in enumerate(names) if key(strip_standard(p.block)) in n]
         if not hit and len(codes[code(p)]) == 1:
             hit = [k for k, n in enumerate(names) if code(p) in n]
         for k in hit:
@@ -323,7 +324,7 @@ def asm_part_files(parts) -> list[tuple]:
         code = (p.named or p.bn).code or p.block
         uniq.setdefault((code, round(p.T, 2), round(p.volume), p.color), p)
     codes = [key[0] for key in uniq]
-    names = unique_names([safe_name(code if codes.count(code) == 1 else p.block) or "linh_kien"
+    names = unique_names([safe_name(code if codes.count(code) == 1 else strip_standard(p.block)) or "linh_kien"
                           for code, p in zip(codes, uniq.values())])
     return list(zip(uniq.values(), names))
 

@@ -27,6 +27,7 @@ from shapely import affinity
 from shapely.geometry import Polygon
 
 from .batch import outer_plates
+from .bom import ExtraRow, extra_from_json, extra_to_json, strip_standard
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
@@ -56,7 +57,7 @@ class BlockName:
 def parse_block_name(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> BlockName | None:
     """Đọc từ phải sang trái nên mã bản vẽ có dấu '_' bên trong vẫn đúng. Sai quy tắc -> None."""
     comp = _ensure_compiled(cfg)
-    toks = name.split("_")
+    toks = strip_standard(name).split("_")          # 'lktc_' chỉ đánh dấu linh kiện tiêu chuẩn
 
     def pos_of(t: str):
         tn = normalize(t).replace(" ", "")
@@ -125,6 +126,8 @@ class Assembly:
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
+    sets: int = 1                                             # số bộ jig cần sản xuất
+    extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
 
     @property
     def errors(self):
@@ -256,7 +259,7 @@ def build_assembly(base: JigModel) -> Assembly:
         if bn is None:
             add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
                                  "(chọn lại trong bảng lắp ghép)."))
-            bn = BlockName(name, "TREN", 1, 0.0)
+            bn = BlockName(strip_standard(name), "TREN", 1, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
             asm.parts.append(linked)
@@ -404,7 +407,7 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vị trí khác tên block và vật liệu đã chọn; không còn gì khác mặc định thì xoá file."""
+    """Lưu vị trí khác tên block, vật liệu đã chọn, số bộ và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
@@ -419,7 +422,11 @@ def save_positions(asm: Assembly):
         if entry:
             data[key] = entry
     if asm.sort:
-        data["_sort"] = list(asm.sort)
+        data["_sort"] = [*asm.sort, 2]           # 2: bảng đã có cột 'SL tổng'
+    if asm.sets != 1:
+        data["_sets"] = asm.sets
+    if asm.extra:
+        data["_extra"] = extra_to_json(asm)
     path = positions_path(asm)
     if data:
         with open(path, "w", encoding="utf-8") as f:
@@ -436,8 +443,18 @@ def load_positions(asm: Assembly):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         if "_sort" in data:
-            col, down = data["_sort"]
-            asm.sort = (int(col), bool(down))
+            col, down, *version = data["_sort"]
+            col = int(col)
+            if not version and col >= 3:             # file cũ chưa có cột 'SL tổng'
+                col += 1
+            asm.sort = (col, bool(down))
+        asm.sets = max(1, int(data.get("_sets", 1)))
+        asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
+        for block in missing:
+            asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
+        for row in asm.extra:
+            if row.material not in PART_DENSITY:
+                row.material = ""
         for key, p in _part_keys(asm):
             if key in data:
                 d = data[key]

@@ -34,7 +34,7 @@ def test_part_table_shows_full_codes(tmp_path):
     for r, part in enumerate(t.parts):
         assert t.columnWidth(0) >= fm.horizontalAdvance(part.block)        # không bị cắt thành "…"
     assert not t.horizontalScrollBar().isVisible()
-    assert t.columnWidth(4) < 70 and t.columnWidth(5) < 100                # Cấp, Khe thu gọn
+    assert t.columnWidth(5) < 70 and t.columnWidth(6) < 100                # Cấp, Khe thu gọn
 
 
 def test_part_table_groups_same_parts(tmp_path):

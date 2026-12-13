@@ -8,6 +8,8 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, explode_offsets, reset_positions, save_positions, set_position
+from ..core.bom import (ExtraRow, machined_parts, move_to_extra, remove_row, row_parts, standard_parts,
+                        strip_standard)
 from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
@@ -123,8 +125,9 @@ class _Spin(QtWidgets.QDoubleSpinBox):
         e.ignore()
 
 
-HEADERS = ("Linh kiện", "Tên thay thế", "SL", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu", "Khối lượng")
-C_ALIAS, C_QTY, C_POS, C_COLOR, C_MASS = 1, 2, 3, 7, 8
+HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vị trí", "Cấp", "Khe (mm)", "Vật liệu", "Màu",
+           "Khối lượng")
+C_ALIAS, C_QTY, C_TOTAL, C_POS, C_COLOR, C_MASS = 1, 2, 3, 4, 8, 9
 
 
 class PartTable(QtWidgets.QTableWidget):
@@ -137,15 +140,10 @@ class PartTable(QtWidgets.QTableWidget):
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
     resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
 
-    def __init__(self, asm: Assembly):
-        # linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng
-        groups: dict[tuple, list] = {}
-        for q in asm.parts:
-            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
-                               q.alias), []).append(q)
-        self.groups = list(groups.values())
+    def __init__(self, asm: Assembly, parts: list | None = None):
         super().__init__(0, len(HEADERS))
         self.asm = asm
+        self.groups = self._group(asm.parts if parts is None else parts)
         col_down = asm.sort
         self._sort = col_down if col_down and 0 <= col_down[0] < len(HEADERS) else None
         self._order_groups()
@@ -168,24 +166,61 @@ class PartTable(QtWidgets.QTableWidget):
         self.itemSelectionChanged.connect(self._selected)
         self.itemChanged.connect(self._check_changed)
 
+    @staticmethod
+    def _group(parts) -> list[list]:
+        """Linh kiện giống nhau (cùng tên block, vị trí, cấp, khe, vật liệu) gộp thành 1 dòng, ghi số lượng."""
+        groups: dict[tuple, list] = {}
+        for q in parts:
+            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
+                               q.alias), []).append(q)
+        return list(groups.values())
+
+    def set_parts(self, parts: list):
+        """Đổi danh sách linh kiện của bảng (chuyển qua lại với bảng phụ)."""
+        self.groups = self._group(parts)
+        self._order_groups()
+        self._fill()
+        self._fit_columns()
+
+    def show_totals(self):
+        for row, grp in enumerate(self.groups):
+            self.item(row, C_TOTAL).setText(str(len(grp) * self.asm.sets))
+
+    def current_part(self):
+        rows = self.selectionModel().selectedRows()
+        return self.parts[rows[0].row()] if rows else None
+
+    def fit_height(self):
+        """Cao đúng bằng số dòng (cả khung bên phải cuộn chung, bảng không tự cuộn dọc)."""
+        h = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth() + 2
+        h += sum(self.rowHeight(r) for r in range(self.rowCount()))
+        if self.horizontalHeader().length() > self.viewport().width():
+            h += self.horizontalScrollBar().sizeHint().height()
+        self.setFixedHeight(h)
+
     def _fill(self):
         """Dựng các dòng theo thứ tự self.groups."""
         self.blockSignals(True)
         self.setRowCount(0)
         self.setRowCount(len(self.groups))
         self.parts = [g[0] for g in self.groups]                 # đại diện mỗi dòng
-        self.asm.order = [q for g in self.groups for q in g]     # bảng PDF đi theo thứ tự này
+        mine = [q for g in self.groups for q in g]               # bảng PDF đi theo thứ tự này
+        ids = {id(q) for q in mine}
+        self.asm.order = [q for q in self.asm.order if id(q) not in ids] + mine
         self.rows: list[tuple] = []
         self.colors: list[PaletteButton] = []
         self.aliases: list[QtWidgets.QLineEdit] = []
         for row, p in enumerate(self.parts):
-            name_item = QtWidgets.QTableWidgetItem(p.block)
+            name_item = QtWidgets.QTableWidgetItem(strip_standard(p.block))
             name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
             name_item.setCheckState(QtCore.Qt.Checked if p.shown else QtCore.Qt.Unchecked)
             self.setItem(row, 0, name_item)
             qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
             qty.setTextAlignment(QtCore.Qt.AlignCenter)
             self.setItem(row, C_QTY, qty)
+            total = QtWidgets.QTableWidgetItem(str(len(self.groups[row]) * self.asm.sets))
+            total.setTextAlignment(QtCore.Qt.AlignCenter)
+            self.setItem(row, C_TOTAL, total)
             alias = QtWidgets.QLineEdit(p.alias)
             alias.setPlaceholderText(part_code(p))
             alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
@@ -233,8 +268,9 @@ class PartTable(QtWidgets.QTableWidget):
         def key(grp):
             p = grp[0]
             return (
-                lambda: natural(p.block),
+                lambda: natural(strip_standard(p.block)),
                 lambda: natural(p.alias or part_code(p)),
+                lambda: len(grp),
                 lambda: len(grp),
                 lambda: (("TREN", "BASE", "DUOI", "CHOT").index(p.bn.pos), p.bn.level),
                 lambda: p.bn.level,
@@ -283,9 +319,10 @@ class PartTable(QtWidgets.QTableWidget):
         pos, level, gap, mat = self.rows[0] if self.rows else (None,) * 4
         gap_txt = "-2000.00"
         want = [
-            max((fm.horizontalAdvance(p.block) for p in self.parts), default=0) + CHROME_CELL + 22,         # + ô tích
+            max((fm.horizontalAdvance(strip_standard(p.block)) for p in self.parts), default=0) + CHROME_CELL + 22,
             130,                                                              # cột tên thay thế
             fm.horizontalAdvance("0000") + CHROME_CELL,
+            fm.horizontalAdvance("000000") + CHROME_CELL,
             pos.minimumWidth() if pos else 0,
             fm.horizontalAdvance("20") + CHROME_SPIN + 8,
             fm.horizontalAdvance(gap_txt) + CHROME_SPIN + 6,
@@ -293,7 +330,10 @@ class PartTable(QtWidgets.QTableWidget):
             fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
         ]
-        self._col_w = [max(a, b) for a, b in zip(want, head)]
+        self.set_widths([max(a, b) for a, b in zip(want, head)])
+
+    def set_widths(self, widths: list[int]):
+        self._col_w = list(widths)
         for c, w in enumerate(self._col_w):
             self.setColumnWidth(c, w)
 
@@ -357,8 +397,139 @@ class PartTable(QtWidgets.QTableWidget):
             self.item(row, C_MASS).setText(self._mass_text(row))
 
     def _selected(self):
+        self.picked.emit(self.current_part())
+
+
+EXTRA_HEADERS = ("Linh kiện", "Tên thay thế", "Tổng số lượng", "Vật liệu", "Khối lượng", "")
+X_NAME, X_ALIAS, X_QTY, X_MAT, X_MASS, X_BACK = range(6)
+
+
+class _Count(QtWidgets.QSpinBox):
+    def __init__(self, value: int):
+        super().__init__()
+        self.setRange(0, 999999)
+        self.setValue(value)
+        self.setKeyboardTracking(False)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class ExtraTable(QtWidgets.QTableWidget):
+    """Bảng phụ: dòng chuyển từ bảng chính hoặc gõ thêm; số lượng là tổng, người dùng tự điền."""
+    changed = QtCore.Signal()          # số lượng / chữ: chỉ cần lưu
+    restyled = QtCore.Signal()         # vật liệu / tên thay thế của linh kiện chuyển sang
+    removed = QtCore.Signal()          # trả về bảng cũ / xoá dòng
+    picked = QtCore.Signal(object)
+
+    def __init__(self, asm: Assembly):
+        super().__init__(0, len(EXTRA_HEADERS))
+        self.asm = asm
+        self.setHorizontalHeaderLabels([tr(t) if t else "" for t in EXTRA_HEADERS])
+        self.verticalHeader().setVisible(False)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        hh = self.horizontalHeader()
+        hh.setSectionResizeMode(X_NAME, QtWidgets.QHeaderView.Stretch)
+        hh.setSectionResizeMode(X_ALIAS, QtWidgets.QHeaderView.Stretch)
+        for c in (X_QTY, X_MAT, X_MASS, X_BACK):
+            hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
+        self.itemSelectionChanged.connect(self._selected)
+        self.refill()
+
+    def refill(self):
+        self.blockSignals(True)
+        self.setRowCount(0)
+        self.setRowCount(len(self.asm.extra))
+        self.widgets: list[dict] = []
+        for r, row in enumerate(self.asm.extra):
+            parts = row_parts(self.asm, row)
+            w: dict = {}
+            if row.block:
+                self.setItem(r, X_NAME, QtWidgets.QTableWidgetItem(strip_standard(row.block)))
+            else:
+                w["code"] = QtWidgets.QLineEdit(row.code)
+                w["code"].setPlaceholderText(tr("Tên / mã linh kiện"))
+                w["code"].textChanged.connect(lambda t, o=row: self._set(o, "code", t.strip()))
+                self.setCellWidget(r, X_NAME, w["code"])
+            w["alias"] = QtWidgets.QLineEdit(parts[0].alias if parts else row.alias)
+            w["alias"].textChanged.connect(lambda t, o=row: self._alias(o, t.strip()))
+            w["qty"] = _Count(row.qty)
+            w["qty"].valueChanged.connect(lambda v, o=row: self._set(o, "qty", v))
+            w["mat"] = MaterialBox(parts[0].material if parts else row.material)
+            w["mat"].currentIndexChanged.connect(lambda _, o=row, box=w["mat"]: self._material(o, box.currentData()))
+            back = QtWidgets.QPushButton(tr("Trả về") if row.block else tr("Xoá"))
+            back.setAutoDefault(False)
+            back.setStyleSheet("padding: 2px 8px;")          # lề nút thường làm chữ bị cắt trong ô bảng
+            back.setMinimumWidth(back.fontMetrics().horizontalAdvance(back.text()) + 28)
+            back.clicked.connect(lambda _=False, o=row: self._remove(o))
+            w["back"] = back
+            for col, key in ((X_ALIAS, "alias"), (X_QTY, "qty"), (X_MAT, "mat"), (X_BACK, "back")):
+                self.setCellWidget(r, col, w[key])
+            self.setItem(r, X_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
+            self.widgets.append(w)
+        self.resizeRowsToContents()
+        self.blockSignals(False)
+        self.fit_height()
+
+    def fit_height(self):
+        h = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth() + 2
+        self.setFixedHeight(h + sum(self.rowHeight(r) for r in range(self.rowCount())))
+
+    def _mass_text(self, row: ExtraRow) -> str:
+        parts = row_parts(self.asm, row)
+        return fmt_mass(parts[0].mass_g * row.qty) if parts else ""
+
+    def show_values(self):
+        """Vật liệu bị đổi từ thẻ linh kiện / số lượng đổi: đưa lên bảng, không phát tín hiệu."""
+        for r, (row, w) in enumerate(zip(self.asm.extra, self.widgets)):
+            parts = row_parts(self.asm, row)
+            box = w["mat"]
+            box.blockSignals(True)
+            box.setCurrentIndex(box.findData(parts[0].material if parts else row.material))
+            box.blockSignals(False)
+            self.item(r, X_MASS).setText(self._mass_text(row))
+
+    def reload_materials(self):
+        for row, w in zip(self.asm.extra, self.widgets):
+            parts = row_parts(self.asm, row)
+            w["mat"].reload(parts[0].material if parts else row.material)
+
+    def _set(self, row: ExtraRow, attr: str, value):
+        setattr(row, attr, value)
+        self.show_values()
+        self.changed.emit()
+
+    def _alias(self, row: ExtraRow, text: str):
+        parts = row_parts(self.asm, row)
+        if parts:
+            for p in parts:
+                p.alias = text
+            self.restyled.emit()
+        else:
+            self._set(row, "alias", text)
+
+    def _material(self, row: ExtraRow, name: str):
+        parts = row_parts(self.asm, row)
+        if parts:
+            for p in parts:
+                p.material = name
+        else:
+            row.material = name
+        self.show_values()
+        self.restyled.emit()
+
+    def _remove(self, row: ExtraRow):
+        remove_row(self.asm, row)
+        self.removed.emit()
+
+    def _selected(self):
         rows = self.selectionModel().selectedRows()
-        self.picked.emit(self.parts[rows[0].row()] if rows else None)
+        if rows:
+            parts = row_parts(self.asm, self.asm.extra[rows[0].row()])
+            self.picked.emit(parts[0] if parts else None)
 
 
 def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False):
@@ -526,6 +697,8 @@ class AssemblyView(QtWidgets.QWidget):
 class AssemblyEditor(QtWidgets.QWidget):
     """Cột bên phải: kích thước, khối lượng, bảng đổi vị trí, danh sách lỗi."""
     materials_renamed = QtCore.Signal(dict)      # {tên cũ: tên mới}
+    edited = QtCore.Signal()                     # vật liệu / màu đổi ở một bảng
+    moved = QtCore.Signal()                      # đổi vị trí lắp
 
     def __init__(self, asm: Assembly, view: AssemblyView):
         super().__init__()
@@ -543,16 +716,72 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.mass_lb = QtWidgets.QLabel()
         theme.set_prop(self.mass_lb, role="metric")
         v.addWidget(self.mass_lb)
-        self.table = PartTable(asm)
-        self.table.changed.connect(self._material_changed)
-        self.table.painted.connect(self._material_changed)        # cùng được lưu theo file DXF
-        self.table.painted.connect(view.restyle)
-        self.table.renamed.connect(self._material_changed)
-        self.table.moved.connect(self._moved)
-        self.table.picked.connect(view.select)
-        self.table.shown_changed.connect(self._shown_changed)
-        self.table.resorted.connect(self._material_changed)
-        v.addWidget(self.table, 3)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel(tr("Số bộ jig cần sản xuất:")))
+        self.sets = QtWidgets.QSpinBox()
+        self.sets.setRange(1, 99999)
+        self.sets.setValue(asm.sets)
+        self.sets.setKeyboardTracking(False)
+        self.sets.setMinimumWidth(110)
+        self.sets.valueChanged.connect(self._sets_changed)
+        row.addWidget(self.sets)
+        row.addStretch(1)
+        v.addLayout(row)
+
+        host = QtWidgets.QWidget()
+        tables = QtWidgets.QVBoxLayout(host)
+        tables.setContentsMargins(0, 0, 0, 0)
+
+        def title(text: str) -> QtWidgets.QLabel:
+            lb = QtWidgets.QLabel(tr(text))
+            theme.set_prop(lb, role="heading")
+            tables.addWidget(lb)
+            return lb
+
+        title("Linh kiện gia công")
+        self.table = PartTable(asm, machined_parts(asm))
+        tables.addWidget(self.table)
+        title("Linh kiện tiêu chuẩn")
+        self.standard = PartTable(asm, standard_parts(asm))
+        tables.addWidget(self.standard)
+        self.tables = (self.table, self.standard)
+        for t in self.tables:
+            t.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+            t.changed.connect(self._edited)
+            t.painted.connect(self._edited)                      # cùng được lưu theo file DXF
+            t.painted.connect(view.restyle)
+            t.renamed.connect(self._material_changed)
+            t.moved.connect(self._moved)
+            t.picked.connect(lambda p, src=t: self._picked(src, p))
+            t.shown_changed.connect(self._shown_changed)
+            t.resorted.connect(self._material_changed)
+
+        row = QtWidgets.QHBoxLayout()
+        self.btn_move = QtWidgets.QPushButton(tr("Chuyển sang bảng phụ"))
+        self.btn_move.setToolTip(tr("Chọn 1 dòng ở bảng trên rồi bấm: linh kiện đó rời sang bảng phụ"))
+        self.btn_move.clicked.connect(self._move_to_extra)
+        add = QtWidgets.QPushButton(tr("Thêm dòng bảng phụ"))
+        add.clicked.connect(self._add_row)
+        row.addWidget(self.btn_move)
+        row.addWidget(add)
+        row.addStretch(1)
+        tables.addLayout(row)
+        self.extra_title = title("Bảng phụ")
+        self.extra = ExtraTable(asm)
+        self.extra.changed.connect(self._material_changed)
+        self.extra.restyled.connect(self._edited)
+        self.extra.removed.connect(self._regroup)
+        self.extra.picked.connect(lambda p: self._picked(self.extra, p))
+        tables.addWidget(self.extra)
+        tables.addStretch(1)
+        self._align_columns()
+
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.scroll.setWidget(host)
+        v.addWidget(self.scroll, 3)
         reset = QtWidgets.QPushButton(tr("Trả vị trí về như tên block"))
         reset.clicked.connect(self._reset)
         names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
@@ -568,6 +797,61 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.save_error = ""
         self.refresh()
 
+    def needed_width(self) -> int:
+        """Bề rộng để các bảng không phải cuộn ngang."""
+        return max(t.needed_width() for t in self.tables) + 4
+
+    def _align_columns(self):
+        """2 bảng linh kiện dùng chung độ rộng cột cho thẳng hàng, chiều cao vừa số dòng."""
+        widths = [max(w) for w in zip(*(t._col_w for t in self.tables))]
+        for t in self.tables:
+            t.set_widths(widths)
+            t.fit_height()
+        self.extra.setVisible(bool(self.asm.extra))
+        self.extra_title.setVisible(bool(self.asm.extra))
+
+    def _picked(self, source, part):
+        for t in (*self.tables, self.extra):
+            if t is not source and part is not None:
+                t.blockSignals(True)
+                t.clearSelection()
+                t.setCurrentCell(-1, -1)
+                t.blockSignals(False)
+        self.view.select(part)
+
+    def _regroup(self):
+        """Linh kiện vừa đổi bảng: dựng lại cả 3 bảng."""
+        self.table.set_parts(machined_parts(self.asm))
+        self.standard.set_parts(standard_parts(self.asm))
+        self.extra.refill()
+        self._align_columns()
+        self.view.select(None)
+        self._material_changed()
+
+    def _move_to_extra(self):
+        part = next((p for p in (t.current_part() for t in self.tables) if p is not None), None)
+        if part is None:
+            QtWidgets.QMessageBox.information(self, tr("Bảng phụ"),
+                                              tr("Hãy bấm chọn 1 linh kiện trong bảng trước."))
+            return
+        move_to_extra(self.asm, part.block)
+        self._regroup()
+
+    def _add_row(self):
+        self.asm.extra.append(ExtraRow(qty=1))
+        self._regroup()
+
+    def _sets_changed(self, value: int):
+        self.asm.sets = value
+        for t in self.tables:
+            t.show_totals()
+        self._material_changed()
+
+    def _edited(self):
+        self.extra.show_values()
+        self._material_changed()
+        self.edited.emit()
+
     def _rename_materials(self):
         dlg = MaterialNamesDialog(self)
         if dlg.exec():
@@ -578,14 +862,19 @@ class AssemblyEditor(QtWidgets.QWidget):
         for q in parts:
             for attr, value in values.items():
                 setattr(q, attr, value)
-        self.table.show_values()
+        for t in self.tables:
+            t.show_values()
+        self.extra.show_values()
         self.view.restyle()
         self._material_changed()
 
     def apply_renames(self, renames: dict):
-        for q in self.asm.parts:
+        for q in (*self.asm.parts, *self.asm.extra):
             q.material = renames.get(q.material, q.material)
-        self.table.reload_materials()
+        for t in self.tables:
+            t.reload_materials()
+        self.extra.reload_materials()
+        self._align_columns()
         self._material_changed()
         self.materials_renamed.emit(renames)
 
@@ -632,10 +921,12 @@ class AssemblyEditor(QtWidgets.QWidget):
         except OSError as e:
             traceback.print_exc()
             self.save_error = str(e)
+        for t in self.tables:                    # đổi tấm BASE kéo theo dòng ở bảng kia
+            t.sync()
         self.view.place(refit=True)
         self.refresh()
+        self.moved.emit()
 
     def _reset(self):
         reset_positions(self.asm)
-        self.table.sync()
         self._moved()

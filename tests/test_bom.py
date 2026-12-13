@@ -1,0 +1,128 @@
+"""BOM: số bộ cần sản xuất, linh kiện tiêu chuẩn (tiền tố lktc_) và bảng phụ."""
+from __future__ import annotations
+
+import ezdxf
+from PySide6 import QtWidgets
+
+NAMES = [("KTD1-01_BASE", 200, 150), ("KTD1-02_Tren1_0", 100, 20), ("lktc_LOXO_Duoi1_0", 10, 10)]
+
+
+def make_dxf(tmp_path):
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (900, 0), (900, 300), (0, 300)], close=True, dxfattribs={"layer": "lapghep"})
+    for n, w, h in NAMES:
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m.add_blockref(NAMES[0][0], (10, 10))
+    m.add_blockref(NAMES[1][0], (20, 20))
+    m.add_blockref(NAMES[1][0], (20, 100))
+    for i in range(4):
+        m.add_blockref(NAMES[2][0], (30 + 20 * i, 60))
+    p = tmp_path / "bom.dxf"
+    doc.saveas(p)
+    return p
+
+
+def load(p):
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    return build_assembly(JigModel(str(p)))
+
+
+def _app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def test_standard_prefix_is_recognised_and_hidden(tmp_path):
+    from jig2d3d.core.bom import machined_parts, standard_parts
+    asm = load(make_dxf(tmp_path))
+    assert {p.named.code for p in standard_parts(asm)} == {"LOXO"} and len(standard_parts(asm)) == 4
+    assert {p.named.code for p in machined_parts(asm)} == {"KTD1-01", "KTD1-02"}
+    assert standard_parts(asm)[0].bn.pos == "DUOI"                       # tiền tố không làm hỏng quy tắc tên
+
+
+def test_totals_multiply_by_sets_and_moved_rows_leave_main_table(tmp_path):
+    from jig2d3d.core.assembly import save_positions
+    from jig2d3d.core.bom import ExtraRow, move_to_extra, remove_row
+    from jig2d3d.ui.asm_pdf import bom_sections
+    _app()
+    p = make_dxf(tmp_path)
+    asm = load(p)
+    asm.sets = 10
+    main, standard = bom_sections(asm)
+    assert [(r[1], r[7], r[8]) for r in main.rows] == [("KTD1-01", "1", "10"), ("KTD1-02", "2", "20")]
+    assert [(r[1], r[7], r[8]) for r in standard.rows] == [("LOXO", "4", "40")]
+
+    row = move_to_extra(asm, "KTD1-02_Tren1_0")
+    assert row.qty == 20
+    row.qty = 25                                                          # tự điền, không theo số bộ
+    asm.extra.append(ExtraRow(qty=7, code="OC M4x8"))
+    asm.sets = 3
+    main, standard, extra = bom_sections(asm)
+    assert [r[1] for r in main.rows] == ["KTD1-01"]                       # không còn ở bảng chính
+    assert extra.merge_qty and [(r[1], r[8]) for r in extra.rows] == [("KTD1-02", "25"), ("OC M4x8", "7")]
+
+    save_positions(asm)
+    again = load(p)
+    assert again.sets == 3
+    assert [(r.block, r.code, r.qty) for r in again.extra] == [("KTD1-02_Tren1_0", "", 25), ("", "OC M4x8", 7)]
+    remove_row(again, again.extra[0])
+    assert [r[1] for r in bom_sections(again)[0].rows] == ["KTD1-01", "KTD1-02"]
+
+
+def test_editor_three_tables(tmp_path):
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView, C_TOTAL, X_QTY
+    app = _app()
+    p = make_dxf(tmp_path)
+    asm = load(p)
+    view = AssemblyView(asm, "bom")
+    ed = AssemblyEditor(asm, view)
+    assert ed.table.rowCount() == 2 and ed.standard.rowCount() == 1      # linh kiện giống nhau gộp 1 dòng
+    assert ed.extra.isHidden()                                           # chưa thêm thì không có bảng phụ
+    ed.sets.setValue(5)
+    assert ed.standard.item(0, C_TOTAL).text() == "20"
+    ed.standard.selectRow(0)
+    ed._move_to_extra()
+    assert ed.standard.rowCount() == 0 and not ed.extra.isHidden()
+    ed.extra.cellWidget(0, X_QTY).setValue(33)
+    assert asm.extra[0].qty == 33
+    ed._add_row()
+    assert ed.extra.rowCount() == 2
+    ed.extra._remove(asm.extra[0])
+    assert ed.standard.rowCount() == 1 and len(asm.extra) == 1
+    app.processEvents()
+    view.close_plotter()
+
+
+def test_pdf_with_three_tables(tmp_path):
+    import re
+    from jig2d3d.core.bom import ExtraRow, move_to_extra
+    from jig2d3d.ui.asm_pdf import export_assembly_pdf
+    _app()
+    asm = load(make_dxf(tmp_path))
+    asm.sets = 10
+    move_to_extra(asm, "KTD1-02_Tren1_0")
+    asm.extra.append(ExtraRow(qty=7, code="OC M4x8"))
+    out = tmp_path / "bom.pdf"
+    export_assembly_pdf(asm, str(out), "bom", ["#6fa8dc"] * len(asm.parts), 0.6)
+    data = out.read_bytes()
+    assert data.startswith(b"%PDF") and len(re.findall(rb"/Type\s*/Page[^s]", data)) == 1
+
+
+def test_long_sections_repeat_their_header_on_each_page():
+    from PySide6 import QtGui
+    from jig2d3d.ui.asm_pdf import COLUMNS, Section, layout_table, table_pages, text_px
+    _app()
+    import os
+    dev = QtGui.QPdfWriter(os.devnull)
+    dev.setResolution(254)
+    row = ["1", "KTD1-01", "A", "250", "165", "5", "Nhôm", "1", "10", "400 g"]
+    table = layout_table(dev, text_px(dev), COLUMNS, [Section("LINH KIỆN GIA CÔNG", [row] * 40),
+                                                     Section("BẢNG PHỤ", [row] * 40, True)], 2830)
+    pages = table_pages(table, 1960)
+    data = [r for r in range(len(table.cells)) if not table.bold[r]]
+    assert len(pages) > 1 and [r for pg in pages for r in pg if not table.bold[r]] == data
+    for pg in pages:
+        first = next(r for r in pg if not table.bold[r])
+        assert set(table.heads[first]) <= set(pg)

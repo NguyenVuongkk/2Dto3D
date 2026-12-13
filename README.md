@@ -68,6 +68,13 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).
 - **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
 - **Sắp xếp bảng lắp ghép**: bấm tiêu đề cột, bấm lần nữa để đảo chiều.
+- **Số bộ và 3 bảng BOM** (tab Lắp ghép): điền **Số bộ jig cần sản xuất**; cột **SL tổng** = SL 1 bộ × số bộ.
+  - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_0`;
+    tiền tố không hiện trong tên linh kiện).
+  - **Bảng phụ** (chỉ hiện khi có dòng): chọn 1 dòng rồi bấm **Chuyển sang bảng phụ** (mọi linh kiện cùng tên block
+    rời bảng cũ, bấm **Trả về** để quay lại), hoặc **Thêm dòng bảng phụ** để gõ linh kiện không có trong bản vẽ.
+    Bảng này chỉ có **Tổng số lượng** do bạn điền, không nhân theo số bộ (khi chuyển sang được điền sẵn SL tổng).
+  - PDF lắp ráp in đủ các bảng tách riêng, ghi số bộ. Số bộ và bảng phụ được nhớ trong `<tên DXF>.lapghep.json`.
 - **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.
 - Ổn thì chọn phạm vi ở ô **Xuất** rồi bấm **Xuất STEP**, chọn thư mục:
   - **Chỉ bản lắp ráp** (mặc định khi có khung `lapghep`): 1 file STEP lắp ráp, gồm các linh kiện đang tích trong bảng lắp ghép.

@@ -422,7 +422,7 @@ class BatchDialog(QtWidgets.QDialog):
             self.view = AssemblyView(asm, asm_name)
             split.addWidget(self.view)
             editor = AssemblyEditor(asm, self.view)
-            need = editor.table.needed_width() + 40          # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
+            need = editor.needed_width() + 40                 # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
             editor.setMinimumWidth(need)
             if items:
                 tabs = QtWidgets.QTabWidget()
@@ -437,8 +437,7 @@ class BatchDialog(QtWidgets.QDialog):
             split.setCollapsible(1, False)
             self.split, self.editor = split, editor
             editor.materials_renamed.connect(self._materials_renamed)
-            editor.table.changed.connect(self._pull)
-            editor.table.painted.connect(self._pull)
+            editor.edited.connect(self._pull)
             self.view.bar.bg.changed.connect(lambda _: self._repaint_thumbs())
             hidden = str(QtCore.QSettings("jig2d3d", "jig2d3d").value("panel_hidden", "false")).lower() == "true"
             self.set_panel_visible(not hidden)
@@ -464,7 +463,7 @@ class BatchDialog(QtWidgets.QDialog):
             card.toggled.connect(show_errors)
         show_errors()
         if self.view is not None:
-            editor.table.moved.connect(show_errors)
+            editor.moved.connect(show_errors)
         if items:
             b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
             b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
