@@ -94,11 +94,131 @@ def _loop_normal(verts, loop):
     return n / ln if ln > 1e-12 else None
 
 
+def _bodies(faces):
+    """Chia các mặt thành từng khối rời nhau (mặt chung cạnh thì cùng khối)."""
+    root = list(range(len(faces)))
+
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+
+    seen = {}
+    for k, f in enumerate(faces):
+        for loop in f:
+            for a, b in zip(loop, loop[1:] + loop[:1]):
+                j = seen.setdefault((a, b) if a < b else (b, a), k)
+                root[find(k)] = find(j)
+    groups = defaultdict(list)
+    for k in range(len(faces)):
+        groups[find(k)].append(k)
+    return list(groups.values())
+
+
+def _signed_volume(verts, faces):
+    """Thể tích có dấu (âm = vỏ quay vào trong, tức là lỗ rỗng nằm kín trong khối)."""
+    tri = [(loop[0], a, b) for f in faces for loop in f for a, b in zip(loop[1:], loop[2:])]
+    p = verts[np.array(tri)]
+    return float(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum()) / 6.0
+
+
+def _direct_shape(verts: np.ndarray, faces):
+    """Dựng thẳng khối OpenCascade từ danh sách mặt, mỗi khối rời là 1 solid. Vỏ không kín (mỗi cạnh phải đi
+    đúng 1 lần mỗi chiều), có lỗ rỗng kín bên trong hoặc dựng lỗi thì trả None."""
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid, TopoDS_Vertex, TopoDS_Wire
+
+    planes, off = [], defaultdict(float)      # off: đỉnh lệch khỏi mặt phẳng bao nhiêu (lưới float32)
+    half = defaultdict(int)
+    for f in faces:
+        nrm = _loop_normal(verts, f[0])
+        if nrm is None:
+            return None
+        planes.append(nrm)
+        for loop in f:
+            for i, d in zip(loop, np.abs((verts[loop] - verts[f[0][0]]) @ nrm)):
+                off[i] = max(off[i], float(d))
+            for a, b in zip(loop, loop[1:] + loop[:1]):
+                half[(a, b)] += 1
+    if any(n != 1 or half.get((b, a)) != 1 for (a, b), n in half.items()):
+        return None
+    bodies = _bodies(faces)
+    if len(bodies) > 1 and any(_signed_volume(verts, [faces[k] for k in g]) <= 0 for g in bodies):
+        return None
+
+    bb = BRep_Builder()
+    pts, vs, edges = {}, {}, {}
+
+    def vertex(i):
+        if i not in vs:
+            pts[i] = gp_Pnt(float(verts[i][0]), float(verts[i][1]), float(verts[i][2]))
+            vs[i] = TopoDS_Vertex()
+            bb.MakeVertex(vs[i], pts[i], max(1e-7, off[i] * 1.1))
+        return vs[i]
+
+    def edge(a, b):
+        key = (a, b) if a < b else (b, a)
+        e = edges.get(key)
+        if e is None:
+            mk = BRepBuilderAPI_MakeEdge(vertex(key[0]), vertex(key[1]))
+            if not mk.IsDone():
+                raise RuntimeError("cạnh suy biến")
+            e = edges[key] = mk.Edge()
+            bb.UpdateEdge(e, max(1e-7, off[a] * 1.1, off[b] * 1.1))
+        return e if a == key[0] else e.Reversed()
+
+    def wire(loop):
+        w = TopoDS_Wire()
+        bb.MakeWire(w)
+        for a, b in zip(loop, loop[1:] + loop[:1]):
+            bb.Add(w, edge(a, b))
+        w.Closed(True)
+        return w
+
+    def face(f, nrm):
+        outer = wire(f[0])
+        pln = gp_Pln(pts[f[0][0]], gp_Dir(float(nrm[0]), float(nrm[1]), float(nrm[2])))
+        mk = BRepBuilderAPI_MakeFace(pln, outer, True)
+        for loop in f[1:]:
+            mk.Add(wire(loop))
+        return mk.Face()
+
+    solids = []
+    try:
+        for g in bodies:
+            shell = TopoDS_Shell()
+            bb.MakeShell(shell)
+            for k in g:
+                bb.Add(shell, face(faces[k], planes[k]))
+            shell.Closed(True)
+            solid = TopoDS_Solid()
+            bb.MakeSolid(solid)
+            bb.Add(solid, shell)
+            solids.append(solid)
+    except Exception:
+        return None
+    if len(solids) == 1:
+        return solids[0]
+    comp = TopoDS_Compound()
+    bb.MakeCompound(comp)
+    for solid in solids:
+        bb.Add(comp, solid)
+    return comp
+
+
 def mesh_shape(verts: np.ndarray, tris: np.ndarray):
-    """Khối OpenCascade từ lưới (ghi STEP tạm rồi đọc lại) – dùng khi ghép vào STEP lắp ráp."""
+    """Khối OpenCascade từ lưới – dùng khi ghép vào STEP lắp ráp. Dựng thẳng trong bộ nhớ; lưới không kín
+    thì đi đường chậm (ghi STEP tạm rồi đọc lại để OpenCascade tự sửa)."""
     import os
     import tempfile
 
+    faces = _faces(verts, tris)
+    shape = _direct_shape(verts, [[[int(i) for i in loop] for loop in f] for f in faces])
+    if shape is not None:
+        return shape
     from OCP.STEPControl import STEPControl_Reader
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "part.step")

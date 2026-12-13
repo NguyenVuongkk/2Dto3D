@@ -176,6 +176,31 @@ def test_step_mesh_roundtrip(dxf, tmp_path):
     assert abs(shape_volume(sh) - _vol(v, t)) < 0.1
 
 
+def test_mesh_shape_direct(dxf, monkeypatch):
+    """Khối dựng thẳng từ lưới (STEP lắp ráp): hợp lệ, đúng thể tích, khối rời tách riêng, không phải đi đường chậm."""
+    pytest.importorskip("OCP")
+    from manifold3d import Manifold
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from jig2d3d.core import step_mesh
+    from jig2d3d.core.step import shape_volume
+
+    v, t, _ = build_solid(JigModel(dxf), coarse=0.05)
+    two = Manifold.cube((10, 10, 2)) + Manifold.cube((5, 5, 5)).translate((30, 0, 0))
+    mesh = two.to_mesh()
+    boxes = np.array(mesh.vert_properties, float)[:, :3], np.array(mesh.tri_verts, np.int64)
+
+    def slow(*a, **k):
+        raise AssertionError("lưới kín phải được dựng thẳng")
+
+    monkeypatch.setattr(step_mesh, "save_step_mesh", slow)
+    for verts, tris in ((v, t), boxes):
+        sh = step_mesh.mesh_shape(verts, tris)
+        assert BRepCheck_Analyzer(sh).IsValid()
+        assert shape_volume(sh) == pytest.approx(_vol(verts, tris), abs=0.1)
+    # lưới hở (thiếu 1 tam giác) thì không dựng thẳng được
+    assert step_mesh._direct_shape(boxes[0], step_mesh._faces(boxes[0], boxes[1][1:])) is None
+
+
 def test_rim_contour_mills_outside(tmp_path):
     doc = ezdxf.new()
     msp = doc.modelspace()
