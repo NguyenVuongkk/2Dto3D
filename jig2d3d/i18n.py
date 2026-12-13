@@ -238,6 +238,12 @@ ZH = {
     "Không được ghi đè lên bản vẽ gốc, hãy chọn tên khác.": "不能覆盖原图，请另选文件名。",
     "Chiều cao theo hình chiếu đứng": "高度按主视图",
     "Không lưu được vị trí lắp: {e}": "无法保存装配位置：{e}",
+    "Bỏ qua lỗi": "忽略错误",
+    "Hiện lại lỗi đã bỏ qua ({n})": "重新显示已忽略的错误（{n}）",
+    "Không lưu được danh sách bỏ qua: {e}": "无法保存忽略列表：{e}",
+    "Bỏ qua lỗi đã chọn": "忽略所选错误",
+    "Ẩn báo lỗi bạn cho là không phải lỗi (phím Delete). Được nhớ theo bản vẽ này.":
+        "隐藏您认为不是错误的提示（Delete 键）。按图纸记忆。",
     "Có {n} linh kiện còn lỗi.": "有 {n} 个零件仍有错误。",
     "Không có linh kiện nào còn lỗi.": "没有零件存在错误。",
     "Xuất STEP": "导出 STEP",

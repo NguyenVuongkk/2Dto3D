@@ -26,6 +26,7 @@ import numpy as np
 from shapely import affinity
 from shapely.geometry import Polygon
 
+from . import ignored
 from .asm_views import read_view_heights
 from .batch import outer_plates
 from .bom import ExtraRow, extra_from_json, extra_to_json, strip_standard
@@ -125,6 +126,7 @@ class Assembly:
     parts: list[AsmPart] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     read_issues: list[Issue] = field(default_factory=list)    # lỗi lúc đọc block, không đổi khi xếp lại
+    ignored: list[Issue] = field(default_factory=list)        # người dùng bỏ qua (core/ignored.py)
     source: str = ""                                          # đường dẫn DXF
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
@@ -542,6 +544,7 @@ def _check_interference(asm: Assembly):
 def _sort_issues(asm: Assembly):
     order = {"error": 0, "warning": 1, "info": 2}
     asm.issues.sort(key=lambda i: order[i.level])
+    ignored.apply(asm, asm.source)
 
 
 # ------------------------------------------------------------------------------ STEP

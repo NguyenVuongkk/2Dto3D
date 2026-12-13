@@ -14,6 +14,7 @@ from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
+from . import ignored
 from .naming_config import is_frame_block
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
 
@@ -425,6 +426,7 @@ class JigModel:
     # ------------------------------------------------------------ phân tích
     def analyze(self):
         self.issues: list[Issue] = []
+        self.ignored: list[Issue] = []          # người dùng bỏ qua
         self.plate: Polygon | None = None
         self.thickness: float | None = None
         self.regions: dict[str, object] = {}     # layer -> vùng (shapely) đã chẵn-lẻ
@@ -453,6 +455,7 @@ class JigModel:
         cands = self._plate_cands()
         if not cands:
             add(Issue("error", "Không tìm thấy biên dạng phôi kín (layer tên 'PHOI <dày>', vd 'PHOI 6')."))
+            ignored.apply(self, self.path)
             return
         cands.sort(key=lambda c: -c[0].area)
         if self.plate_hint is not None:
@@ -539,6 +542,7 @@ class JigModel:
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
+        ignored.apply(self, self.path)
 
     def _plate_cands(self):
         """Mọi nét kín trên layer PHOI: [(polygon, layer, segs)]."""

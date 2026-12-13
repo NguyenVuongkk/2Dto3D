@@ -192,6 +192,14 @@ Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 
+## Bỏ qua báo lỗi
+
+Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ Ctrl / Shift để chọn nhiều) rồi bấm **Bỏ qua lỗi đã chọn**, phím Delete hoặc chuột phải. Dùng được ở danh sách của cửa sổ chính và của cửa sổ lắp ghép.
+
+- Các dòng trùng nguyên văn được bỏ cùng một lượt.
+- Được nhớ theo bản vẽ trong `<tên DXF>.boqua.json`; bấm **Hiện lại lỗi đã bỏ qua** để trả lại.
+- Chỉ ẩn báo lỗi, không đổi khối 3D. Nội dung báo lỗi đổi (vd thể tích chạm nhau khác đi) thì hiện lại.
+
 ## Xem lỗi trên 3D, khối lượng
 - Bản vẽ 2D giữ nguyên như file DXF, không vẽ thêm gì.
 - Bấm một dòng cảnh báo → chuyển sang tab 3D, **mũi tên đỏ** gắn cố định trên mô hình chỉ vào vị trí lỗi

@@ -16,6 +16,7 @@ from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import theme
+from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
 from .material_names import MaterialNamesDialog
@@ -668,6 +669,7 @@ class AssemblyView(QtWidgets.QWidget):
 
 class AssemblyEditor(QtWidgets.QWidget):
     """Cột bên phải: kích thước, khối lượng, bảng linh kiện, danh sách lỗi."""
+    issues_changed = QtCore.Signal()     # bỏ qua / hiện lại báo lỗi
     materials_renamed = QtCore.Signal(dict)      # {tên cũ: tên mới}
     edited = QtCore.Signal()                     # vật liệu / màu đổi ở một bảng
 
@@ -762,6 +764,9 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issues.setWordWrap(True)
         self.issues.itemClicked.connect(self._issue_clicked)
         v.addWidget(self.issues, 1)
+        self.issue_actions = IssueActions(self.issues, lambda: (self.asm, self.asm.source))
+        self.issue_actions.changed.connect(self._issues_changed)
+        v.addWidget(self.issue_actions)
         self.save_error = ""
         self.refresh()
 
@@ -855,6 +860,10 @@ class AssemblyEditor(QtWidgets.QWidget):
         if pair:
             self.view.focus_interference(pair)
 
+    def _issues_changed(self):
+        self.refresh()
+        self.issues_changed.emit()
+
     def _material_changed(self):
         try:
             save_positions(self.asm)
@@ -871,8 +880,9 @@ class AssemblyEditor(QtWidgets.QWidget):
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
-        for i in self.asm.issues:
+        for row, i in enumerate(self.asm.issues):
             it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")
+            it.setData(ISSUE_ROLE, row)
             it.setForeground(QtGui.QColor(theme.LEVEL_COLORS.get(i.level, theme.WARNING)))
             for (ba, bb) in hit_pairs:
                 if f"'{ba}' và '{bb}' chạm nhau" in i.message:
@@ -881,3 +891,4 @@ class AssemblyEditor(QtWidgets.QWidget):
                     break
             self.issues.addItem(it)
         self.issues.setVisible(self.issues.count() > 0)
+        self.issue_actions.update_state()

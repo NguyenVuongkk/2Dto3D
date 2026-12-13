@@ -462,6 +462,8 @@ class BatchDialog(QtWidgets.QDialog):
         for card in self.cards:
             card.toggled.connect(show_errors)
         show_errors()
+        if asm is not None:
+            editor.issues_changed.connect(show_errors)
         if items:
             b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
             b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
