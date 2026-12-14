@@ -34,9 +34,9 @@ FRAME_LAYER = "khungin"
 APP_ID = "JIG2D3D"
 CODE_RE = re.compile(r"KTD\d{6}-\d{2}", re.IGNORECASE)
 ITEM_RE = re.compile(r"KTD\d{6}", re.IGNORECASE)
-# mức scale khung (cố định); có cả mức < 1 để linh kiện nhỏ không bị lọt thỏm, trên 8 để linh kiện lớn không tràn
-LEVELS = (0.25, 0.35, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0)
-SAME_LEVEL_RATIO = 1.5            # các khung chênh nhau không quá thế này thì dùng chung 1 mức
+# mức scale khung 0.25× … 32×, mỗi mức hơn nhau 4% để bản vẽ to sát "tỉ lệ bản vẽ so với khung"
+LEVELS = tuple(round(1.04 ** i, 3) for i in range(-35, 89))
+SAME_LEVEL_RATIO = 1.2            # các khung chênh nhau không quá thế này thì dùng chung 1 mức
 SKIP_LAYERS = {"98", "centerline", "center", "dim", "0", "defpoints"}   # không liệt kê trong danh sách layer
 FIELDS = {                        # chữ giữ chỗ (đã normalize = chữ hoa không dấu) -> tên trường
     "MA BAN VE": "code", "MA HANG MUC": "item", "VAT LIEU": "material",
@@ -385,7 +385,7 @@ def make_layout(g: PartGeom, opt: SheetOptions, tw: float, th_frame: float, k: f
     mode = list_mode(g, opt)
     th = opt.dim_ratio * tw * k
     lh = opt.list_ratio * th_frame * k * (LIST_TOP_BOOST if mode == "top" else 1.0)
-    front_y = g.H + 4.0 * th
+    front_y = g.H + 2.5 * th
     right = g.W + 5.0 * th + _text_w(f"{g.W:.1f}", th)
     top = front_y + g.T
     left = 0.0
@@ -401,7 +401,7 @@ def make_layout(g: PartGeom, opt: SheetOptions, tw: float, th_frame: float, k: f
         cols = [g.layers[i * rows:(i + 1) * rows] for i in range(n_cols) if g.layers[i * rows:(i + 1) * rows]]
         top += 3.0 * lh + 1.7 * lh * rows
         right = max(right, col_w * len(cols))
-    return Layout(mode, th, lh, (left, -4.0 * th, right, top), front_y, cols)
+    return Layout(mode, th, lh, (left, -3.2 * th, right, top), front_y, cols)
 
 
 def choose_level(g: PartGeom, area: tuple, opt: SheetOptions, tw: float, th_frame: float) -> float:
@@ -432,22 +432,21 @@ def plan_frames(items: list[SheetItem], geoms: dict, tpl: Template, opt: SheetOp
     return frames
 
 
-def _mtext_value(e, value: str, cell: tuple | None = None):
-    """Thay chữ giữ chỗ bằng giá trị (bỏ định dạng cũ: thụt đầu dòng, font). Có ô chứa thì căn GIỮA ô,
-    chữ to vừa phải theo chiều cao ô và thu nhỏ nếu dài quá bề rộng ô."""
-    e.text = value.replace("\\", "\\\\")
-    if not cell:
-        return
-    x0, y0, x1, y1 = cell
-    w, h = x1 - x0, y1 - y0
-    ch = max(e.dxf.char_height, min(0.45 * h, 6.5))
-    need = _text_w(value, ch)
-    if need > 0.92 * w:
-        ch = max(0.6 * ch, ch * 0.92 * w / need)
-    e.dxf.char_height = ch
-    e.dxf.insert = (x0 + w / 2, y0 + h / 2, 0)
-    e.dxf.attachment_point = 5            # giữa ô theo cả hai chiều
-    e.dxf.width = w * 0.96
+def _add_value(msp, e, value: str, cell: tuple | None = None):
+    """MTEXT mới mang giá trị, thay cho chữ giữ chỗ. Không sao chép chữ cũ: MTEXT của CAD còn dữ liệu cột và
+    thụt đầu dòng ẩn, làm CAD đặt chữ lệch ô. Có ô chứa thì căn GIỮA ô, chữ to vừa phải theo chiều cao ô và
+    thu nhỏ nếu dài quá bề rộng ô."""
+    at = {k: e.dxf.get(k) for k in ("layer", "style", "color", "true_color", "char_height", "attachment_point",
+                                     "insert", "width") if e.dxf.hasattr(k)}
+    if cell:
+        x0, y0, x1, y1 = cell
+        w, h = x1 - x0, y1 - y0
+        ch = max(e.dxf.char_height, min(0.45 * h, 6.5))
+        need = _text_w(value, ch)
+        if need > 0.92 * w:
+            ch = max(0.6 * ch, ch * 0.92 * w / need)
+        at.update(char_height=ch, insert=(x0 + w / 2, y0 + h / 2, 0), attachment_point=5, width=w * 0.96)
+    return msp.add_mtext(value.replace("\\", "\\\\"), dxfattribs=at)
 
 
 def _ensure_linetype(doc):
@@ -503,10 +502,11 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
               "qty": f"{f.item.qty} pcs", "date": date}
     texts = {id(e): (values.get(key, ""), tpl.cells.get(key)) for key, e in tpl.fields.items()}
     for e in tpl.entities:
-        c = e.copy()
-        msp.add_entity(c)
         if id(e) in texts:
-            _mtext_value(c, *texts[id(e)])
+            c = _add_value(msp, e, *texts[id(e)])
+        else:
+            c = e.copy()
+            msp.add_entity(c)
         c.transform(m)
         if c.dxftype() == "LWPOLYLINE" and c.dxf.layer.casefold() == FRAME_LAYER and c.closed:
             c.set_xdata(APP_ID, [(1000, "KHUNG"), (1000, f.item.code), (1000, f.item.item), (1000, f.item.block)])
@@ -546,20 +546,23 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
                        override=ov, dxfattribs=da).render()
     msp.add_linear_dim((ox + g.W + off, fy), (ox + g.W, fy), (ox + g.W, fy + g.T), angle=90, dimstyle="Standard",
                        override=ov, dxfattribs=da).render()
-    # danh sách layer
-    def names_text(names):
-        return "\\P".join(n.replace("\\", "\\\\") for n in names)
+    # danh sách layer: mỗi dòng 1 chữ nằm trên chính layer đó (cùng màu, tắt / mở cùng layer)
+    def add_name(name, x, y, attach):
+        # chữ trên layer khắc laser sẽ bị khắc khi chép về DXF gốc: để layer '0', chỉ lấy màu
+        at = {"layer": name, "char_height": lh, "attachment_point": attach, "insert": (x, y, 0)}
+        if parse_layer(name).kind == "LASER":
+            at.update(layer="0", color=out.layers.get(name).color)
+        msp.add_mtext(name.replace("\\", "\\\\"), dxfattribs=at)
+    step = 1.7 * lh
     if ly.mode == "left" and g.layers:        # bên trái hình chính, căn phải, đỉnh ngang mép trên hình chính
-        msp.add_mtext(names_text(g.layers), dxfattribs={
-            "layer": "0", "char_height": lh, "attachment_point": 3, "insert": (ox - 2.0 * lh, oy + g.H, 0),
-            "line_spacing_factor": 1.4})
+        for i, name in enumerate(g.layers):
+            add_name(name, ox - 2.0 * lh, oy + g.H - i * step, 3)
     elif ly.cols:                             # phía trên hình đứng, chia cột, căn trái theo hình chính
         col_w = max(_text_w(n, lh) for n in g.layers) + 3.0 * lh
-        y_top = fy + g.T + 3.0 * lh + 1.7 * lh * max(len(c) for c in ly.cols)
+        y_top = fy + g.T + 3.0 * lh + step * max(len(c) for c in ly.cols)
         for i, names in enumerate(ly.cols):
-            msp.add_mtext(names_text(names), dxfattribs={
-                "layer": "0", "char_height": lh, "attachment_point": 1, "insert": (ox + i * col_w, y_top, 0),
-                "line_spacing_factor": 1.4})
+            for j, name in enumerate(names):
+                add_name(name, ox + i * col_w, y_top - j * step, 1)
 
 
 # ------------------------------------------------------------------ đọc lại khung trong DXF gốc

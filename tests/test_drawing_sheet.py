@@ -176,3 +176,25 @@ def test_fill_ratio_and_layer_position(tmp_path):
     assert ds.list_mode(long, ds.SheetOptions(layer_pos="left")) == "left"
     ly = ds.make_layout(long, ds.SheetOptions(), 600, 420, 1.0)
     assert ly.mode == "top" and ly.cols and ly.box[0] == 0 and ly.box[3] > long.H + long.T
+
+
+def test_layer_names_and_title_values(tmp_path):
+    """Mỗi dòng danh sách layer nằm trên đúng layer; chữ khung tên không mang dữ liệu cũ của CAD."""
+    t, s, o = tmp_path / "t.dxf", tmp_path / "s.dxf", tmp_path / "o.dxf"
+    make_template(t)
+    doc = ezdxf.readfile(t)
+    for e in doc.modelspace().query("MTEXT"):
+        e.text = "\\pi9.4;" + e.text                       # thụt đầu dòng ẩn như khung vẽ bằng CAD
+        e.set_xdata("ACAD", [(1000, "ACAD_MTEXT_COLUMN_INFO_BEGIN"), (1000, "ACAD_MTEXT_COLUMN_INFO_END")])
+    doc.saveas(t)
+    make_source(s, ["KTD123456-01"])
+    from jig2d3d.core.model import JigModel
+    item = ds.SheetItem("KTD123456-01", "KTD123456-01", "KTD123456", "Nhôm")
+    ds.build_sheets([item], JigModel(str(s)), ds.SheetOptions(template=str(t)), str(o))
+    texts = list(ezdxf.readfile(o).modelspace().query("MTEXT"))
+    names = [e for e in texts if e.dxf.layer in ("PHOI 10", "F3", "VAT C1", "B2", "THR")]
+    assert [e.plain_text() for e in names] == [e.dxf.layer for e in names] and len(names) == 5
+    ys = [e.dxf.insert.y for e in names]
+    assert ys == sorted(ys, reverse=True) and len(set(ys)) == 5
+    value = next(e for e in texts if e.plain_text() == "KTD123456-01")
+    assert value.text == "KTD123456-01" and value.dxf.attachment_point == 5 and not value.has_xdata("ACAD")
