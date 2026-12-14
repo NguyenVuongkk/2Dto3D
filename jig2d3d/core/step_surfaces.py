@@ -680,8 +680,58 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
             else:
                 loops_out.append([use(a, b) for a, b in zip(loop, loop[1:] + loop[:1])])
         body.faces.append(Face("plane", loops_out, normal=normals[i], origin=f[0][0]))
+    _join_points(body)
     _merge_arcs(body)
     return body
+
+
+def _join_points(body: Body):
+    """Gộp các đỉnh trùng nhau (đưa lên mặt tròn thì chập làm một) và bỏ cạnh dài 0: cạnh như vậy làm
+    phần mềm CAD đọc mặt cong thành mặt vô hạn."""
+    pts = np.round(np.asarray(body.points) * 500).astype(np.int64)
+    _, first, inverse = np.unique(pts, axis=0, return_index=True, return_inverse=True)
+    if len(first) == len(pts):
+        return
+    canon = first[inverse.ravel()].tolist()
+    lines: dict = {}
+    remap: list = []                                 # cạnh cũ -> (cạnh mới, đảo chiều) | None
+    edges: list = []
+    for a, b, arc in body.edges:
+        a, b = canon[a], canon[b]
+        if a == b:
+            remap.append(None)
+            continue
+        key = None if arc else frozenset((a, b))
+        if key in lines:
+            e = lines[key]
+            remap.append((e, edges[e][0] != a))
+            continue
+        if key:
+            lines[key] = len(edges)
+        remap.append((len(edges), False))
+        edges.append((a, b, arc))
+    body.edges = edges
+    faces = []
+    for f in body.faces:
+        loops = []
+        for loop in f.loops:
+            out: list = []
+            for e, fwd in loop:
+                if remap[e] is None:
+                    continue
+                new = (remap[e][0], fwd != remap[e][1])
+                if out and out[-1] == (new[0], not new[1]):    # đi rồi quay lại đúng cạnh đó
+                    out.pop()
+                else:
+                    out.append(new)
+            while len(out) > 1 and out[0] == (out[-1][0], not out[-1][1]):
+                out = out[1:-1]
+            if len(out) > 1:
+                loops.append(out)
+        if loops:
+            f.loops = loops
+            faces.append(f)
+    body.faces = faces
 
 
 def _merge_arcs(body: Body):
