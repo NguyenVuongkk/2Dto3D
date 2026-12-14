@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtPdf, QtPdfWidgets, QtPrintSupport, QtWidget
 
 from ..core import drawing_sheet as ds
 from ..i18n import tr
-from . import sheet_pdf
+from . import busy, sheet_pdf
 
 
 # ------------------------------------------------------------------ cài đặt
@@ -122,7 +122,8 @@ def export_frames(parent, asm) -> str:
     QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
     try:
         model = next(p.model for p in asm.parts if p.model is not None)
-        frames = ds.build_sheets(items, model, opt, path)
+        frames = busy.run(parent, tr("Đang xuất khung bản vẽ..."),
+                          lambda: ds.build_sheets(items, model, opt, path))
     except Exception as e:
         traceback.print_exc()
         QtWidgets.QApplication.restoreOverrideCursor()
@@ -213,7 +214,8 @@ class SheetPreviewDialog(QtWidgets.QDialog):
         keep = self.lst.currentRow()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            self.files = sheet_pdf.export_pdfs(self.dxf_path)
+            self.files = busy.run(self, tr("Đang xuất PDF khung bản vẽ..."),
+                                  lambda: sheet_pdf.export_pdfs(self.dxf_path))
             err = ""
         except Exception as e:
             traceback.print_exc()

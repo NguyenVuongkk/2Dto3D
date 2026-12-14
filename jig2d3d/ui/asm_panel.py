@@ -16,7 +16,7 @@ from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
-from . import theme
+from . import busy, theme
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
@@ -523,7 +523,8 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
     QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
     error = ""
     try:
-        export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
+        with busy.notice(parent, tr("Đang xuất bản vẽ PDF...")):      # dựng ảnh 3D: phải ở luồng giao diện
+            export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
     except Exception as e:
         traceback.print_exc()
         error = str(e)
@@ -551,7 +552,7 @@ def ask_export_views(parent, asm: Assembly):
         QtWidgets.QMessageBox.warning(parent, "DXF", tr("Không được ghi đè lên bản vẽ gốc, hãy chọn tên khác."))
         return
     try:
-        export_front_view(asm, path)
+        busy.run(parent, tr("Đang xuất hình chiếu đứng..."), lambda: export_front_view(asm, path))
     except Exception as e:
         traceback.print_exc()
         QtWidgets.QMessageBox.warning(parent, "DXF", tr("Lỗi xuất hình chiếu:\n{e}", e=str(e)))
