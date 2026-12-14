@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import logging
+import re
 from collections import defaultdict
 
 import numpy as np
@@ -286,7 +287,7 @@ def _direct_shape(verts: np.ndarray, faces):
 
 
 def mesh_shape(verts: np.ndarray, tris: np.ndarray):
-    """Khối OpenCascade từ lưới – dùng khi ghép vào STEP lắp ráp. Dựng thẳng trong bộ nhớ; lưới không kín
+    """Khối OpenCascade toàn mặt phẳng từ lưới – đường dự phòng của STEP lắp ráp. Dựng thẳng trong bộ nhớ; lưới không kín
     thì đi đường chậm (ghi STEP tạm rồi đọc lại để OpenCascade tự sửa)."""
     import os
     import tempfile
@@ -420,6 +421,59 @@ class _StepFile:
         shell = ent("CLOSED_SHELL('',(" + ",".join(f"#{fi}" for fi in face_ids) + "))")
         return ent(f"MANIFOLD_SOLID_BREP('{_text(name)}',#{shell})")
 
+    def splice(self, shape, name: str, origin: int):
+        """Chép 1 khối OpenCascade (linh kiện từ file 3D / dựng B-rep) vào file này: OpenCascade ghi ra file
+        tạm, đánh lại số thực thể rồi nối vào, nên không phải ghi - đọc lại các linh kiện dạng lưới.
+        Trả (PRODUCT, PRODUCT_DEFINITION, biểu diễn, [khối đặc])."""
+        import os
+        import tempfile
+
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.Interface import Interface_Static
+        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+        setval = getattr(Interface_Static, "SetCVal_s", None) or Interface_Static.SetCVal
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "part.step")
+            w = STEPControl_Writer()
+            setval("write.step.unit", "MM")
+            mode = getattr(Interface_Static, "IVal_s", None) or Interface_Static.IVal
+            seti = getattr(Interface_Static, "SetIVal_s", None) or Interface_Static.SetIVal
+            old = mode("write.step.assembly")
+            seti("write.step.assembly", 0)                  # khối ghép nhiều solid vẫn là 1 chi tiết
+            w.Transfer(shape, STEPControl_AsIs)
+            seti("write.step.assembly", old)
+            if w.Write(path) != IFSelect_RetDone:
+                raise RuntimeError("Ghi file STEP thất bại")
+            with open(path, "rb") as fh:
+                text = fh.read().decode("latin-1")
+        data = text.split("DATA;", 1)[1].split("ENDSEC;", 1)[0]
+        base = self.n
+        data = re.sub(r"#(\d+)", lambda m: f"#{int(m[1]) + base}", data)
+        ents = {int(m[1]): " ".join(m[2].split())
+                for m in re.finditer(r"#(\d+)\s*=\s*(.*?);\s*(?=#\d+\s*=|$)", data, re.S)}
+
+        def one(kind):
+            found = [i for i, v in ents.items() if v.startswith(kind + "(")]
+            if len(found) != 1:
+                raise RuntimeError(f"STEP của linh kiện có {len(found)} {kind}")
+            return found[0]
+
+        def refs(i):
+            return [int(x) for x in re.findall(r"#(\d+)", ents[i])]
+
+        sdr = one("SHAPE_DEFINITION_REPRESENTATION")
+        pds, rep = refs(sdr)
+        pd = refs(pds)[0]
+        prod = one("PRODUCT")
+        t = _text(name)
+        ents[prod] = re.sub(r"^PRODUCT\('.*?','.*?'", lambda _: f"PRODUCT('{t}','{t}'", ents[prod])
+        ents[rep] = ents[rep].replace("',(#", f"',(#{origin},#", 1)
+        for i in sorted(ents):
+            self.lines.append(f"#{i}={ents[i]};")
+        self.n = max(ents)
+        solids = [i for i, v in ents.items() if v.startswith(("MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS("))]
+        return prod, pd, rep, solids
+
     def write(self, path: str, name: str):
         now = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         head = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('jig2d3d mesh brep'),'2;1');",
@@ -443,7 +497,6 @@ def _solid_body(verts, faces, centers) -> Body:
 
 
 def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "JIG", centers=None):
-    import re
     import unicodedata
     name = unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode()
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", name) or "JIG"
@@ -461,14 +514,18 @@ def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "
 
 
 def save_step_assembly(path: str, parts, instances, name: str) -> bool:
-    """STEP lắp ráp toàn mặt phẳng, ghi thẳng không qua OpenCascade.
+    """STEP lắp ráp ghi thẳng.
 
-    parts: [(verts, tris, tên, rgb|None[, tâm cung để dựng mặt cong])] – mỗi phần tử là 1 chi tiết; instances: [(chỉ số chi tiết, (x, y, z))].
+    parts: [(verts, tris, tên, rgb|None[, tâm cung để dựng mặt cong])] – mỗi phần tử là 1 chi tiết; chi tiết đã là
+    khối OpenCascade thì (None, shape, tên, rgb). instances: [(chỉ số chi tiết, (x, y, z))].
     Trả False (không ghi gì) nếu có lưới không ghi được thành khối đặc – khi đó đi đường OpenCascade."""
     cache: dict[int, list | None] = {}
     built: dict[int, list] = {}
     solids = []
     for verts, tris, *_ in parts:
+        if verts is None:
+            solids.append(None)
+            continue
         if id(verts) not in cache:
             faces = [[[int(i) for i in loop] for loop in fc] for fc in _faces(verts, tris)]
             ok = faces and all(_loop_normal(verts, fc[0]) is not None for fc in faces) and _closed(faces)
@@ -495,15 +552,19 @@ def save_step_assembly(path: str, parts, instances, name: str) -> bool:
     ent(f"SHAPE_DEFINITION_REPRESENTATION(#{top_pds},#{top_rep})")
 
     products, styled, made = [top_prod], [], []
-    for (verts, _, nm, rgb, *rest), bodies in zip(parts, solids):
-        prod, pd, pds = f.product(nm)
-        products.append(prod)
-        if id(verts) not in built:
-            built[id(verts)] = [_solid_body(verts, b, rest[0] if rest else None) for b in bodies]
-        breps = [f.brep(body, nm) for body in built[id(verts)]]
-        rep = ent("ADVANCED_BREP_SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *breps])
-                  + f"),#{f.gctx})")
-        ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+    for (verts, shape, nm, rgb, *rest), bodies in zip(parts, solids):
+        if verts is None:
+            prod, pd, rep, breps = f.splice(shape, nm, origin)
+            products.append(prod)
+        else:
+            prod, pd, pds = f.product(nm)
+            products.append(prod)
+            if id(verts) not in built:
+                built[id(verts)] = [_solid_body(verts, b, rest[0] if rest else None) for b in bodies]
+            breps = [f.brep(body, nm) for body in built[id(verts)]]
+            rep = ent("ADVANCED_BREP_SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *breps])
+                      + f"),#{f.gctx})")
+            ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
         made.append((pd, rep, nm))
         if rgb:
             r, g, b = (v / 255 for v in rgb)

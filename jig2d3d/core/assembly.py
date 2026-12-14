@@ -15,6 +15,7 @@ core/asm_views.py) luôn được ưu tiên. Tên sai quy tắc thì tạm đặ
 from __future__ import annotations
 
 import copy
+import logging
 import dataclasses
 import datetime
 import json
@@ -534,19 +535,31 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
             meshes[id(p.model)] = (v, t)
             centers[id(p.model)] = arc_centers(p.model)
 
-    # mọi linh kiện đều là lưới (chỉ mặt phẳng) -> ghi thẳng file, nhanh hơn nhiều lần
-    if asm.parts and all(p.shape is None and id(p.model) in meshes for p in asm.parts):
-        protos, keys, instances = [], {}, []
+    # có linh kiện dạng lưới -> ghi thẳng file (giữ mặt trụ / côn); linh kiện đã là khối OpenCascade được chép vào
+    cache: dict[int, object] = {}
+    if meshes:
+        protos, keys, instances, vols = [], {}, [], []
         for p in asm.parts:
-            key = (id(p.model), p.name, part_rgb(p.color))
+            src = p.shape if p.shape is not None else p.model
+            key = (id(src), p.name, part_rgb(p.color))
             if key not in keys:
                 keys[key] = len(protos)
-                protos.append((*meshes[id(p.model)], p.name, part_rgb(p.color), centers[id(p.model)]))
+                if p.shape is None and id(p.model) in meshes:
+                    protos.append((*meshes[id(p.model)], p.name, part_rgb(p.color), centers[id(p.model)]))
+                    vols.append(mesh_volume(*meshes[id(p.model)]))
+                else:
+                    shape = p.shape
+                    if shape is None:
+                        shape = cache[id(p.model)] = cache.get(id(p.model)) or build_step_shape(p.model)
+                    protos.append((None, shape, p.name, part_rgb(p.color)))
+                    vols.append(shape_volume(shape))
             instances.append((keys[key], (p.x0, p.y0, p.z0)))
-        if save_step_assembly(path, protos, instances, name):
-            return sum(mesh_volume(*meshes[id(p.model)]) for p in asm.parts)
+        try:
+            if save_step_assembly(path, protos, instances, name):
+                return sum(vols[i] for i, _ in instances)
+        except Exception:
+            logging.getLogger("jig2d3d").exception("Ghi thẳng STEP lắp ráp lỗi, chuyển sang OpenCascade.")
 
-    cache: dict[int, object] = {}
     items = []   # (base_shape, (x0, y0, z0), part_name)
     for p in asm.parts:
         shape = p.shape
