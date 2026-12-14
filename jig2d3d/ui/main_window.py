@@ -287,25 +287,21 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_prop(self.lbl_file, role="heading")
         lv.addWidget(self.lbl_file)
 
-        # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD
+        # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD: chỉ nạp lại khi người dùng bấm nút
         self.reload_bar = QtWidgets.QFrame()
         self.reload_bar.setObjectName("reloadBar")
         rb = QtWidgets.QHBoxLayout(self.reload_bar)
         rb.setContentsMargins(8, 4, 8, 4)
         rb.setSpacing(8)
         self.lbl_changed = QtWidgets.QLabel()
-        self.tx.add(self.lbl_changed.setText, "File DXF vừa thay đổi trên đĩa.")
+        self.lbl_changed.setWordWrap(True)
+        self.tx.add(self.lbl_changed.setText, "Phát hiện bản vẽ đã bị sửa đổi")
         rb.addWidget(self.lbl_changed, 1)
-        b_rel = QtWidgets.QPushButton()
-        self.tx.add(b_rel.setText, "Tải lại")
-        b_rel.clicked.connect(self.reload)
-        rb.addWidget(b_rel)
-        self.ck_auto_reload = QtWidgets.QCheckBox()
-        self.tx.add(self.ck_auto_reload.setText, "Tự động")
-        auto_on = str(self.settings.value("auto_reload", "true")).lower() == "true"
-        self.ck_auto_reload.setChecked(auto_on)
-        self.ck_auto_reload.toggled.connect(lambda on: self.settings.setValue("auto_reload", bool(on)))
-        rb.addWidget(self.ck_auto_reload)
+        self.btn_update = QtWidgets.QPushButton()
+        self.tx.add(self.btn_update.setText, "Cập nhật bản vẽ")
+        self.tx.add(self.btn_update.setToolTip, "Đọc lại file DXF và dựng lại bản xem trước 3D")
+        self.btn_update.clicked.connect(self.update_drawing)
+        rb.addWidget(self.btn_update)
         self.reload_bar.setVisible(False)
         lv.addWidget(self.reload_bar)
 
@@ -649,19 +645,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.model or not os.path.isfile(self.model.path):
             return
         sheet_ui.auto_update(self, self.model.path)           # PDF khung bản vẽ đi theo DXF
-        if self.ck_auto_reload.isChecked() and not self._busy():
-            self.reload()
-        else:
-            self.reload_bar.setVisible(True)
+        self.reload_bar.setVisible(True)
 
     def _on_batch_file_changed(self):
         """CAD vừa lưu xong DXF đang xem trước hàng loạt / lắp ghép."""
-        box = self._batch_box
         sheet_ui.auto_update(self, self._batch_watch.path)
-        if box is None:
-            self._batch_stale = True          # đang dựng / xuất: nạp lại ở vòng sau
-            return
-        box.show_changed()
+        self._batch_stale = True              # còn đó cho tới khi đọc lại (mở lại hộp thoại vẫn phải báo)
+        if self._batch_box is not None:       # đang dựng / xuất thì hộp thoại mở sau sẽ báo
+            self._batch_box.show_changed()
 
     def dragEnterEvent(self, ev):
         if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
@@ -684,6 +675,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.model:
             ov = self.model.overrides
             self.open_file(self.model.path, overrides=ov)
+
+    def update_drawing(self):
+        """Nút trên thanh báo DXF đã sửa: đọc lại bản vẽ rồi dựng lại bản xem trước 3D."""
+        if not self.model or self._busy():
+            return
+        self.reload()      # thành bản vẽ nhiều linh kiện / lắp ghép thì open_file tự dựng cửa sổ xem trước
+        if self.model:
+            self.make_3d(confirm=False)      # lỗi bản vẽ đã hiện ở danh sách, không hỏi thêm
 
     def _busy(self) -> bool:
         """Đang dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
@@ -967,14 +966,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return items, sets, asms
 
     def _run_batch_inner(self, base, parts, note=""):
-        items, sets, asms = self._build_batch(base, parts)
         state = None
         current, exported = 0, ""            # bộ đang xem; thông báo của lần xuất gần nhất
         warn = ""                            # cảnh báo nạp lại DXF không thành (hiện kèm ghi chú)
         reload_now = False
         self._batch_stale = False
-        self._batch_watch.watch(base.path)   # CAD lưu lại DXF -> cửa sổ xem trước tự nạp lại
+        self._batch_watch.watch(base.path)   # CAD lưu lại DXF (kể cả lúc đang dựng) -> cửa sổ xem trước báo
         try:
+            items, sets, asms = self._build_batch(base, parts)
             return self._batch_loop(base, items, sets, asms, note, state, current, exported, warn, reload_now)
         finally:
             self._batch_watch.stop()
@@ -982,7 +981,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _batch_loop(self, base, items, sets, asms, note, state, current, exported, warn, reload_now):
         while True:
-            if reload_now or self._batch_stale:      # DXF đã đổi: đọc lại, dựng lại, giữ bộ + mức tách đang xem
+            if reload_now:      # người dùng bấm cập nhật: đọc lại, dựng lại, giữ bộ + mức tách đang xem
                 reload_now = self._batch_stale = False
                 try:
                     nb, nsel = self._reread_batch(base)
@@ -992,6 +991,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 except Exception as e:
                     traceback.print_exc()
                     warn = "⚠ " + tr("Không nạp lại được DXF mới, đang hiện bản cũ: {e}", e=e)
+                    self._batch_stale = True             # vẫn còn bản mới chưa nạp: giữ nút để thử lại
                 else:
                     base, warn = nb, ""
                     note = "\n".join(export_notes(nb, nsel)) if nb.export_marked else ""
@@ -1008,6 +1008,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 box.restore_state(state)
                 state = None
             self._batch_box = box
+            if self._batch_stale:
+                box.show_changed()
             try:
                 code = box.exec()
             finally:

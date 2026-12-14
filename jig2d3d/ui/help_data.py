@@ -331,9 +331,9 @@ def block_rules(cfg: NamingConfig | None = None) -> list[BlockRuleDoc]:
 GUIDE: list[tuple[Pair, Pair]] = [
     (("1. Mở bản vẽ DXF", "1. 打开 DXF 图纸"),
      ("Bấm Mở DXF (Ctrl+O), kéo thả file vào cửa sổ, hoặc chọn từ Gần đây. Phần mềm đọc tên layer để biết nét nào là "
-      "phôi, phay mặt trước / sau, thủng, vát… Sửa file DXF bên ngoài thì bấm Tải lại (F5) hoặc bật Tự động.",
+      "phôi, phay mặt trước / sau, thủng, vát… Sửa file DXF bên ngoài thì phần mềm báo “Phát hiện bản vẽ đã bị sửa đổi”: bấm Cập nhật bản vẽ để đọc lại và dựng lại 3D.",
       "点击“打开 DXF”(Ctrl+O)、把文件拖进窗口，或从“最近打开”选择。软件根据图层名判断哪些线是毛坯、正面 / 背面铣削、"
-      "铣穿、倒角等。若在外部修改了 DXF，请点“重新加载”(F5) 或开启“自动”。")),
+      "铣穿、倒角等。若在外部修改了 DXF，软件会提示“检测到图纸已被修改”：点“更新图纸”即可重新读取并重建 3D。")),
     (("2. Đọc bảng layer", "2. 阅读图层表"),
      ("Mỗi dòng là 1 layer: Hiện / ẩn, Màu, Tên, Loại (nhận dạng từ tên, đổi được trong ô thả xuống), Giá trị (độ sâu) "
       "và Ý nghĩa. Layer \"Bỏ qua\" không gia công. Rê chuột hoặc chọn dòng để làm nổi nét layer đó trên bản vẽ 2D. "
