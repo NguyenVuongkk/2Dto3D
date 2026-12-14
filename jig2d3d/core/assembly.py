@@ -362,6 +362,23 @@ def _solid(asm: Assembly, solids: dict, i: int):
     return solids[i]
 
 
+def _footprint(p: AsmPart):
+    """Hình chiếu từ trên xuống (toạ độ gốc phôi), co nhẹ để kề vách không tính là che."""
+    from manifold3d import Manifold, Mesh
+    mesh = Mesh(vert_properties=np.asarray(p.verts, dtype=np.float32), tri_verts=np.asarray(p.tris, dtype=np.uint32))
+    return Manifold(mesh).project().offset(-0.05)
+
+
+def _hits(plate, foot, lo: float, hi: float) -> bool:
+    """Lăng trụ đáy `foot` cao từ lo tới hi có đụng vật liệu tấm nền không. Giao khối 3D nhanh hơn nhiều so với
+    chiếu cả tấm nền (hàng chục nghìn tam giác) xuống mặt phẳng."""
+    if hi <= lo:
+        return False
+    from manifold3d import Manifold
+    prism = Manifold.extrude(foot, hi - lo).translate((0, 0, lo))
+    return (plate ^ prism).volume() > 0.05
+
+
 def _assign_layers(asm: Assembly, solids: dict | None = None):
     """Nấc tách theo THỨ TỰ XẾP CHỒNG, không theo khoảng cách.
     Hướng: rút thẳng lên / xuống được mà không vướng tấm BASE thì đi hướng đó; cả 2 hoặc không hướng nào
@@ -375,11 +392,13 @@ def _assign_layers(asm: Assembly, solids: dict | None = None):
         return
     base = asm.parts[base_i]
     moving = [i for i, p in enumerate(asm.parts) if p.bn.pos not in ("BASE", "CHOT")]
-    foot, sign = {}, {}
+    foot, sign, shapes = {}, {}, {}
     for i in moving:
         p = asm.parts[i]
         try:
-            foot[i] = _solid(asm, solids, i).project().offset(-0.05)    # co nhẹ: kề vách không tính là che
+            if id(p.verts) not in shapes:                   # các lần chèn giống nhau chỉ chiếu 1 lần
+                shapes[id(p.verts)] = _footprint(p)
+            foot[i] = shapes[id(p.verts)].translate((p.x0, p.y0))
         except Exception:
             foot[i] = None
         if p.side:
@@ -389,8 +408,8 @@ def _assign_layers(asm: Assembly, solids: dict | None = None):
         if foot[i] is not None:
             try:
                 plate = _solid(asm, solids, base_i)
-                up = (plate.trim_by_plane((0, 0, 1), p.z0 + 0.01).project() ^ foot[i]).area() > MIN_STACK
-                down = (plate.trim_by_plane((0, 0, -1), 0.01 - p.z1).project() ^ foot[i]).area() > MIN_STACK
+                up = _hits(plate, foot[i], p.z0 + 0.01, base.z1 + 1)
+                down = _hits(plate, foot[i], base.z0 - 1, p.z1 - 0.01)
             except Exception:
                 up = down = False
         if up != down:
