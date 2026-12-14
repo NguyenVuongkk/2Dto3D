@@ -209,6 +209,24 @@ Bấm
 Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 
+## Khung bản vẽ tự động (in bản vẽ linh kiện)
+Trong cửa sổ xem trước bộ lắp ghép:
+1. **Cài đặt khung…**: chọn DXF khung mẫu của công ty (nét kín layer `khungin` = cửa sổ in; chữ giữ chỗ
+   `mã bản vẽ`, `mã hạng mục`, `vật liệu`, `phương pháp xử lý`, `số lượng`, `ngày tháng` được thay bằng giá trị),
+   cỡ chữ kích thước (tỉ lệ bề rộng khung, 1/100–1/50), cỡ chữ danh sách layer (tỉ lệ chiều cao khung), khoảng
+   cách khung, bật/tắt tự xuất lại PDF.
+2. Cột **In** của bảng linh kiện (chỉ linh kiện có mã `KTDxxxxxx-xx` trong tên block mới tích được; lưu cùng `.lapghep.json`).
+3. **Xuất khung bản vẽ**: mỗi dòng BOM (linh kiện giống nhau gộp 1 dòng) 1 khung, xếp 1 hàng theo 2 số cuối của mã
+   (-01, -02…), thẳng hàng theo đáy khung, cách nhau đủ để không đè. Mã bản vẽ = `KTDxxxxxx-xx`, mã hạng mục =
+   `KTDxxxxxx`, số lượng = cột SL tổng, vật liệu và xử lý bề mặt theo vật liệu trong BOM (Cài đặt → Vật liệu →
+   cột Xử lý bề mặt, hiển thị `vật liệu / xử lý bề mặt`), ngày = ngày xuất. Hình 2D giữ tỉ lệ 1:1, chỉ scale khung
+   theo mức 1×, 1.5×, 2×, 3×… (mức nhỏ nhất vừa đủ; chênh nhau ít thì dùng chung 1 mức). Trong khung: hình chiếu chính,
+   hình chiếu đứng phía trên (nét đứt cho hốc / lỗ), kích thước dài (dưới) và rộng (phải), chiều dày, danh sách layer
+   bên trái (PHOI, phay trước, vát trước, phay sau, vát sau, còn lại; bỏ `98`, `centerline`, `center`, `DIM`, `0`).
+   Chép nội dung file xuất về DXF gốc rồi sửa tiếp ở đó.
+4. **Xem trước bản vẽ in**: xuất PDF cho từng khung trong **DXF gốc** đã có bản vẽ linh kiện bên trong (khung trống bị
+   bỏ qua), vào thư mục `<tên DXF>_banve_pdf`; có nút In tất cả. Lưu lại DXF thì PDF tự cập nhật.
+
 ## Bỏ qua báo lỗi
 
 Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ Ctrl / Shift để chọn nhiều) rồi bấm **Bỏ qua lỗi đã chọn**, phím Delete hoặc chuột phải. Dùng được ở danh sách của cửa sổ chính và của cửa sổ lắp ghép.

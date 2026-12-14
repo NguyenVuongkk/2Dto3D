@@ -1,6 +1,8 @@
 """Khung bản vẽ tự động: đọc khung mẫu, điền BOM, xếp khung, đọc lại để xuất PDF."""
 from __future__ import annotations
 
+import os
+
 import ezdxf
 
 from jig2d3d.core import drawing_sheet as ds
@@ -93,3 +95,43 @@ def test_build_and_reread(tmp_path):
 def test_levels():
     from jig2d3d.core.drawing_sheet import LEVELS
     assert LEVELS[0] == 1.0 and list(LEVELS) == sorted(LEVELS)
+
+
+def test_ui_pieces(tmp_path, monkeypatch):
+    """Cột 'In' của bảng linh kiện + xuất PDF theo khung trong DXF gốc."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from jig2d3d.core.assembly import build_assembly, load_positions, save_positions
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui import sheet_pdf
+    from jig2d3d.ui.asm_panel import C_PRINT, PartTable
+
+    doc = ezdxf.new("R2013")
+    msp = doc.modelspace()
+    for i, n in enumerate(("KTD123456-00_BASE", "KTD123456-01_Tren1_0")):
+        b = doc.blocks.new(n)
+        b.add_lwpolyline([(0, 0), (100, 0), (100, 60), (0, 60)], close=True, dxfattribs={"layer": "PHOI 5"})
+        msp.add_blockref(n, (10 + i, 600))
+    msp.add_lwpolyline([(0, 500), (500, 500), (500, 900), (0, 900)], close=True, dxfattribs={"layer": "lapghep"})
+    src = tmp_path / "a.dxf"
+    doc.saveas(src)
+    asm = build_assembly(JigModel(str(src)))
+    tbl = PartTable(asm)
+    rows = {tbl.item(r, 0).text(): r for r in range(tbl.rowCount())}
+    r = rows["KTD123456-01_Tren1_0"]
+    tbl.item(r, C_PRINT).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
+    assert [p.block for p in asm.parts if p.sheet] == ["KTD123456-01_Tren1_0"]
+    save_positions(asm)
+    asm2 = build_assembly(JigModel(str(src)))
+    assert [p.block for p in asm2.parts if p.sheet] == ["KTD123456-01_Tren1_0"]
+    items = ds.collect_items(asm2, {p.block for p in asm2.parts if p.sheet})
+    assert [(i.code, i.item, i.qty) for i in items] == [("KTD123456-01", "KTD123456", 1)]
+
+    t = tmp_path / "t.dxf"
+    make_template(t)
+    out = tmp_path / "o.dxf"
+    ds.build_sheets(items, asm2.parts[0].model, ds.SheetOptions(template=str(t)), str(out))
+    pdfs = sheet_pdf.export_pdfs(str(out), str(tmp_path / "pdf"))
+    assert [os.path.basename(p) for p in pdfs] == ["KTD123456-01.pdf"] and os.path.getsize(pdfs[0]) > 1000

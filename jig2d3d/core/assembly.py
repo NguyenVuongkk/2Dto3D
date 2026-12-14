@@ -106,6 +106,7 @@ class AsmPart:
     shown: bool = True                   # false: người dùng bỏ tích -> ẩn trên 3D, không vào PDF / STEP lắp ráp
     handle: str = ""                     # handle của block chèn trong bản vẽ
     view_z: float | None = None          # đáy linh kiện theo hình chiếu đứng (so với đáy BASE), None = theo tên
+    sheet: bool = False                  # tích 'In': xuất khung bản vẽ (chỉ linh kiện mã KTDxxxxxx-xx)
 
     @property
     def mass_g(self) -> float:
@@ -458,6 +459,8 @@ def save_positions(asm: Assembly):
             entry["color"] = p.color
         if p.alias:
             entry["alias"] = p.alias
+        if p.sheet:
+            entry["sheet"] = True
         if entry:
             data[key] = entry
     if asm.sort:
@@ -519,6 +522,7 @@ def load_positions(asm: Assembly):
                 if d.get("color") in PART_COLORS:
                     p.color = d["color"]
                 p.alias = str(d.get("alias", ""))
+                p.sheet = bool(d.get("sheet", False))
                 if "material" in d:
                     if d["material"] in PART_DENSITY or d["material"] == "":
                         p.material = d["material"]

@@ -17,7 +17,7 @@ from ..core.rules import KINDS, LayerRule, fmt
 from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
-from . import theme
+from . import sheet_ui, theme
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .help_data import collect_from_model
 from .help_dialog import HelpDialog, NameCheckDialog
@@ -648,6 +648,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """CAD vừa lưu xong file đang mở (bản vẽ 1 linh kiện)."""
         if not self.model or not os.path.isfile(self.model.path):
             return
+        sheet_ui.auto_update(self, self.model.path)           # PDF khung bản vẽ đi theo DXF
         if self.ck_auto_reload.isChecked() and not self._busy():
             self.reload()
         else:
@@ -656,6 +657,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_batch_file_changed(self):
         """CAD vừa lưu xong DXF đang xem trước hàng loạt / lắp ghép."""
         box = self._batch_box
+        sheet_ui.auto_update(self, self._batch_watch.path)
         if box is None:
             self._batch_stale = True          # đang dựng / xuất: nạp lại ở vòng sau
             return

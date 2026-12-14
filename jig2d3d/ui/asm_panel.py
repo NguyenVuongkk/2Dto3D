@@ -11,6 +11,7 @@ from ..core.assembly import Assembly, explode_offsets, save_positions
 from ..core.asm_views import export_front_view
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, remove_row, row_parts, standard_parts,
                         strip_standard)
+from ..core.drawing_sheet import part_code as sheet_code
 from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
@@ -19,6 +20,7 @@ from . import theme
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
+from . import sheet_ui
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
 from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
@@ -114,8 +116,8 @@ class _Date(QtWidgets.QDateEdit):
         e.ignore()
 
 
-HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", "Màu", "Khối lượng")
-C_ALIAS, C_QTY, C_TOTAL, C_MAT, C_COLOR, C_MASS = 1, 2, 3, 4, 5, 6
+HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", "Màu", "Khối lượng", "In")
+C_ALIAS, C_QTY, C_TOTAL, C_MAT, C_COLOR, C_MASS, C_PRINT = 1, 2, 3, 4, 5, 6, 7
 
 
 class PartTable(QtWidgets.QTableWidget):
@@ -126,6 +128,7 @@ class PartTable(QtWidgets.QTableWidget):
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
     resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
+    print_changed = QtCore.Signal()  # tích / bỏ tích cột 'In' (khung bản vẽ)
 
     def __init__(self, asm: Assembly, parts: list | None = None):
         super().__init__(0, len(HEADERS))
@@ -219,6 +222,15 @@ class PartTable(QtWidgets.QTableWidget):
             self.setCellWidget(row, C_COLOR, color)
             self.colors.append(color)
             self.setItem(row, C_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
+            pr = QtWidgets.QTableWidgetItem()
+            if sheet_code(p.block):                     # chỉ linh kiện KTDxxxxxx-xx mới có khung bản vẽ
+                pr.setFlags((pr.flags() | QtCore.Qt.ItemIsUserCheckable) & ~QtCore.Qt.ItemIsEditable)
+                pr.setCheckState(QtCore.Qt.Checked if p.sheet else QtCore.Qt.Unchecked)
+                pr.setToolTip(tr("Tích để xuất khung bản vẽ và in linh kiện này"))
+            else:
+                pr.setFlags(QtCore.Qt.NoItemFlags)
+            pr.setTextAlignment(QtCore.Qt.AlignCenter)
+            self.setItem(row, C_PRINT, pr)
             self.rows.append(mat)
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
             color.changed.connect(lambda _, r=row: self._paint(r))
@@ -257,6 +269,7 @@ class PartTable(QtWidgets.QTableWidget):
                 lambda: natural(material_label(p.material)),
                 lambda: PART_COLORS.index(p.color) if p.color in PART_COLORS else -1,
                 lambda: sum(q.mass_g for q in grp),
+                lambda: p.sheet,
             )[col]()
 
         self.groups.sort(key=key, reverse=down)
@@ -273,6 +286,12 @@ class PartTable(QtWidgets.QTableWidget):
 
     def _check_changed(self, it):
         """Tích / bỏ tích ở cột tên: áp cho cả nhóm giống nhau, hình 3D đổi theo."""
+        if it.column() == C_PRINT and 0 <= it.row() < len(self.groups):
+            on = it.checkState() == QtCore.Qt.Checked
+            for q in self.groups[it.row()]:
+                q.sheet = on
+            self.print_changed.emit()
+            return
         if it.column() != 0 or not (0 <= it.row() < len(self.groups)):
             return
         on = it.checkState() == QtCore.Qt.Checked
@@ -304,6 +323,7 @@ class PartTable(QtWidgets.QTableWidget):
             mat.minimumWidth() if mat else 0,
             fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
+            fm.horizontalAdvance("00") + CHROME_CELL + 12,                    # ô tích 'In'
         ]
         self.set_widths([max(a, b) for a, b in zip(want, head)])
 
@@ -600,7 +620,22 @@ class AssemblyView(QtWidgets.QWidget):
         row3.addStretch(1)
         row3.addWidget(views)
         row3.addWidget(pdf)
-        for r in (row1, row2, row3):
+        row4 = QtWidgets.QHBoxLayout()            # khung bản vẽ tự động (core/drawing_sheet.py)
+        b_set = QtWidgets.QPushButton(tr("Cài đặt khung…"))
+        b_set.clicked.connect(lambda: sheet_ui.SheetSettingsDialog(self).exec())
+        b_frames = QtWidgets.QPushButton(tr("Xuất khung bản vẽ"))
+        b_frames.setToolTip(tr("DXF các khung cho linh kiện đã tích cột 'In' (điền theo bảng BOM), chép về file gốc rồi sửa"))
+        b_frames.clicked.connect(lambda: sheet_ui.export_frames(self, asm))
+        b_prev = QtWidgets.QPushButton(tr("Xem trước bản vẽ in"))
+        b_prev.setToolTip(tr("PDF của các khung đã có bản vẽ linh kiện trong file DXF gốc"))
+        b_prev.clicked.connect(lambda: sheet_ui.open_preview(self, asm.source))
+        row4.addWidget(b_set)
+        row4.addStretch(1)
+        row4.addWidget(b_frames)
+        row4.addWidget(b_prev)
+        for b in (b_set, b_frames, b_prev):
+            b.setEnabled(bool(asm.parts))
+        for r in (row1, row2, row3, row4):
             bar.addLayout(r)
         v.addLayout(bar)
 
@@ -758,6 +793,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.picked.connect(lambda p, src=t: self._picked(src, p))
             t.shown_changed.connect(self._shown_changed)
             t.resorted.connect(self._material_changed)
+            t.print_changed.connect(self._material_changed)
 
         row = QtWidgets.QHBoxLayout()
         self.btn_move = QtWidgets.QPushButton(tr("Chuyển sang bảng phụ"))
