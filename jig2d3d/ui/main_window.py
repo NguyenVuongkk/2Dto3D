@@ -11,24 +11,144 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .. import __version__, i18n
 from ..i18n import LANGS, Bind, tr
-from ..core.model import JigModel, issue_points_3d
+from ..core.materials import COLOR_MAP as MATERIALS
 from ..core.naming_config import get_load_warning
 from ..core.rules import KINDS, LayerRule, fmt, is_gerber_layer
-from ..core.batch import export_notes, select_parts
-from ..core.solid import build_solid, laser_lines, mesh_volume
-from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
-from . import sheet_ui, theme
+from . import lazy, theme
+from .contrast import aci_rgb
 from .issue_actions import ISSUE_ROLE, IssueActions
-from .help_data import collect_from_model
-from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
-from .settings_dialog import NamingSettingsDialog, NoWheelCombo
-from ..core.asm_sets import asm_sets, use_set
-from ..core.assembly import save_positions
-from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
 from .dxf_watch import DxfWatcher
 from .view2d import View2D
-from .view3d import MATERIALS, View3D, aci_rgb
+from .widgets import NoWheelCombo
+
+
+# Thư viện nặng (ezdxf, shapely, VTK…) chỉ import khi dùng tới để cửa sổ hiện ra ngay – xem ui/lazy.py.
+@lazy.lazy
+def JigModel():
+    from ..core.model import JigModel
+    return JigModel
+
+
+@lazy.lazy
+def issue_points_3d():
+    from ..core.model import issue_points_3d
+    return issue_points_3d
+
+
+@lazy.lazy
+def export_notes():
+    from ..core.batch import export_notes
+    return export_notes
+
+
+@lazy.lazy
+def select_parts():
+    from ..core.batch import select_parts
+    return select_parts
+
+
+@lazy.lazy
+def build_solid():
+    from ..core.solid import build_solid
+    return build_solid
+
+
+@lazy.lazy
+def laser_lines():
+    from ..core.solid import laser_lines
+    return laser_lines
+
+
+@lazy.lazy
+def mesh_volume():
+    from ..core.solid import mesh_volume
+    return mesh_volume
+
+
+@lazy.lazy
+def asm_sets():
+    from ..core.asm_sets import asm_sets
+    return asm_sets
+
+
+@lazy.lazy
+def use_set():
+    from ..core.asm_sets import use_set
+    return use_set
+
+
+@lazy.lazy
+def save_positions():
+    from ..core.assembly import save_positions
+    return save_positions
+
+
+@lazy.lazy
+def sheet_ui():
+    from . import sheet_ui
+    return sheet_ui
+
+
+@lazy.lazy
+def collect_from_model():
+    from .help_data import collect_from_model
+    return collect_from_model
+
+
+@lazy.lazy
+def HelpDialog():
+    from .help_dialog import HelpDialog
+    return HelpDialog
+
+
+@lazy.lazy
+def NameCheckDialog():
+    from .help_dialog import NameCheckDialog
+    return NameCheckDialog
+
+
+@lazy.lazy
+def NamingSettingsDialog():
+    from .settings_dialog import NamingSettingsDialog
+    return NamingSettingsDialog
+
+
+@lazy.lazy
+def AsmJob():
+    from .batch_dialog import AsmJob
+    return AsmJob
+
+
+@lazy.lazy
+def BatchDialog():
+    from .batch_dialog import BatchDialog
+    return BatchDialog
+
+
+@lazy.lazy
+def BuildJob():
+    from .batch_dialog import BuildJob
+    return BuildJob
+
+
+@lazy.lazy
+def ExportJob():
+    from .batch_dialog import ExportJob
+    return ExportJob
+
+
+@lazy.lazy
+def render_thumbs():
+    from .batch_dialog import render_thumbs
+    return render_thumbs
+
+
+@lazy.lazy
+def View3D():
+    from .view3d import View3D
+    return View3D
+
 
 APP = f"Jig 2D → 3D v{__version__}"
 COPYRIGHT = "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lưu mọi quyền."
@@ -364,20 +484,17 @@ class MainWindow(QtWidgets.QMainWindow):
         # ---------------- bên phải
         self.tabs = QtWidgets.QTabWidget()
         self.view2d = View2D()
-        self.view3d = View3D()
+        # khung 3D (VTK) tạo sau: khi mở tab / cần tới, hoặc lúc rảnh sau khi cửa sổ đã hiện
+        self._view3d = None
+        self._view3d_host = QtWidgets.QWidget()
+        QtWidgets.QVBoxLayout(self._view3d_host).setContentsMargins(0, 0, 0, 0)
         self.tabs.addTab(self.view2d, "")
-        self.tabs.addTab(self.view3d, "")
+        self.tabs.addTab(self._view3d_host, "")
+        self.tabs.currentChanged.connect(lambda i: i == 1 and self.view3d)
         self.tx.add(lambda t: self.tabs.setTabText(0, t), "Bản vẽ 2D")
         self.tx.add(lambda t: self.tabs.setTabText(1, t), "Mô hình 3D")
         self.view2d.mouse_at.connect(lambda x, y: self.lbl_xy.setText(f"X {x:.3f}   Y {y:.3f}"))
         self.view2d.picked.connect(self._picked)
-        self.view3d.info.connect(lambda s: self.statusBar().showMessage(s))
-        mat = self.settings.value("material", "")
-        if mat in MATERIALS:
-            self.view3d.cb_mat.setCurrentIndex(self.view3d.cb_mat.findData(mat))
-        self.view3d.cb_mat.currentIndexChanged.connect(
-            lambda _: self.settings.setValue("material", self.view3d.cb_mat.currentData()))
-
         self.split = QtWidgets.QSplitter()
         left.setMinimumWidth(510)
         self.split.addWidget(left)
@@ -393,7 +510,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.split.restoreState(sstate)
         self.lbl_xy = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.lbl_xy)
-        self.statusBar().addPermanentWidget(self.view3d.lbl_mass)
         self.lbl_copy = QtWidgets.QLabel()
         theme.set_prop(self.lbl_copy, role="muted")
         self.tx.add(self.lbl_copy.setText, COPYRIGHT)
@@ -401,9 +517,38 @@ class MainWindow(QtWidgets.QMainWindow):
         warn = get_load_warning()
         self.statusBar().showMessage(warn or tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
 
+    @property
+    def view3d(self):
+        if self._view3d is None:
+            self._make_view3d()
+        return self._view3d
+
+    def _make_view3d(self):
+        v = View3D(self._view3d_host)
+        self._view3d = v
+        self._view3d_host.layout().addWidget(v)
+        v.info.connect(lambda s: self.statusBar().showMessage(s))
+        mat = self.settings.value("material", "")
+        if mat in MATERIALS:
+            v.cb_mat.setCurrentIndex(v.cb_mat.findData(mat))
+        v.cb_mat.currentIndexChanged.connect(lambda _: self.settings.setValue("material", v.cb_mat.currentData()))
+        self.statusBar().insertPermanentWidget(1, v.lbl_mass)      # giữa toạ độ con trỏ và dòng bản quyền
+
+    def warm_up(self):
+        """Gọi sau khi cửa sổ đã hiện: nạp trước thư viện ở luồng nền rồi dựng sẵn khung 3D."""
+        def dialogs():
+            for proxy in (BatchDialog, HelpDialog, NamingSettingsDialog, sheet_ui):
+                proxy._target()
+
+        self._warmup = lazy.Warmup([lambda: self.view3d, dialogs], self)
+
     def _layer_of_row(self, r: int):
         it = self.table.item(r, COL_ON) if 0 <= r < self.table.rowCount() else None
         return it.data(QtCore.Qt.UserRole) if it is not None else None
+
+    def _clear_3d(self):
+        if self._view3d is not None:       # chưa tạo khung 3D thì không có gì để xoá
+            self._view3d.clear()
 
     def _sync_highlight(self):
         """Nét nổi bật theo dòng đang chọn (không chọn dòng nào -> bình thường)."""
@@ -440,7 +585,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_naming_rules_saved(self):
         """Áp dụng ngay cài đặt mới (quy tắc tên, vật liệu) cho bản vẽ đang mở, Trợ giúp và hộp thoại Đối chiếu tên."""
-        self.view3d.refresh_materials()
+        if self._view3d is not None:
+            self.view3d.refresh_materials()
         if self.model is not None:
             vis = {}
             for r in range(self.table.rowCount()):
@@ -450,7 +596,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.model.reparse_rules()
             self.solid = None
             self._status3d = None
-            self.view3d.clear()
+            self._clear_3d()
             self._fill_table()
             self._filling = True
             for r in range(self.table.rowCount()):
@@ -550,7 +696,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def retranslate(self):
         self.tx.apply()
-        self.view3d.retranslate()
+        if self._view3d is not None:
+            self.view3d.retranslate()
         self.view2d.retranslate()
         self._rebuild_recent_menu()
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
@@ -595,7 +742,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if getattr(self, "_solid_job", None) is not None:
             self._solid_job[0].wait()
         try:
-            self.view3d.plotter.close()
+            if self._view3d is not None:
+                self.view3d.plotter.close()
         except Exception:
             pass
         super().closeEvent(ev)
@@ -717,7 +865,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.issues.blockSignals(False)
         self.issue_actions.update_state()
         self.view2d.reset()
-        self.view3d.clear()
+        self._clear_3d()
         self.tabs.setCurrentIndex(0)
         for a in (self.act_reload, self.act_3d, self.act_step):
             a.setEnabled(False)
@@ -732,9 +880,10 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         multi = None
         try:
-            m = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
-                         min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
-                         overrides=overrides)
+            with lazy.no_gc():
+                m = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
+                             min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
+                             overrides=overrides)
             self._add_recent(fn)
             sel = select_parts(m)
             if m.export_marked or len(sel.parts) > 1 or m.asm_inserts:
@@ -742,8 +891,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 raise _MultiPart
             self.model = m
             self.solid = None
-            self.view2d.load(m.doc)
-            self.view3d.clear()
+            with lazy.no_gc():
+                self.view2d.load(m.doc)
+            self._clear_3d()
             self.tabs.setCurrentIndex(0)
             self._fill_table()
             self._refresh()
@@ -798,6 +948,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         folder = os.path.dirname(files[0])
         self.settings.setValue("step_dir", folder)
+        lazy.wait()
         from .orient_dialog import ask_orientations
         edges: list[str] = []
         orients = ask_orientations(self, files, edges)
@@ -834,6 +985,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         folder = os.path.dirname(files[0])
         self.settings.setValue("step_dir", folder)
+        lazy.wait()
         from .orient_dialog import ask_orientations
         orients = ask_orientations(self, files)
         if orients is None:
@@ -1361,7 +1513,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.issues.addItem(it)
         self.issues.blockSignals(False)
         self.lbl_issues.setText(tr("Kiểm tra bản vẽ:  {ne} lỗi,  {nw} cảnh báo", ne=ne, nw=nw))
-        self.view3d.clear_marks()
+        if self._view3d is not None:
+            self.view3d.clear_marks()
         self.issue_actions.update_state()
 
     def _issue_clicked(self, row, click=False):

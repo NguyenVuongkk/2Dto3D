@@ -51,3 +51,12 @@ def display_rgb(rgb: RGB, bg: RGB, min_ratio: float = 3.0) -> RGB:
         else:
             lo = mid
     return _from_hls(h, hi, s)
+
+
+def aci_rgb(aci: int):
+    """Màu ACI của layer -> (r, g, b) hiển thị; 7 / theo khối / theo layer hiện màu sáng trên nền tối."""
+    if aci in (7, 0, 256):
+        return (235, 235, 235)
+    from ezdxf.colors import aci2rgb    # import muộn: ezdxf nặng
+    r = aci2rgb(aci)
+    return (r.r, r.g, r.b)

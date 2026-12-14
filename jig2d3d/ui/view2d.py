@@ -2,10 +2,6 @@
 from __future__ import annotations
 
 from PySide6 import QtCore, QtGui, QtWidgets
-from ezdxf.addons.drawing import Frontend, RenderContext
-from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
-from ezdxf.addons.drawing.pyqt import (CorrespondingDXFEntity, CorrespondingDXFParentStack,
-                                       PyQtBackend)
 
 from ..i18n import tr
 from . import theme
@@ -74,6 +70,11 @@ class View2D(QtWidgets.QGraphicsView):
 
     # ------------------------------------------------------------ nạp file
     def load(self, doc):
+        # import ở đây (không ở đầu file): ezdxf.addons.drawing nặng, lúc mở phần mềm chưa cần
+        from ezdxf.addons.drawing import Frontend, RenderContext
+        from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
+        from ezdxf.addons.drawing.pyqt import CorrespondingDXFEntity, CorrespondingDXFParentStack, PyQtBackend
+
         sc = self.scene()
         sc.clear()
         self._has_doc = True
@@ -192,7 +193,9 @@ class View2D(QtWidgets.QGraphicsView):
 
     def mousePressEvent(self, ev):
         self._press_scroll = (self.horizontalScrollBar().value(), self.verticalScrollBar().value())
-        if ev.button() == QtCore.Qt.LeftButton:
+        if ev.button() == QtCore.Qt.LeftButton and self._has_doc:
+            from ezdxf.addons.drawing.pyqt import CorrespondingDXFEntity, CorrespondingDXFParentStack
+
             p = self.mapToScene(ev.position().toPoint())
             tol = 4 / max(self.transform().m11(), 1e-9)
             rect = QtCore.QRectF(p.x() - tol, p.y() - tol, 2 * tol, 2 * tol)

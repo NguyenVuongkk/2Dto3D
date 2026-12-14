@@ -98,6 +98,7 @@ def main():
         if getattr(sys, nm) is None:
             setattr(sys, nm, open(os.devnull, "w"))
     from PySide6 import QtGui, QtWidgets
+    from jig2d3d.ui import lazy
     from jig2d3d.ui.main_window import MainWindow
     from jig2d3d.ui.theme import apply_theme
     app = QtWidgets.QApplication(sys.argv)
@@ -113,11 +114,16 @@ def main():
     sys.excepthook = _excepthook
     w = MainWindow()
     w.show()
+    app.processEvents()
+    w.repaint()                # vẽ cửa sổ ngay, rồi mới đọc bản vẽ / nạp thư viện nặng
+    w.warm_up()
     for a in sys.argv[1:]:
         if a.lower().endswith(".dxf") and os.path.exists(a):
             w.open_file(a)
             break
-    sys.exit(app.exec())
+    rc = app.exec()
+    lazy.wait()                # đóng ngay khi vừa mở: đợi luồng nạp trước xong rồi mới thoát
+    sys.exit(rc)
 
 
 if __name__ == "__main__":

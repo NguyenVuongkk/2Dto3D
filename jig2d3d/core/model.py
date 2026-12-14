@@ -1,6 +1,8 @@
 """Đọc DXF, dựng vùng gia công 2D và kiểm tra lỗi bản vẽ."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 import os
 import traceback
 
@@ -134,14 +136,19 @@ def _entity_shapes(e, layer_override: str | None = None):
         return
     if t not in CURVE_TYPES:
         return
-    try:
-        p = ezpath.make_path(e)
-    except Exception:
-        return
     layer = layer_override or e.dxf.layer
-    subs = list(p.sub_paths()) if p.has_sub_paths else [p]
-    for sp in subs:
-        pts = _to_xy(sp.flattening(distance=FLATTEN))
+    handle = e.dxf.get("handle", "")
+    pts = _straight_points(e)
+    if pts is not None:            # phần lớn bản vẽ là đoạn thẳng: lấy thẳng các đỉnh (cùng kết quả), khỏi dựng Path
+        paths, single = [pts], True
+    else:
+        try:
+            p = ezpath.make_path(e)
+        except Exception:
+            return
+        subs = list(p.sub_paths()) if p.has_sub_paths else [p]
+        paths, single = [_to_xy(sp.flattening(distance=FLATTEN)) for sp in subs], not p.has_sub_paths
+    for pts in paths:
         if len(pts) < 2:
             continue
         closed = bool(np.linalg.norm(pts[0] - pts[-1]) < 1e-6)
@@ -152,8 +159,30 @@ def _entity_shapes(e, layer_override: str | None = None):
             closed = True
         if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
             pts = np.vstack([pts, pts[:1]])
-        segs = _native_segs(e, closed) if not p.has_sub_paths else None
-        yield Shape(layer, pts, closed, t, e.dxf.get("handle", ""), segs)
+        segs = _native_segs(e, closed) if single else None
+        yield Shape(layer, pts, closed, t, handle, segs)
+
+
+def _straight_points(e) -> np.ndarray | None:
+    """Đỉnh của LINE / LWPOLYLINE không có cung, đúng như Path của ezdxf sẽ cho. -> None: trường hợp khác
+    (cung, mặt phẳng nghiêng / lật, có đỉnh gần trùng nhau) thì để ezdxf dựng Path."""
+    t = e.dxftype()
+    if t == "LINE":
+        a, b = e.dxf.start, e.dxf.end
+        xy = [(a.x, a.y), (b.x, b.y)]
+    elif t == "LWPOLYLINE" and tuple(e.dxf.get("extrusion", (0, 0, 1))) == (0, 0, 1):
+        data = e.get_points("xyb")
+        if len(data) < 2 or any(v[2] for v in data):
+            return None
+        xy = [(v[0], v[1]) for v in data]
+        if e.closed and xy[-1] != xy[0]:
+            xy.append(xy[0])
+    else:
+        return None
+    for (x0, y0), (x1, y1) in zip(xy, xy[1:]):
+        if abs(x1 - x0) + abs(y1 - y0) <= 1e-6:       # ezdxf bỏ đỉnh gần trùng: để đường chung xử lý
+            return None
+    return np.array(xy, dtype=float)
 
 
 def _native_segs(e, closed=True):
@@ -380,6 +409,7 @@ class JigModel:
     # ------------------------------------------------------------------ đọc
     def _read(self):
         doc = self.doc
+        kind_of = lru_cache(maxsize=None)(lambda name: parse_layer(name).kind)     # gọi cho từng đối tượng
         totals: dict[str, int] = {}
         # block hình chiếu chỉ để đọc chiều cao: không phải linh kiện, không phải nét gia công
         top = [e for e in doc.modelspace()
@@ -390,7 +420,7 @@ class JigModel:
         # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)
         export_ins = [e for e, _ in per if _is_frame_insert(e, "XUAT")]
         marks = [s for e, ss in per
-                 if e in export_ins or (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "XUAT")
+                 if e in export_ins or (e.dxftype() != "INSERT" and kind_of(e.dxf.layer) == "XUAT")
                  for s in ss]
         self.export_marked = bool(marks)     # bản vẽ có dùng khung xuất (kể cả khung vẽ hở)
         rings = [s.pts for s in marks if s.closed] + _chain([s for s in marks if not s.closed], JOIN_TOL)[0]
@@ -404,7 +434,7 @@ class JigModel:
         asm_at: list = []               # tâm của từng block trong asm_inserts
         frame_ins = [e for e, _ in per if _is_frame_insert(e)]     # block đặt tên 'lapghep' chứa khung
         asm_marks = [s for e, ss in per
-                     if e in frame_ins or (e.dxftype() != "INSERT" and parse_layer(e.dxf.layer).kind == "LAPGHEP")
+                     if e in frame_ins or (e.dxftype() != "INSERT" and kind_of(e.dxf.layer) == "LAPGHEP")
                      for s in ss]
         self.asm_marked = bool(asm_marks)
         asm_rings = [s.pts for s in asm_marks if s.closed] + _chain([s for s in asm_marks if not s.closed], JOIN_TOL)[0]
@@ -415,7 +445,7 @@ class JigModel:
             if e in frame_ins or e in export_ins:
                 continue                # chính khối khung: không đọc như linh kiện
             is_ins = e.dxftype() == "INSERT"
-            kind = None if is_ins else parse_layer(e.dxf.layer).kind
+            kind = None if is_ins else kind_of(e.dxf.layer)
             if self.asm_frames and kind not in ("LAPGHEP", "XUAT") and (is_ins or ss):
                 if ss:
                     a = np.vstack([s.pts for s in ss])

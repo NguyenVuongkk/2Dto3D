@@ -32,6 +32,7 @@ from ..core.naming_config import (
 from ..core.rules import KINDS, fmt, parse_layer
 from ..i18n import tr
 from . import theme
+from .widgets import NoWheelCombo
 
 COL_KW, COL_TYPE, COL_SYNTAX, COL_NOTE = range(4)
 MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF, MCOL_NOTE = range(7)
@@ -41,13 +42,6 @@ _DEFAULT_NOTES = (
     {r.note.strip() for r in default_config().layer_rules if r.note.strip()}
     | {r.note.strip() for r in default_config().block_rules if r.note.strip()}
 )
-
-
-class NoWheelCombo(QtWidgets.QComboBox):
-    """Ô chọn loại trong bảng: bỏ qua con lăn chuột để cuộn bảng không vô tình đổi loại."""
-
-    def wheelEvent(self, e):
-        e.ignore()
 
 
 def _layer_syntax_preview(kw: str, kind: str) -> str:

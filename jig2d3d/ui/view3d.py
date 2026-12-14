@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import numpy as np
 import pyvista as pv
-from ezdxf.colors import aci2rgb
 from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
@@ -13,6 +12,7 @@ from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, den
 from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from . import theme
+from .contrast import aci_rgb  # noqa: F401  (nơi khác vẫn import từ view3d)
 from .nav3d import SWNavigator, set_perspective, set_view
 from .viewbar import make_view_bar
 
@@ -52,13 +52,6 @@ def _set_setting(key, value):
         QtCore.QSettings("jig2d3d", "jig2d3d").setValue(key, bool(value))
     except Exception:
         pass
-
-
-def aci_rgb(aci: int):
-    if aci in (7, 0, 256):
-        return (235, 235, 235)
-    r = aci2rgb(aci)
-    return (r.r, r.g, r.b)
 
 
 def face_colors(labels, layer_colors, material: str, by_depth: bool, color: str = ""):
