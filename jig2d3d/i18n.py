@@ -253,7 +253,7 @@ ZH = {
     "Không có linh kiện nào còn lỗi.": "没有零件存在错误。",
     "Xuất STEP": "导出 STEP",
     "DWG → DXF": "DWG → DXF",
-    "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称",
+    "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称", "Xử lý bề mặt": "表面处理",
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
     "SL tổng": "总数量", "SL/bộ": "每套数量", "Trọng lượng/bộ": "每套重量", "Tổng số lượng": "总数量",
     "Số bộ jig cần sản xuất:": "治具生产套数：", "Số bộ sản xuất: {n}": "生产套数：{n}",

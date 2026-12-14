@@ -114,7 +114,7 @@ def test_removed_material_in_saved_positions_warns_not_crashes(tmp_path):
 
 def test_settings_dialog_materials_tab():
     from PySide6 import QtWidgets
-    from jig2d3d.ui.settings_dialog import MCOL_DENS, MCOL_NAME, TAB_MAT, NamingSettingsDialog
+    from jig2d3d.ui.settings_dialog import MCOL_COLOR, MCOL_DEF, MCOL_DENS, MCOL_NAME, TAB_MAT, NamingSettingsDialog
     _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     saved = []
     dlg = NamingSettingsDialog(None, on_saved=lambda: saved.append(1))
@@ -127,7 +127,7 @@ def test_settings_dialog_materials_tab():
     assert not dlg.try_save(interactive=False) and not saved
     dlg.t_mat.item(r, MCOL_NAME).setText("Ertalyte")
     dlg.t_mat.item(r, MCOL_DENS).setText("1,38")               # chấp nhận dấu phẩy
-    btn = dlg.t_mat.cellWidget(r, 3)
+    btn = dlg.t_mat.cellWidget(r, MCOL_COLOR)
     dlg.set_material_color(btn, "#112233")
     assert dlg.try_save(interactive=False) and saved
     assert PART_DENSITY["Ertalyte"] == 1.38 and mt.COLOR_MAP["Ertalyte"] == "#112233"
@@ -137,7 +137,7 @@ def test_settings_dialog_materials_tab():
     dlg.move_material(-1)
     assert dlg.t_mat.item(r - 1, MCOL_NAME).text() == "Ertalyte"      # đã lên 1 dòng
     last = dlg.t_mat.rowCount() - 1
-    dlg.t_mat.item(last, 4).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
+    dlg.t_mat.item(last, MCOL_DEF).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
     assert dlg.build_material_config().default == dlg.t_mat.item(last, MCOL_NAME).text()
     dlg.t_mat.selectRow(last)
     dlg.remove_material()                                      # xoá dòng mặc định -> dòng đầu thành mặc định
@@ -173,3 +173,18 @@ def test_material_translations():
         assert any("一" <= ch <= "鿿" for ch in out), out
     finally:
         i18n.set_lang("vi")
+
+
+def test_finish_label(tmp_path):
+    """Vật liệu mang theo xử lý bề mặt: nhãn BOM = 'vật liệu / xử lý bề mặt'."""
+    cfg = mt.default_config()
+    cfg.materials[0].finish = "Anod đen"
+    mt.set_materials_path(tmp_path / "vl.json")
+    try:
+        mt.save_config(cfg)
+        assert mt.finish_of(cfg.materials[0].name) == "Anod đen"
+        assert mt.material_finish_label(cfg.materials[0].name) == f"{cfg.materials[0].name} / Anod đen"
+        assert mt.material_finish_label(cfg.materials[1].name) == cfg.materials[1].name
+        assert mt.material_finish_label("") == ""
+    finally:
+        mt.set_materials_path(None)

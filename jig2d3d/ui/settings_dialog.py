@@ -34,7 +34,7 @@ from ..i18n import tr
 from . import theme
 
 COL_KW, COL_TYPE, COL_SYNTAX, COL_NOTE = range(4)
-MCOL_NAME, MCOL_ZH, MCOL_DENS, MCOL_COLOR, MCOL_DEF, MCOL_NOTE = range(6)
+MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF, MCOL_NOTE = range(7)
 TAB_LAYER, TAB_BLOCK, TAB_MAT = range(3)
 
 _DEFAULT_NOTES = (
@@ -644,7 +644,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             "Tích cột Mặc định cho vật liệu dùng khi linh kiện chưa chọn. "
             "Xoá vật liệu đang dùng trong bản vẽ lắp ghép cũ thì linh kiện đó tự chuyển về vật liệu mặc định."))
         self.t_mat.setHorizontalHeaderLabels([
-            tr("Tên vật liệu"), tr("Tên tiếng Trung"), tr("Khối lượng riêng (g/cm³)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
+            tr("Tên vật liệu"), tr("Tên tiếng Trung"), tr("Xử lý bề mặt"), tr("Khối lượng riêng (g/cm³)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
         ])
         self.lbl_block_gap.setText(tr(
             "Quy tắc đọc số khe hở (cố định): ghi số mm ở cuối tên block sau dấu '_' "
@@ -697,7 +697,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         )
         t.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         hh = t.horizontalHeader()
-        for c in (MCOL_NAME, MCOL_ZH, MCOL_DENS, MCOL_COLOR, MCOL_DEF):
+        for c in (MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF):
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         hh.setSectionResizeMode(MCOL_NOTE, QtWidgets.QHeaderView.Stretch)
         t.itemChanged.connect(self._on_mat_edited)
@@ -707,6 +707,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         fm = self.t_mat.fontMetrics()
         self.t_mat.setColumnWidth(MCOL_NAME, 210)
         self.t_mat.setColumnWidth(MCOL_ZH, 160)
+        self.t_mat.setColumnWidth(MCOL_FINISH, 150)
         self.t_mat.setColumnWidth(MCOL_DENS, max(170, fm.horizontalAdvance(tr("Khối lượng riêng (g/cm³)")) + 30))
         self.t_mat.setColumnWidth(MCOL_COLOR, 150)
         self.t_mat.setColumnWidth(MCOL_DEF, max(90, fm.horizontalAdvance(tr("Mặc định")) + 30))
@@ -724,17 +725,18 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             self.t_mat.setRowCount(0)
             dflt = cfg.default.strip().casefold()
             for m in cfg.materials:
-                self._append_mat_row(m.name, m.density, m.color, m.name.strip().casefold() == dflt, m.note, m.zh)
+                self._append_mat_row(m.name, m.density, m.color, m.name.strip().casefold() == dflt, m.note, m.zh, m.finish)
         finally:
             self._loading = False
         self._refresh_mat_validation()
 
     def _append_mat_row(self, name: str, density: float, color: str, is_default: bool, note: str,
-                        zh: str = "") -> int:
+                        zh: str = "", finish: str = "") -> int:
         r = self.t_mat.rowCount()
         self.t_mat.insertRow(r)
         self.t_mat.setItem(r, MCOL_NAME, QtWidgets.QTableWidgetItem(name))
         self.t_mat.setItem(r, MCOL_ZH, QtWidgets.QTableWidgetItem(zh))
+        self.t_mat.setItem(r, MCOL_FINISH, QtWidgets.QTableWidgetItem(finish))
         it_d = QtWidgets.QTableWidgetItem(f"{density:g}")
         it_d.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.t_mat.setItem(r, MCOL_DENS, it_d)
@@ -777,7 +779,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             color = str(btn.property("hex")) if btn is not None else mt.FALLBACK_COLOR
             note = (self.t_mat.item(r, MCOL_NOTE).text() if self.t_mat.item(r, MCOL_NOTE) else "").strip()
             zh = (self.t_mat.item(r, MCOL_ZH).text() if self.t_mat.item(r, MCOL_ZH) else "").strip()
-            mats.append(mt.Material(name, dens, color, note, zh))
+            finish = (self.t_mat.item(r, MCOL_FINISH).text() if self.t_mat.item(r, MCOL_FINISH) else "").strip()
+            mats.append(mt.Material(name, dens, color, note, zh, finish))
             if self.t_mat.item(r, MCOL_DEF).checkState() == QtCore.Qt.Checked and not default:
                 default = name
         if not default and mats:

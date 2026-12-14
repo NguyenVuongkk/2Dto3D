@@ -32,6 +32,7 @@ class Material:
     color: str = FALLBACK_COLOR   # #RRGGBB
     note: str = ""
     zh: str = ""            # tên hiển thị khi giao diện tiếng Trung; rỗng = dịch sẵn / giữ tên gốc
+    finish: str = ""        # phương pháp xử lý bề mặt đi kèm vật liệu (vd 'Anod đen'); rỗng = không ghi
 
 
 @dataclass
@@ -44,7 +45,7 @@ class MaterialConfig:
             "version": CONFIG_VERSION,
             "default": self.default,
             "materials": [{"name": m.name, "density": m.density, "color": m.color, "note": m.note,
-                           "zh": m.zh}
+                           "zh": m.zh, "finish": m.finish}
                           for m in self.materials],
         }
 
@@ -56,7 +57,7 @@ class MaterialConfig:
         for d in data["materials"]:
             mats.append(Material(str(d["name"]).strip(), float(d["density"]),
                                  str(d.get("color", FALLBACK_COLOR)).strip(), str(d.get("note", "")),
-                                 str(d.get("zh", "")).strip()))
+                                 str(d.get("zh", "")).strip(), str(d.get("finish", "")).strip()))
         default = str(data.get("default", mats[0].name if mats else ""))
         return cls(mats, default)
 
@@ -109,6 +110,7 @@ def validate_config(cfg: MaterialConfig) -> list[tuple[int, str]]:
 DENSITY_MAP: dict[str, float] = {}
 COLOR_MAP: dict[str, str] = {}
 ZH_MAP: dict[str, str] = {}
+FINISH_MAP: dict[str, str] = {}
 _default_name = "Nhôm"
 _config: MaterialConfig | None = None
 _custom_path: str | None = None
@@ -169,7 +171,10 @@ def _apply(cfg: MaterialConfig):
     DENSITY_MAP.clear()
     COLOR_MAP.clear()
     ZH_MAP.clear()
+    FINISH_MAP.clear()
     for m in cfg.materials:
+        if m.finish.strip():
+            FINISH_MAP[m.name.strip()] = m.finish.strip()
         DENSITY_MAP[m.name.strip()] = float(m.density)
         COLOR_MAP[m.name.strip()] = m.color
         if m.zh.strip():
@@ -209,6 +214,19 @@ def default_name() -> str:
 def material_label(name: str) -> str:
     """Tên vật liệu để hiển thị theo ngôn ngữ giao diện (dữ liệu lưu vẫn là tên gốc)."""
     return (get_lang() == "zh" and ZH_MAP.get(name)) or tr(name)
+
+
+def finish_of(name: str) -> str:
+    """Phương pháp xử lý bề mặt gắn với vật liệu (rỗng nếu không có)."""
+    return FINISH_MAP.get(name, "")
+
+
+def material_finish_label(name: str) -> str:
+    """'vật liệu / xử lý bề mặt' – dùng cho bảng BOM và khung bản vẽ; không có xử lý bề mặt thì chỉ tên vật liệu."""
+    if not name:
+        return ""
+    f = finish_of(name)
+    return f"{material_label(name)} / {f}" if f else material_label(name)
 
 
 def density_of(name: str) -> float:

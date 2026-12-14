@@ -21,7 +21,7 @@ from PySide6 import QtCore, QtGui
 
 from ..core.assembly import Assembly, explode_offsets
 from ..core.bom import machined_parts, row_parts, standard_parts, strip_standard
-from ..core.materials import material_label
+from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from .view3d import fmt_mass
 
@@ -290,7 +290,7 @@ def bom_rows(asm: Assembly, parts: list | None = None) -> list[list[str]]:
         groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, ((code, name, x, y, z, material, _), same) in enumerate(groups.items(), start=1):
-        rows.append([str(n), code, name, x, y, z, material_label(material), str(len(same)),
+        rows.append([str(n), code, name, x, y, z, material_finish_label(material), str(len(same)),
                      str(len(same) * asm.sets), fmt_mass(sum(p.mass_g for p in same))])
     return rows
 
@@ -307,11 +307,11 @@ def extra_rows(asm: Assembly) -> list[list[str]]:
         if parts:
             p = parts[0]
             code, name, x, y, z, material, _ = group_key(p)
-            rows.append([n, code, name, x, y, z, material_label(material), "", str(row.qty),
+            rows.append([n, code, name, x, y, z, material_finish_label(material), "", str(row.qty),
                          fmt_mass(p.mass_g * row.qty)])
         else:
             rows.append([n, row.code, row.alias, "", "", "",
-                         material_label(row.material) if row.material else "", "", str(row.qty), ""])
+                         material_finish_label(row.material), "", str(row.qty), ""])
     return rows
 
 
