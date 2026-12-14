@@ -83,8 +83,8 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         pl.enable_parallel_projection()
         pl.view_vector(VIEW, viewup=(0, 0, 1))
         pl.reset_camera()
-        raw = pl.screenshot(return_img=True).astype(int)
-        ids = raw[..., 0] + raw[..., 1] * 256
+        raw = pl.screenshot(return_img=True)
+        ids = raw[..., 0].astype(np.int32) + raw[..., 1].astype(np.int32) * 256
         camera = pl.camera_position
         scale = pl.camera.parallel_scale
 
@@ -96,7 +96,8 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
             return float(x), float(ids.shape[0] - y)
 
         # linh kiện bị che hoàn toàn: lấy tâm của nó chiếu lên ảnh
-        hidden = {i: on_image(m.center) for i, m in enumerate(meshes) if not np.any(ids == i + 1)}
+        seen = np.bincount(ids.ravel(), minlength=len(meshes) + 1)
+        hidden = {i: on_image(m.center) for i, m in enumerate(meshes) if not seen[i + 1]}
         axes = [(on_image(a), on_image(b)) for a, b in pin_axes(asm, offsets)]
     finally:
         pl.close()
@@ -120,12 +121,24 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
     return img, ids, hidden, axes
 
 
+def _pixels_by_part(ids: np.ndarray, n: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """[(ys, xs)] các điểm nhìn thấy của từng linh kiện. Quét ảnh đúng 1 lượt (quét riêng cho mỗi linh kiện thì
+    bộ vài chục chi tiết mất phần lớn thời gian xuất PDF ở đây)."""
+    ys, xs = np.nonzero(ids)
+    labels = ids[ys, xs]
+    keep = labels <= n
+    ys, xs, labels = ys[keep], xs[keep], labels[keep].astype(np.uint16)
+    order = np.argsort(labels, kind="stable")           # giữ thứ tự dòng -> cột trong từng linh kiện
+    ys, xs = ys[order], xs[order]
+    ends = np.cumsum(np.bincount(labels, minlength=n + 1))
+    return [(ys[a:b], xs[a:b]) for a, b in zip(ends[:n], ends[1:n + 1])]
+
+
 def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, float]]:
     """Điểm đặt đầu mũi tên của từng linh kiện: điểm NHÌN THẤY ĐƯỢC gần trọng tâm phần nhìn thấy nhất,
     lùi vào cách mép ANCHOR_INSET (phần hẹp hơn thì lấy chỗ sâu nhất) để không nhầm sang linh kiện che nó."""
     out = []
-    for i in range(n):
-        ys, xs = np.nonzero(ids == i + 1)
+    for i, (ys, xs) in enumerate(_pixels_by_part(ids, n)):
         if not len(xs):
             out.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
             continue

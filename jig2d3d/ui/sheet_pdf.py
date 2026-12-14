@@ -5,6 +5,7 @@ khổ A3 ngang (khung tỉ lệ A3) – chiều dài lớn nhất 420 mm, giữ 
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 
@@ -46,7 +47,16 @@ def _widen(mtext) -> None:
         mtext.dxf.width *= WRAP_SLACK
 
 
+def _cache_font_lookup() -> None:
+    """ezdxf tìm file phông bằng cách lục cả danh sách phông của máy cho TỪNG đoạn chữ; nhớ lại kết quả."""
+    from ezdxf.fonts import fonts
+    manager = fonts.font_manager
+    if not hasattr(manager.find_font_name, "cache_info"):
+        manager.find_font_name = functools.lru_cache(maxsize=256)(manager.find_font_name)
+
+
 def _scene(doc) -> QtWidgets.QGraphicsScene:
+    _cache_font_lookup()
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
     from ezdxf.addons.drawing.pyqt import PyQtBackend
