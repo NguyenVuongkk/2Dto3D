@@ -18,6 +18,7 @@ def _dxf(path, plate="PHOI 6"):
         doc.layers.add(empty)
     _rect(msp, plate, 0, 0, 100, 60)
     _rect(msp, "F3", 10, 10, 30, 30)
+    _rect(msp, "84", 40, 30, 60, 50)                               # trong phôi nhưng "Bỏ qua"
     _rect(msp, "khung bv", 200, 0, 300, 60)                        # ngoài phôi
     msp.add_text("A1", dxfattribs={"layer": "LASER", "insert": (50, 20), "height": 3})
     msp.add_text("ghi chu", dxfattribs={"layer": "TEN BV", "insert": (50, -40), "height": 3})
@@ -26,7 +27,7 @@ def _dxf(path, plate="PHOI 6"):
 
 
 def test_layers_in_plate(tmp_path):
-    assert JigModel(_dxf(tmp_path / "a.dxf")).layers_in_plate() == {"PHOI 6", "F3", "LASER"}
+    assert JigModel(_dxf(tmp_path / "a.dxf")).layers_in_plate() == {"PHOI 6", "84", "F3", "LASER"}
 
 
 def test_no_plate_keeps_everything(tmp_path):
@@ -55,6 +56,10 @@ def test_table_rows_follow_plate(tmp_path, monkeypatch):
         cb.setCurrentIndex(cb.findData("PHOI"))
         app.processEvents()
         assert rows() == {"LA_LA", "F3", "LASER"}
+
+        monkeypatch.setattr(w, "make_3d", lambda **k: None)
+        w._issue_clicked(next(i for i, s in enumerate(w.model.issues) if s.layer == "84"))
+        assert rows() == {"LA_LA", "F3", "LASER", "84"}          # bấm báo lỗi: hiện lại để đổi loại
     finally:
         w._watcher.stop()
         w.view3d.plotter.close()

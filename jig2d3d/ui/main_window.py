@@ -275,6 +275,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_watch.changed.connect(self._on_batch_file_changed)
         self._batch_box = None                         # hộp thoại xem trước đang mở (nếu có)
         self._batch_stale = False                      # DXF đã đổi lúc không có hộp thoại nào mở
+        self._revealed: set[str] = set()               # layer ẩn đã bấm xem từ danh sách kiểm tra
 
         # ---------------- bên trái
         left = QtWidgets.QWidget()
@@ -704,6 +705,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clear_state(self):
         """Xoá sạch file đang mở (bảng layer, cảnh báo, 2D, 3D) -> như lúc vừa khởi động."""
         self._watch_file(None)
+        self._revealed = set()
         self.model = None
         self.solid = None
         self._status3d = None
@@ -1152,12 +1154,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._filling = False
 
     def _hidden_layers(self) -> set[str]:
-        """Layer không đưa vào bảng: không có nét / chữ nào trong phôi, và layer Gerber không dùng để
-        gia công (đã gán loại thì vẫn hiện)."""
+        """Layer không đưa vào bảng: không có nét / chữ nào trong phôi, hoặc "Bỏ qua" (chưa có phôi thì chỉ
+        ẩn layer Gerber). Vẫn hiện: layer người dùng tự gán loại, layer vừa bấm xem từ danh sách kiểm tra."""
         m = self.model
         inside = m.layers_in_plate()
-        return {n for n in m.layers
-                if n not in inside or (m.rule(n).kind == "IGNORE" and n not in m.overrides and is_gerber_layer(n))}
+
+        def hidden(n):
+            if m.rule(n).kind == "IGNORE" and n not in m.overrides:
+                return m.plate is not None or is_gerber_layer(n)
+            return n not in inside
+
+        return {n for n in m.layers if n not in self._revealed and hidden(n)}
 
     def _refill_table(self):
         """Lập lại bảng layer, giữ ô Hiện đang tích."""
@@ -1390,6 +1397,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._show_marks()
         if iss.layer:
+            if iss.layer in self.model.layers and self._row_of(iss.layer) < 0:
+                self._revealed.add(iss.layer)          # layer đang ẩn: hiện ra để đổi loại được
+                self._refill_table()
             r = self._row_of(iss.layer)
             if r >= 0:
                 self.table.selectRow(r)

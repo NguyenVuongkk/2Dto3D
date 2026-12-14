@@ -591,7 +591,7 @@ class JigModel:
         for n, info in self.layers.items():
             if self.rule(n).kind == "IGNORE" and info.count and n != "0" and not is_gerber_layer(n):
                 add(Issue("info", f"Layer '{n}' có {info.count} nét trong phôi nhưng không nhận dạng "
-                                  "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
+                                  "-> bỏ qua. Cần gia công thì bấm dòng này để hiện layer rồi đổi loại.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
         ignored.apply(self, self.path)

@@ -608,8 +608,8 @@ PATTERNS = [
      "图层 '{n}'：缺少刀具角度或深度（如 'BOT V120 sau 3.0'）。"),
     ("Layer '{n}': góc dao {a}° không hợp lệ.", "图层 '{n}'：刀具角度 {a}° 无效。"),
     ("Layer '{n}': mũi dao sâu {d} ≥ phôi {t}.", "图层 '{n}'：刀尖深度 {d} ≥ 毛坯厚度 {t}。"),
-    ("Layer '{n}' có {c} nét trong phôi nhưng không nhận dạng -> bỏ qua. Đổi loại ở bảng layer nếu cần.",
-     "图层 '{n}' 在毛坯范围内有 {c} 条线但无法识别 -> 已忽略。如需处理请在图层表中更改类型。"),
+    ("Layer '{n}' có {c} nét trong phôi nhưng không nhận dạng -> bỏ qua. Cần gia công thì bấm dòng này để hiện layer rồi đổi loại.",
+     "图层 '{n}' 在毛坯范围内有 {c} 条线但无法识别 -> 已忽略。如需加工，请点击此行显示该图层后更改类型。"),
     ("Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi và nét) vì {why}. "
      "Muốn phay bên trong thì thêm chữ TRONG vào tên layer.",
      "图层 '{n}'：靠近毛坯边缘的大封闭线 -> 按“铣外缘”处理（毛坯边缘与该线之间），原因：{why}。"
