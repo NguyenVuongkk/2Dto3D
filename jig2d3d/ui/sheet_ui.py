@@ -45,6 +45,18 @@ class SheetSettingsDialog(QtWidgets.QDialog):
         self.sp_gap.setSuffix(" %")
         self.sp_gap.setValue(round(opt.gap_ratio * 100))
         form.addRow(tr("Khoảng cách giữa các khung (theo bề rộng khung)"), self.sp_gap)
+        self.sp_fill = QtWidgets.QSpinBox()
+        self.sp_fill.setRange(30, 95)
+        self.sp_fill.setSuffix(" %")
+        self.sp_fill.setValue(round(opt.fill_ratio * 100))
+        self.sp_fill.setToolTip(tr("Bản vẽ (cả chữ, kích thước) chiếm tối đa tỉ lệ này của vùng vẽ; khung tự chọn mức nhỏ nhất vừa đủ"))
+        form.addRow(tr("Tỉ lệ bản vẽ so với khung"), self.sp_fill)
+        self.cb_pos = QtWidgets.QComboBox()
+        for key, text in (("auto", "Tự động (linh kiện dài thì lên trên)"), ("left", "Bên trái hình chiếu"),
+                          ("top", "Phía trên hình chiếu đứng")):
+            self.cb_pos.addItem(tr(text), key)
+        self.cb_pos.setCurrentIndex(max(0, self.cb_pos.findData(opt.layer_pos)))
+        form.addRow(tr("Vị trí danh sách layer"), self.cb_pos)
         self.ck_auto = QtWidgets.QCheckBox(tr("Tự xuất lại PDF khi lưu DXF"))
         self.ck_auto.setChecked(opt.auto_pdf)
         form.addRow(self.ck_auto)
@@ -66,8 +78,10 @@ class SheetSettingsDialog(QtWidgets.QDialog):
             except Exception as e:                       # khung mẫu hỏng / thiếu nét khungin
                 QtWidgets.QMessageBox.warning(self, tr("Khung mẫu"), str(e))
                 return
-        ds.save_options(ds.SheetOptions(tpl, 1 / self.sp_dim.value(), 1 / self.sp_list.value(),
-                                        self.sp_gap.value() / 100, self.ck_auto.isChecked()))
+        ds.save_options(ds.SheetOptions(
+            template=tpl, dim_ratio=1 / self.sp_dim.value(), list_ratio=1 / self.sp_list.value(),
+            gap_ratio=self.sp_gap.value() / 100, fill_ratio=self.sp_fill.value() / 100,
+            layer_pos=self.cb_pos.currentData(), auto_pdf=self.ck_auto.isChecked()))
         self.accept()
 
 
