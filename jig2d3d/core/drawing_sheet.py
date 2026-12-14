@@ -195,6 +195,8 @@ def read_template(path: str) -> Template:
             continue
         if b[3] > half:
             continue
+        if b[2] <= ib[0] + 1.0 or b[0] >= ib[2] - 1.0 or b[3] <= ib[1] + 1.0:
+            continue                # ngoài viền trong (vạch chia vùng ở lề khung), không phải bảng tên
         on_edge = (abs(b[0] - b[2]) < eps and (abs(b[0] - ib[0]) < 1.0 or abs(b[0] - ib[2]) < 1.0)) or \
                   (abs(b[1] - b[3]) < eps and (abs(b[1] - ib[1]) < 1.0 or abs(b[1] - ib[3]) < 1.0))
         short_tick = max(b[2] - b[0], b[3] - b[1]) < 0.06 * (ib[2] - ib[0]) and (

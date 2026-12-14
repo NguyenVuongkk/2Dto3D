@@ -17,6 +17,8 @@ def make_template(path):
     m.add_lwpolyline([(10, 10), (590, 10), (590, 410), (10, 410)], close=True)
     m.add_line((10, 70), (300, 70))                       # đỉnh dải bảng tên / yêu cầu
     m.add_line((300, 10), (300, 70))
+    for x in (0, 590):                                    # vạch chia vùng giữa mép: nằm ngoài viền trong
+        m.add_line((x, 210), (x + 10, 210))
     for y in (25, 40, 55):                                # lưới ô của bảng tên: mỗi giá trị nằm trong 1 ô
         m.add_line((300, y), (590, y))
     m.add_line((450, 10), (450, 70))
