@@ -17,7 +17,7 @@ python -m pytest -q tests/test_core.py::test_rim_contour_mills_outside   # 1 tes
 ```
 Trên máy đã chạy `run_windows.bat` thì thư viện nằm trong `.venv` – dùng `.venv\Scripts\python` thay cho `python`. OCP in thống kê ghi STEP rất dài ra stdout, dòng tổng kết `passed/failed` của pytest dễ bị trôi.
 
-Không có linter cấu hình. CI (`.github/workflows/build-windows.yml`) chỉ chạy khi push lên **nhánh chính** `claude/optimistic-pascal-uvo81g` (hoặc chạy tay `workflow_dispatch`): test → PyInstaller → `--selftest` → tự tạo GitHub Release `build-N` (giữ 5 bản mới nhất). Thêm thư viện mới thì phải thêm `--collect-all` tương ứng ở bước PyInstaller nếu cần.
+Không có linter cấu hình. Người dùng chạy phần mềm bằng `run_windows.bat`, **không cần .exe**. CI (`.github/workflows/build-windows.yml`) chỉ chạy khi bấm tay (`workflow_dispatch`): test → PyInstaller → `--selftest` → tự tạo GitHub Release `build-N` (giữ 5 bản mới nhất). Thêm thư viện mới thì phải thêm `--collect-all` tương ứng ở bước PyInstaller nếu cần.
 
 ## Quy trình git (người dùng đã cho phép lâu dài – không hỏi lại)
 - Nhánh chính (mặc định trên GitHub) là `claude/optimistic-pascal-uvo81g` – repo không có `main`.

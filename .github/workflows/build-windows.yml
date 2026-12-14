@@ -1,9 +1,7 @@
 name: Build Windows exe
 
 on:
-  push:
-    branches: ["claude/optimistic-pascal-uvo81g"]   # chỉ build từ nhánh chính
-  workflow_dispatch:
+  workflow_dispatch:   # chỉ chạy khi bấm tay: người dùng chạy bằng run_windows.bat, không cần .exe
 
 permissions:
   contents: write

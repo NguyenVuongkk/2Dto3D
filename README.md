@@ -8,13 +8,11 @@ Mọi file `.dwg` trong thư mục đầu vào (mặc định `Desktop\DON MOI`)
 không bị sửa; xoá file `.dwg` thì file `.dxf` tương ứng vào Thùng rác. Đóng Jig2D3D công cụ vẫn chạy tiếp cho tới khi
 đóng cửa sổ của nó.
 
-## Tải về (không cần cài Python)
-Bản mới nhất (link cố định, không cần đăng nhập):
-https://github.com/NguyenVuongkk/2Dto3D/releases/latest/download/Jig2D3D-windows.zip
+## Cài và chạy (Windows)
+Cài Python 3.12+ rồi chạy `run_windows.bat`.
 
-Giải nén → chạy `Jig2D3D.exe`. Các bản cũ (giữ 5 bản gần nhất) ở mục **Releases**.
-
-Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
+Bản `.exe` không còn được đóng gói tự động: các bản ở mục **Releases** là bản cũ. Cần `.exe` thì chạy tay workflow
+**Build Windows exe** trên GitHub (tab **Actions**).
 
 ## Ngôn ngữ / 语言
 Trên thanh công cụ có ô **Ngôn ngữ / 语言**: Tiếng Việt hoặc 中文 (简体). Đổi là áp dụng ngay cho toàn bộ giao diện,
