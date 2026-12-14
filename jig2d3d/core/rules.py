@@ -84,6 +84,19 @@ _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
 _TOOL = re.compile(rf"\bV\s*({_NUM})")
 
 
+# Tên layer mạch in (Gerber / khoan) chèn vào bản vẽ jig để tham chiếu – không phải nét gia công
+_GERBER = re.compile(
+    r"^(?:(?:TOP|BOTTOM|BOT|F|B)[ _.\-]*(?:SILK|SOLD|PASTE|MASK|SMD|OVERLAY|COPPER|CU(?![A-Z])|LAYER|ASSY|ASSEMBLY)"
+    r"|BOARD[ _.\-]*(?:OUT|GEOMETRY)|EDGE[ _.\-]*CUTS|(?:NC[ _.\-]*)?DRILL|PANEL"
+    r"|SILK|SOLDER[ _.\-]*(?:MASK|PASTE)|PASTE[ _.\-]*MASK"
+    r"|(?:G(?:TL|BL|TO|BO|TS|BS|TP|BP|KO)|GM\d+|DEFPOINTS)$)")
+
+
+def is_gerber_layer(name: str) -> bool:
+    """Layer Gerber (và Defpoints): nếu không khớp quy tắc gia công nào thì phần mềm lờ đi hẳn."""
+    return bool(_GERBER.match(normalize(name)))
+
+
 def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> LayerRule:
     comp = _ensure_compiled(cfg)
     n = normalize(name)

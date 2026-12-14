@@ -112,3 +112,63 @@ def test_missing_step_file_is_reported(tmp_path, step_file):
     a = _assembly(tmp_path, tmp_path / "khoi.dxf")
     assert any("không tìm thấy file 3D" in i.message for i in a.errors)
     assert len(a.parts) == 2                          # vẫn dựng tạm theo hình 2D
+
+
+def test_chon_net_mat_truoc_sau(tmp_path):
+    """Khối 40×30×10: hốc tròn R5 mặt trên, hốc tròn R3 mặt đáy."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    shape = BRepPrimAPI_MakeBox(40, 30, 10).Shape()
+    for x, z, r in ((10, 7, 5), (30, 0, 3)):
+        axis = gp_Ax2(gp_Pnt(x, 15, z), gp_Dir(0, 0, 1))
+        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(axis, r, 3).Shape()).Shape()
+    path = str(tmp_path / "hai_mat.step")
+    w = STEPControl_Writer()
+    w.Transfer(shape, STEPControl_AsIs)
+    w.Write(path)
+
+    seen = {}
+    for mode in ("all", "front", "back"):
+        out = str(tmp_path / f"{mode}.dxf")
+        make_block_dxf([path], out, edges=mode)
+        circles = next(b for b in ezdxf.readfile(out).blocks if b.name == "hai_mat").query("CIRCLE")
+        xs = [e.dxf.center.x for e in circles]                  # miệng hốc là đường tròn thật
+        seen[mode] = (any(4 < x < 16 for x in xs), any(26 < x < 34 for x in xs))
+    assert seen == {"all": (True, True), "front": (True, False), "back": (False, True)}
+
+
+def test_block_lay_ca_net_goc_bo_va_duong_bao_mat_cong(tmp_path):
+    """Khối 40×30×10 bo tròn 1 cạnh đứng và 1 cạnh trên (R4), thêm trụ Ø8 nằm ngang trên đỉnh."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from jig2d3d.core.step import _fn
+
+    box = BRepPrimAPI_MakeBox(40, 30, 10).Shape()
+    fillet = BRepFilletAPI_MakeFillet(box)
+    ex = TopExp_Explorer(box, TopAbs_EDGE)
+    while ex.More():
+        fillet.Add(4, _fn(TopoDS, "Edge")(ex.Current()))      # bo mọi cạnh: toàn cạnh tiếp tuyến
+        ex.Next()
+    rod = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 15, 13), gp_Dir(1, 0, 0)), 4, 20).Shape()
+    path = str(tmp_path / "bo.step")
+    save_step(path, BRepAlgoAPI_Fuse(fillet.Shape(), rod).Shape(), "bo")
+
+    out = str(tmp_path / "khoi.dxf")
+    make_block_dxf([path], out, edges="front")
+    block = next(b for b in ezdxf.readfile(out).blocks if b.name == "bo")
+    net = [e for e in block.query("LINE") if e.dxf.layer == "STEP_NET"]
+    flat_x = {round(e.dxf.start.x, 1) for e in net if abs(e.dxf.start.x - e.dxf.end.x) < 1e-3}
+    rod_y = {round(e.dxf.start.y, 1) for e in net if abs(e.dxf.start.y - e.dxf.end.y) < 1e-3}
+    assert {4.0, 36.0} <= flat_x                     # đường ranh mặt phẳng – mặt bo
+    assert {11.0, 19.0} <= rod_y                     # đường bao 2 bên của trụ nằm ngang
+    assert any(e.dxf.layer == "STEP_NET" for e in block.query("ARC"))      # cung góc bo là cung thật
+    keys = [(tuple(np.round(e.dxf.start, 3)), tuple(np.round(e.dxf.end, 3))) for e in net]
+    assert len(keys) == len(set(keys))

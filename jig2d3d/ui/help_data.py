@@ -18,7 +18,7 @@ from ..core.naming_config import (
     is_frame_block,
     normalize,
 )
-from ..core.rules import KINDS
+from ..core.rules import KINDS, is_gerber_layer
 
 Pair = tuple[str, str]
 
@@ -116,43 +116,44 @@ BLOCK_RULES: list[BlockRuleDoc] = [
     BlockRuleDoc("BASE", ("<Mã>_BASE", "<图号>_BASE"),
                  ("Tấm nền", "底板"),
                  ("Tấm nền, đáy ở z = 0; không cần ghi khoảng cách. Mỗi bộ có đúng 1 BASE.",
-                  "底板，底面在 z = 0；无需写间隙。每套只能有 1 个 BASE。"),
+                  "底板，底面在 z = 0；无需写高度。每套只能有 1 个 BASE。"),
                  "A01_BASE", (("A01_BASE", "BASE", 0, 0.0),)),
-    BlockRuleDoc("TREN", ("<Mã>_Tren<cấp>_<khe>", "<图号>_Tren<级>_<间隙>"),
-                 ("Lắp trên", "装在上方"),
-                 ("Lắp lên trên; cấp càng lớn càng xa tấm nền. <khe> = khe hở (mm) từ đáy nó tới điểm cao nhất "
-                  "của linh kiện cấp dưới; 0 = sát.",
-                  "装在上方；级数越大离底板越远。<间隙> = 其底面到下一级零件最高点的间隙 (mm)；0 表示贴合。"),
-                 "A02_Tren1_0 · A03_Tren1_2 · A04_Tren2_0",
-                 (("A02_Tren1_0", "TREN", 1, 0.0), ("A03_Tren1_2", "TREN", 1, 2.0), ("A04_Tren2_0", "TREN", 2, 0.0))),
-    BlockRuleDoc("DUOI", ("<Mã>_Duoi<cấp>_<khe>", "<图号>_Duoi<级>_<间隙>"),
-                 ("Lắp dưới", "装在下方"),
-                 ("Lắp xuống dưới; <khe> = khe hở từ điểm cao nhất của nó tới đáy linh kiện cấp trên "
-                  "(cấp 1: đáy tấm nền).",
-                  "装在下方；<间隙> = 其最高点到上一级零件底面的间隙（1 级：底板底面）。"),
-                 "A05_Duoi1_0 · A06_Duoi2_0", (("A05_Duoi1_0", "DUOI", 1, 0.0), ("A06_Duoi2_0", "DUOI", 2, 0.0))),
-    BlockRuleDoc("CHOT", ("<Mã>_CHOT_<khe>", "<图号>_CHOT_<间隙>"),
+    BlockRuleDoc("TREN", ("<Mã>_Tren<cấp>_<cao>", "<图号>_Tren<级>_<高度>"),
+                 ("Tách lên trên", "向上分离"),
+                 ("<cao> = mặt trên linh kiện so với mặt trên tấm nền (mm). Tren chỉ quyết định hướng tách khi mô "
+                  "phỏng (đi lên); cấp N đi xa gấp N lần cấp 1.",
+                  "<高度> = 零件顶面相对底板顶面的高度 (mm)。Tren 仅决定模拟分离时的方向（向上）；"
+                  "N 级的分离距离是 1 级的 N 倍。"),
+                 "A02_Tren1_5 · A03_Tren1_7 · A04_Tren2_8",
+                 (("A02_Tren1_5", "TREN", 1, 5.0), ("A03_Tren1_7", "TREN", 1, 7.0), ("A04_Tren2_8", "TREN", 2, 8.0))),
+    BlockRuleDoc("DUOI", ("<Mã>_Duoi<cấp>_<cao>", "<图号>_Duoi<级>_<高度>"),
+                 ("Tách xuống dưới", "向下分离"),
+                 ("Giống Tren về <cao>, nhưng khi mô phỏng tách thì đi xuống; cấp N đi xa gấp N lần cấp 1.",
+                  "<高度> 含义与 Tren 相同，模拟分离时向下移动；N 级的分离距离是 1 级的 N 倍。"),
+                 "A05_Duoi1_-10 · A06_Duoi2_-14",
+                 (("A05_Duoi1_-10", "DUOI", 1, -10.0), ("A06_Duoi2_-14", "DUOI", 2, -14.0))),
+    BlockRuleDoc("CHOT", ("<Mã>_CHOT_<cao>", "<图号>_CHOT_<高度>"),
                  ("Chốt", "销"),
-                 ("Linh kiện dạng trục, thẳng đứng: PHOI <dài> là chiều dài. Đầu chốt cao hơn điểm cao nhất của "
-                  "tấm nền đúng <khe> mm.",
-                  "轴类零件，垂直放置：PHOI <长度> 为长度。销头比底板最高点高出 <间隙> mm。"),
+                 ("Linh kiện dạng trục, thẳng đứng: PHOI <dài> là chiều dài. Đầu chốt so với mặt trên tấm nền "
+                  "đúng <cao> mm.",
+                  "轴类零件，垂直放置：PHOI <长度> 为长度。销头相对底板顶面的高度为 <高度> mm。"),
                  "P1_CHOT_5", (("P1_CHOT_5", "CHOT", 0, 5.0),)),
-    BlockRuleDoc("KHE_AM", ("<Mã>_Tren1_-0.5", "<图号>_Tren1_-0.5"),
-                 ("Khe hở âm", "负间隙"),
-                 ("Khe hở có thể ÂM: linh kiện lắp lọt vào hốc hoặc chốt thụt xuống. Số thập phân dùng dấu chấm.",
-                  "间隙可以为负：零件嵌入凹槽，或销子缩进。小数用点号。"),
+    BlockRuleDoc("CAO_AM", ("<Mã>_Tren1_-0.5", "<图号>_Tren1_-0.5"),
+                 ("Chiều cao âm", "负高度"),
+                 ("Số ÂM: mặt trên linh kiện chìm xuống dưới mặt tấm nền. Số thập phân dùng dấu chấm.",
+                  "负数：零件顶面低于底板顶面。小数用点号。"),
                  "A07_Tren1_-0.5 · P2_CHOT_-1", (("A07_Tren1_-0.5", "TREN", 1, -0.5), ("P2_CHOT_-1", "CHOT", 0, -1.0))),
     BlockRuleDoc("MA_DAI", ("<Mã_có_dấu>_Tren1_0", "<含_图号>_Tren1_0"),
                  ("Mã có dấu _", "含 _ 的图号"),
-                 ("Phần mã bản vẽ được phép có dấu `_` (phần mềm đọc từ phải sang trái: khe, vị trí, còn lại là mã).",
-                  "图号中允许包含 `_`（软件从右向左读取：间隙、位置，其余为图号）。"),
+                 ("Phần mã bản vẽ được phép có dấu `_` (phần mềm đọc từ phải sang trái: chiều cao, vị trí, còn lại là mã).",
+                  "图号中允许包含 `_`（软件从右向左读取：高度、位置，其余为图号）。"),
                  "KTD00215_A_Tren1_0", (("KTD00215_A_Tren1_0", "TREN", 1, 0.0),)),
     BlockRuleDoc("FRAME", "lapghep",
                  ("Khung lắp ghép", "装配框"),
                  ("Khung lắp ghép đặt thành 1 block tên `lapghep` (nét bên trong layer nào cũng được).",
                   "也可把装配框做成 1 个名为 `lapghep` 的块（块内线条在任何图层都可以）。"),
                  "lapghep", ()),
-    BlockRuleDoc("STEP3D", ("<Mã>_<VịTrí>_<khe> (XDATA)", "<图号>_<位置>_<间隙> (XDATA)"),
+    BlockRuleDoc("STEP3D", ("<Mã>_<VịTrí>_<cao> (XDATA)", "<图号>_<位置>_<高度> (XDATA)"),
                  ("Block 3D", "3D 块"),
                  ("Block 3D: tạo bằng nút Nhập 3D → block 2D; mang đường dẫn file STEP trong XDATA nên khi dựng "
                   "lắp ghép dùng đúng khối 3D gốc. Vẫn đặt tên theo quy tắc trên để chọn vị trí.",
@@ -161,8 +162,8 @@ BLOCK_RULES: list[BlockRuleDoc] = [
                  "KTD00215_Tren1_0", ()),
     BlockRuleDoc("SAI", ("tên sai quy tắc", "不符合规则的名称"),
                  ("Sai quy tắc", "命名不合规则"),
-                 ("Không đọc được vị trí → phần mềm báo lỗi và tạm đặt Tren1; chọn lại vị trí trong bảng Lắp ghép.",
-                  "无法识别位置 → 软件报错并暂按 Tren1 处理；可在“装配”表中重新选择位置。"),
+                 ("Không đọc được vị trí → phần mềm báo lỗi và tạm đặt Tren1 nằm trên mặt tấm nền; sửa tên block hoặc chỉnh trên hình chiếu đứng.",
+                  "无法识别位置 → 软件报错并暂按 Tren1 放在底板顶面上；请修改块名称或在正视图上调整。"),
                  "A09 · A09_Tren · A09_Tren0_0", (("A09", None), ("A09_Tren", None), ("A09_Tren0_0", None))),
 ]
 
@@ -295,16 +296,16 @@ def block_rules(cfg: NamingConfig | None = None) -> list[BlockRuleDoc]:
                                    " · ".join(f"<图号>_{x}" for x in clean))
                 ex: Pair | str = " · ".join(f"A01_{x}" for x in clean)
             elif role == "TREN":
-                pat = (" · ".join(f"<Mã>_{x}<cấp>_<khe>" for x in clean),
-                       " · ".join(f"<图号>_{x}<级>_<间隙>" for x in clean))
-                ex = " · ".join(f"A02_{x}1_0" for x in clean)
+                pat = (" · ".join(f"<Mã>_{x}<cấp>_<cao>" for x in clean),
+                       " · ".join(f"<图号>_{x}<级>_<高度>" for x in clean))
+                ex = " · ".join(f"A02_{x}1_5" for x in clean)
             elif role == "DUOI":
-                pat = (" · ".join(f"<Mã>_{x}<cấp>_<khe>" for x in clean),
-                       " · ".join(f"<图号>_{x}<级>_<间隙>" for x in clean))
-                ex = " · ".join(f"A05_{x}1_0" for x in clean)
+                pat = (" · ".join(f"<Mã>_{x}<cấp>_<cao>" for x in clean),
+                       " · ".join(f"<图号>_{x}<级>_<高度>" for x in clean))
+                ex = " · ".join(f"A05_{x}1_-10" for x in clean)
             elif role == "CHOT":
-                pat = (" · ".join(f"<Mã>_{x}_<khe>" for x in clean),
-                       " · ".join(f"<图号>_{x}_<间隙>" for x in clean))
+                pat = (" · ".join(f"<Mã>_{x}_<cao>" for x in clean),
+                       " · ".join(f"<图号>_{x}_<高度>" for x in clean))
                 ex = " · ".join(f"P1_{x}_5" for x in clean)
             else:  # LAPGHEP
                 pat = " · ".join(kws)
@@ -330,9 +331,9 @@ def block_rules(cfg: NamingConfig | None = None) -> list[BlockRuleDoc]:
 GUIDE: list[tuple[Pair, Pair]] = [
     (("1. Mở bản vẽ DXF", "1. 打开 DXF 图纸"),
      ("Bấm Mở DXF (Ctrl+O), kéo thả file vào cửa sổ, hoặc chọn từ Gần đây. Phần mềm đọc tên layer để biết nét nào là "
-      "phôi, phay mặt trước / sau, thủng, vát… Sửa file DXF bên ngoài thì bấm Tải lại (F5) hoặc bật Tự động.",
+      "phôi, phay mặt trước / sau, thủng, vát… Sửa file DXF bên ngoài thì phần mềm báo “Phát hiện bản vẽ đã bị sửa đổi”: bấm Cập nhật bản vẽ để đọc lại và dựng lại 3D.",
       "点击“打开 DXF”(Ctrl+O)、把文件拖进窗口，或从“最近打开”选择。软件根据图层名判断哪些线是毛坯、正面 / 背面铣削、"
-      "铣穿、倒角等。若在外部修改了 DXF，请点“重新加载”(F5) 或开启“自动”。")),
+      "铣穿、倒角等。若在外部修改了 DXF，软件会提示“检测到图纸已被修改”：点“更新图纸”即可重新读取并重建 3D。")),
     (("2. Đọc bảng layer", "2. 阅读图层表"),
      ("Mỗi dòng là 1 layer: Hiện / ẩn, Màu, Tên, Loại (nhận dạng từ tên, đổi được trong ô thả xuống), Giá trị (độ sâu) "
       "và Ý nghĩa. Layer \"Bỏ qua\" không gia công. Rê chuột hoặc chọn dòng để làm nổi nét layer đó trên bản vẽ 2D. "
@@ -378,11 +379,11 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "导出报错时会自动弹出“名称对照”对话框，用于将图纸的图层 / 块名称与规则表对照。")),
     (("9. Tuỳ chỉnh quy tắc đặt tên (Cài đặt)", "9. 自定义命名规则（设置）"),
      ("Bấm nút Cài đặt trên thanh công cụ để tự thêm / sửa / xoá từ khoá nhận dạng cho tên layer và tên block "
-      "(không cần gõ biểu thức lập trình; phần số độ sâu, cỡ vát, cấp lắp, khe hở giữ cố định). Có ô Thử tên để "
+      "(không cần gõ biểu thức lập trình; phần số độ sâu, cỡ vát, cấp lắp, chiều cao giữ cố định). Có ô Thử tên để "
       "kiểm tra ngay, Khôi phục mặc định và Xuất / Nạp file JSON để chép quy tắc sang máy khác. Khi bấm Lưu, bản vẽ "
       "đang mở và bảng quy tắc trong Trợ giúp tự cập nhật ngay.",
       "点击工具栏上的“设置”按钮，可自行添加 / 修改 / 删除图层与块的识别关键字（无需输入正则表达式；深度、倒角、级数、"
-      "间隙等数字写法保持固定）。内置“测试名称”输入框可即时验证，并支持“恢复默认”及导出 / 加载 JSON 文件以复制到其他电脑。"
+      "高度等数字写法保持固定）。内置“测试名称”输入框可即时验证，并支持“恢复默认”及导出 / 加载 JSON 文件以复制到其他电脑。"
       "点击“保存”后，当前打开的图纸和“帮助”中的规则表会立即自动更新。")),
 ]
 
@@ -439,10 +440,10 @@ def suggest_block(name: str) -> str:
     n = normalize(name).replace(" ", "")
     toks = [t for t in n.split("_") if t]
     if len(toks) >= 2 and (toks[-1].startswith("TREN") or toks[-1].startswith("DUOI") or toks[-1] == "CHOT"):
-        return "Thiếu khe hở ở cuối? Viết _Tren1_0, _Duoi1_0 hoặc _CHOT_5"
+        return "Thiếu chiều cao ở cuối? Viết _Tren1_5, _Duoi1_-10 hoặc _CHOT_5"
     if any(t in ("TREN0", "DUOI0") for t in toks):
         return "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)"
-    return "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<khe> / _Duoi<cấp>_<khe> / _CHOT_<khe>"
+    return "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> / _CHOT_<cao>"
 
 
 def check_layers(layers) -> list[LayerCheck]:
@@ -456,7 +457,7 @@ def check_layers(layers) -> list[LayerCheck]:
             continue
         ok, reading, hint = True, k, ""
         if k == "IGNORE":
-            if not is_explicit_ignore(name) and total > 0:
+            if not is_explicit_ignore(name) and not is_gerber_layer(name) and total > 0:
                 ok, reading, hint = False, UNRECOGNIZED, suggest_layer(name)
         elif k in ("PHOI", "F", "B", "VTOOL") and not r.depth:
             ok, hint = False, "Thiếu số (chiều dày / độ sâu) ngay sau tên"

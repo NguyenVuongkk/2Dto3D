@@ -2,19 +2,11 @@
 
 Phần mềm Windows đọc bản vẽ jig SMT (DXF), tự nhận dạng độ sâu theo tên layer, kiểm tra lỗi bản vẽ và dựng mô hình 3D sau gia công.
 
-## Tự động chuyển DWG → DXF (Windows, cần AutoCAD)
-Mở Jig2D3D thì công cụ này tự chạy (cửa sổ thu nhỏ trên thanh tác vụ); nút **DWG → DXF** đưa cửa sổ lên.
-Mọi file `.dwg` trong thư mục đầu vào (mặc định `Desktop\DON MOI`) được chuyển sang `.dxf` ở thư mục đầu ra, file gốc
-không bị sửa; xoá file `.dwg` thì file `.dxf` tương ứng vào Thùng rác. Đóng Jig2D3D công cụ vẫn chạy tiếp cho tới khi
-đóng cửa sổ của nó.
+## Cài và chạy (Windows)
+Cài Python 3.12+ rồi chạy `run_windows.bat`.
 
-## Tải về (không cần cài Python)
-Bản mới nhất (link cố định, không cần đăng nhập):
-https://github.com/NguyenVuongkk/2Dto3D/releases/latest/download/Jig2D3D-windows.zip
-
-Giải nén → chạy `Jig2D3D.exe`. Các bản cũ (giữ 5 bản gần nhất) ở mục **Releases**.
-
-Chạy từ mã nguồn: cài Python 3.12+ rồi chạy `run_windows.bat`.
+Bản `.exe` không còn được đóng gói tự động: các bản ở mục **Releases** là bản cũ. Cần `.exe` thì chạy tay workflow
+**Build Windows exe** trên GitHub (tab **Actions**).
 
 ## Ngôn ngữ / 语言
 Trên thanh công cụ có ô **Ngôn ngữ / 语言**: Tiếng Việt hoặc 中文 (简体). Đổi là áp dụng ngay cho toàn bộ giao diện,
@@ -69,7 +61,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
 - **Sắp xếp bảng lắp ghép**: bấm tiêu đề cột, bấm lần nữa để đảo chiều.
 - **Số bộ và 3 bảng BOM** (tab Lắp ghép): điền **Số bộ jig cần sản xuất**; cột **SL tổng** = SL 1 bộ × số bộ.
-  - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_0`;
+  - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_-10`;
     tiền tố không hiện trong tên linh kiện).
   - **Bảng phụ** (chỉ hiện khi có dòng): chọn 1 dòng rồi bấm **Chuyển sang bảng phụ** (mọi linh kiện cùng tên block
     rời bảng cũ, bấm **Trả về** để quay lại), hoặc **Thêm dòng bảng phụ** để gõ linh kiện không có trong bản vẽ.
@@ -95,8 +87,13 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
    **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y và **Giữ hướng gốc**.
    Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
    `..._khoi.dxf`.
+   Ô **Lấy nét** dưới hình 2D: **Toàn bộ các nét (cả nét khuất)** (mặc định), **Chỉ nét mặt trước** (những nét nhìn thấy từ phía Z) hoặc
+   **Chỉ nét mặt sau** (nét nhìn thấy từ phía đáy, vẫn vẽ theo hướng nhìn từ trên, không lật, để khớp vị trí). Viền
+   ngoài và lỗ thủng luôn có. Phần mềm nhớ lựa chọn lần trước.
+   Nét được chiếu từ chính mặt và cạnh của khối (như lệnh tạo hình chiếu trong CAD): gồm cả đường ranh ở góc bo / mặt
+   lượn, đường bao mặt cong; cung tròn giữ là cung thật. File lớn (hàng nghìn mặt) xuất mất vài chục giây.
 2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
-   tên (vd thêm `_Duoi1_0`) hoặc chọn vị trí lắp ngay trong phần mềm.
+   tên (vd thêm `_Duoi1_-5`) hoặc chọn vị trí lắp ngay trong phần mềm.
 3. Dời / xoay / lật block trong CAD thì linh kiện 3D dời theo. Khối 3D lấy **đúng từ file STEP gốc**; hình 2D chỉ để
    đặt vị trí (sửa nét trong block không đổi khối 3D; phóng to block không phóng khối).
 
@@ -129,23 +126,26 @@ khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = b
 các layer gia công như bình thường). Úp/ngửa linh kiện thì bạn chỉnh ngay trong nội dung block. Vị trí XY và góc xoay lấy
 từ chỗ block được đặt trong khung (không cần quy ước điểm gốc). Phần trong khung không bị đếm là linh kiện riêng khi xuất hàng loạt.
 
-**Tên block**: `MãBảnVẽ_ViTri_KhoảngCách` (đọc từ phải sang trái nên mã có dấu `_` vẫn được; dùng dấu chấm cho số thập phân)
+**Tên block**: `MãBảnVẽ_ViTri_ChiềuCao` (đọc từ phải sang trái nên mã có dấu `_` vẫn được; dùng dấu chấm cho số thập phân),
+vd `KTD002122_Tren1_0`.
 
-| Vị trí | Ý nghĩa | Khoảng cách (mm) |
+| Vị trí | Hướng khi tách (mô phỏng) | Số cuối: chiều cao (mm) |
 |---|---|---|
-| `BASE` | tấm nền, đáy ở z = 0 | không cần ghi (`A01_BASE`) |
-| `Tren1`, `Tren2`… | lắp lên trên; số càng lớn càng xa tấm nền | khe hở từ đáy nó đến **điểm cao nhất mặt trước** của linh kiện cấp dưới (hốc đã phay không tính). `0` = sát |
-| `Duoi1`, `Duoi2`… | lắp xuống dưới | khe hở từ điểm cao nhất của nó đến mặt đáy linh kiện cấp trên (cấp 1: đáy tấm nền) |
-| `CHOT` | linh kiện dạng trục, thẳng đứng; `PHOI <dài>` là chiều dài, viền ngoài là tiết diện (vd hình tròn) | đầu chốt cao hơn điểm cao nhất của tấm nền đúng khoảng cách này (`P1_CHOT_5`) |
+| `BASE` | đứng yên; tấm nền, đáy ở z = 0 | không cần ghi (`A01_BASE`) |
+| `Tren1`, `Tren2`… | đi lên | mặt trên linh kiện so với mặt trên tấm nền |
+| `Duoi1`, `Duoi2`… | đi xuống | như trên |
+| `CHOT` | rút lên trên cấp `Tren` cao nhất; linh kiện dạng trục thẳng đứng, `PHOI <dài>` là chiều dài | như trên (`P1_CHOT_5`) |
 
-Khe hở có thể **âm** khi linh kiện lắp lọt vào hốc hoặc chốt thụt xuống (vd `A07_Tren1_-0.5`, `P2_CHOT_-1`).
+- **Số cuối** là chiều cao sơ bộ: mặt trên của block so với mặt trên của jig (tấm `BASE`, điểm cao nhất mặt trước, hốc
+  đã phay không tính). `0` = ngang mặt, số dương = nhô lên, số âm = chìm xuống. Chữ `Tren` / `Duoi` không đổi chiều cao
+  lắp. Linh kiện muốn đặt nằm trên mặt tấm nền thì ghi số bằng chiều dày của nó.
+- **Số sau `Tren` / `Duoi`** chỉ dùng khi tách: cấp 2 đi xa gấp đôi cấp 1, cấp 3 gấp ba, cấp 4 gấp bốn.
 
-Ví dụ: base dày 10; `Tren1_0` dày 5 nằm ở z 10→15, `Tren1_2` ở 12→17; `Tren2_0` dày 3 ngồi lên Tren1 chồng lên nó: 15→18;
-`Duoi1_0` dày 4: -4→0; `Duoi2_0` dày 2: -6→-4.
+Ví dụ: base dày 10; `Tren1_5` dày 5 nằm ở z 10→15; `Tren1_0` dày 5 nằm ở 5→10 (mặt trên ngang mặt jig);
+`Duoi1_-10` dày 4 nằm ở -4→0 (dưới đáy tấm nền).
+Chiều cao âm như `A07_Tren1_-0.5` hay `P2_CHOT_-1`: mặt trên chìm xuống dưới mặt tấm nền.
 
-Linh kiện cấp N ngồi lên các linh kiện cấp N-1 **chồng lên nó trên mặt phẳng XY**; không chồng lên cái nào thì báo lỗi "lơ lửng".
-Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc, thiếu cấp
-dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
+Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc (tạm đặt Tren1, nằm trên mặt tấm nền), block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
 ### Nhiều bộ lắp ráp trong 1 bản vẽ
@@ -182,12 +182,11 @@ Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉ
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
 phóng bằng chuột) với:
 
-- thanh **mức tách** (nổ) theo trục Z: khe hở giữa các lớp **bằng nhau**, chốt rút lên trên cùng; chi tiết chồng lên
-  chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
+- thanh **mức tách** (nổ) theo trục Z: `Tren` đi lên, `Duoi` đi xuống, cấp N đi xa đúng N lần cấp 1; chốt rút lên trên cùng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
-- nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mũi tên chỉ vào từng linh
+- nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
@@ -267,6 +266,13 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 **Mỗi layer chỉ mang 1 ý nghĩa**: phần mềm đọc từ đầu tên, gặp loại nào thì dừng ở đó
 (vd `F1.2 VAT C1` chỉ hiểu là phay F1.2, phần vát bị bỏ qua; `B2.0 - C1.5` chỉ hiểu là B2.0).
 
+**Layer mạch in (Gerber)** chèn vào để tham chiếu – `TOP_…` / `BOT_…` (silk, solder, paste, mask, copper), `BOARD_OUTLINE`,
+`DRILL`, `PANEL`, `GTL`/`GTS`/`GKO`/`GM1`…, cùng `Defpoints` – được bỏ qua hẳn: không hiện ở bảng layer, không báo
+"không nhận dạng" (vẫn vẽ trên bản vẽ 2D). Muốn gia công theo layer nào trong số này thì khai từ khoá ở nút **Cài đặt**
+hoặc đổi tên layer theo quy ước dưới đây.
+
+Ở bảng layer, lăn chuột trên cột **Loại** chỉ cuộn bảng; muốn đổi loại phải bấm vào ô và chọn.
+
 | Loại | Mẫu tên | Ý nghĩa | Vẽ nét |
 |---|---|---|---|
 | Phôi (bắt buộc) | `PHOI 6`, `PHOI6`, `PHOI_6` | Biên dạng phôi, dày 6 mm | 1 đường kín |
@@ -285,7 +291,7 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
 | | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90 sau 1.0`… đều được | |
-| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15; chữ Trung dùng font bigfont của CAD như `fangsongII.shx`, `gbcbig.shx` thì khắc theo nét đơn, giữ cỡ như trên CAD và cùng đường đáy với chữ Latin), kiểm tra chữ nằm trên vùng phay. Font bigfont được tìm cạnh bản vẽ, trong `~/.jig2d3d/fonts`, `Documents/FontCAD` và thư mục `Fonts` của AutoCAD | Chữ / nét |
+| Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15; chữ Trung dùng font bigfont của CAD như `fangsongII.shx`, `gbcbig.shx` thì khắc theo nét đơn, giữ cỡ như trên CAD và cùng đường đáy với chữ Latin), kiểm tra chữ nằm trên vùng phay. Font bigfont được tìm cạnh bản vẽ, trong `~/.jig2d3d/fonts`, `Documents/FontCAD` và thư mục `Fonts` của AutoCAD. Font chữ Latin SHX tự chế (vd `romans_vn.shx` có chữ Việt) cũng được đọc nét đơn từ các thư mục đó | Chữ / nét |
 | Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
 
@@ -319,7 +325,7 @@ Quy tắc nét kín cùng layer:
 - Nét vát không nằm trên mép phay nào.
 
 ## Sử dụng
-1. **Mở DXF** (Ctrl+O, kéo thả hoặc chọn từ **Gần đây**). Khi lưu sửa file DXF từ CAD bên ngoài, phần mềm tự nạp lại (mặc định bật **Tự động**; tắt thì hiện thanh báo để bấm **Tải lại**, F5). Cửa sổ xem trước hàng loạt / lắp ghép cũng theo dõi file: CAD lưu xong là tự đọc lại DXF, dựng lại 3D và giữ nguyên bộ, mức tách, vật liệu đang xem (ô **Tự nạp lại khi lưu DXF** ở đầu cửa sổ; DXF đang lưu dở hoặc lỗi thì giữ bản cũ và báo cảnh báo). Luồng chỉnh cao độ: vẽ xong hình chiếu chính → xuất hình chiếu đứng chép vào bản vẽ → kéo block lên/xuống trong CAD rồi lưu, không cần xuất DXF / mở lại thủ công. Lưu ý: CAD phải lưu ra chính file DXF đó (bản vẽ gốc .dwg thì phải "Save as" DXF đè lên cùng file). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái hiện loại và độ sâu đã nhận dạng; có thể đổi loại, sửa giá trị trực tiếp hoặc nhấp đúp / chuột phải để mở bảng sửa đầy đủ quy tắc layer.
+1. **Mở DXF** (Ctrl+O, kéo thả hoặc chọn từ **Gần đây**). Khi lưu sửa file DXF từ CAD bên ngoài, phần mềm **không tự nạp lại** mà hiện thông báo **Phát hiện bản vẽ đã bị sửa đổi** kèm nút **Cập nhật bản vẽ**: bấm vào thì đọc lại DXF và dựng lại bản xem trước 3D. Cửa sổ xem trước hàng loạt / lắp ghép cũng có thông báo này ở đầu cửa sổ; bấm cập nhật thì giữ nguyên bộ, mức tách, vật liệu đang xem (DXF đang lưu dở hoặc lỗi thì giữ bản cũ, báo cảnh báo và bấm lại được). Luồng chỉnh cao độ: vẽ xong hình chiếu chính → xuất hình chiếu đứng chép vào bản vẽ → kéo block lên/xuống trong CAD rồi lưu và bấm **Cập nhật bản vẽ**, không cần xuất DXF / mở lại thủ công. Lưu ý: CAD phải lưu ra chính file DXF đó (bản vẽ gốc .dwg thì phải "Save as" DXF đè lên cùng file). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái chỉ hiện layer phôi và các layer gia công có nét hoặc chữ nằm trong phạm vi phôi, kèm loại và độ sâu đã nhận dạng; layer **Bỏ qua** bị ẩn (cần đổi loại thì bấm dòng báo về layer đó ở danh sách kiểm tra để hiện lại; chưa có phôi thì hiện tất cả); có thể đổi loại, sửa giá trị trực tiếp hoặc nhấp đúp / chuột phải để mở bảng sửa đầy đủ quy tắc layer.
 2. Xem danh sách lỗi; click vào một dòng để chuyển sang 3D và chỉ mũi tên đỏ vào vị trí lỗi.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau (tính cả vát) và độ dày còn lại tại điểm đó.

@@ -8,6 +8,8 @@ linh kiện quá thì thu nhỏ dần chữ, rồi thu nhỏ bảng. Ô và nhã
 Dựng ảnh offscreen 2 lượt cùng góc nhìn: lượt 1 mỗi linh kiện 1 màu mã số (để biết chỗ nào nhìn thấy được,
 đầu mũi tên đặt đúng lên linh kiện đó), lượt 2 là hình đẹp nền trắng có cạnh. Chữ và mũi tên vẽ bằng Qt
 nên giữ được tiếng Việt / 中文 và sắc nét khi phóng to.
+
+Chốt đã tách ra có nét đứt mờ dọc trục nối về đúng chỗ lắp (pin_axes), vẽ đè lên hình để không bị tấm che đứt.
 """
 from __future__ import annotations
 
@@ -50,12 +52,25 @@ COLUMNS_COMPACT = ("STT", "Mã bản vẽ", "Tên linh kiện", "D × R × C (mm
 TITLES = ("LINH KIỆN GIA CÔNG", "LINH KIỆN TIÊU CHUẨN", "BẢNG PHỤ")
 
 
+def pin_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
+    """Đường trục của từng chốt đã tách: (đáy chốt đang ở trên, đáy chốt lúc lắp), toạ độ 3D."""
+    out = []
+    for p, dz in zip(asm.parts, offsets):
+        if p.bn.pos != "CHOT" or dz <= 1e-6:
+            continue
+        x0, y0, x1, y1 = p.plate.bounds
+        x, y = (x0 + x1) / 2, (y0 + y1) / 2
+        out.append(((x, y, p.z0 + dz), (x, y, p.z0)))
+    return out
+
+
 def _render(asm: Assembly, explode: float, colors: list[str]):
     """Trả về (ảnh RGB cỡ RENDER×QUALITY, bản đồ mã linh kiện cỡ RENDER: 0 = nền, i+1 = linh kiện thứ i,
-    vị trí các linh kiện bị che)."""
+    vị trí các linh kiện bị che, đường trục chốt trên bản đồ mã)."""
     import pyvista as pv
     meshes = []
-    for p, dz in zip(asm.parts, explode_offsets(asm, explode)):
+    offsets = explode_offsets(asm, explode)
+    for p, dz in zip(asm.parts, offsets):
         faces = np.hstack([np.full((len(p.tris), 1), 3), p.tris]).ravel()
         meshes.append(pv.PolyData(p.world_verts() + np.array([0.0, 0.0, dz]), faces))
     pl = pv.Plotter(off_screen=True, window_size=list(RENDER))
@@ -73,15 +88,16 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         camera = pl.camera_position
         scale = pl.camera.parallel_scale
 
+        def on_image(point) -> tuple[float, float]:
+            r = pl.renderer
+            r.SetWorldPoint(*point, 1.0)
+            r.WorldToDisplay()
+            x, y, _ = r.GetDisplayPoint()
+            return float(x), float(ids.shape[0] - y)
+
         # linh kiện bị che hoàn toàn: lấy tâm của nó chiếu lên ảnh
-        hidden = {}
-        for i, m in enumerate(meshes):
-            if not np.any(ids == i + 1):
-                r = pl.renderer
-                r.SetWorldPoint(*m.center, 1.0)
-                r.WorldToDisplay()
-                x, y, _ = r.GetDisplayPoint()
-                hidden[i] = (float(x), float(ids.shape[0] - y))
+        hidden = {i: on_image(m.center) for i, m in enumerate(meshes) if not np.any(ids == i + 1)}
+        axes = [(on_image(a), on_image(b)) for a, b in pin_axes(asm, offsets)]
     finally:
         pl.close()
 
@@ -101,7 +117,7 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         img = np.ascontiguousarray(pl.screenshot(return_img=True)[..., :3])
     finally:
         pl.close()
-    return img, ids, hidden
+    return img, ids, hidden, axes
 
 
 def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, float]]:
@@ -580,7 +596,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     asm = asm.only_shown()                      # linh kiện bỏ tích không vào bản vẽ
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
-    img, ids, hidden = _render(asm, explode, colors)
+    img, ids, hidden, axes = _render(asm, explode, colors)
     anchors_all = anchor_points(ids, len(asm.parts), hidden)
     lbl = label_groups(asm, hidden)                       # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
     anchors = [anchors_all[i] for i, _ in lbl]
@@ -588,6 +604,9 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     # cắt bỏ viền trắng quanh hình
     ys, xs = np.nonzero(ids)
     pad = 10
+    ends = [pt_ for axis in axes for pt_ in axis]              # chỗ lắp của chốt cũng phải nằm trong hình
+    xs = np.concatenate([xs, [x for x, _ in ends]])
+    ys = np.concatenate([ys, [y for _, y in ends]])
     x0, y0 = max(int(xs.min()) - pad, 0), max(int(ys.min()) - pad, 0)
     x1, y1 = min(int(xs.max()) + pad, ids.shape[1]), min(int(ys.max()) + pad, ids.shape[0])
     zoom = img.shape[1] / ids.shape[1]          # ảnh đẹp lớn hơn ảnh mã số bấy nhiêu lần
@@ -652,7 +671,17 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pic = QtCore.QRectF(area.center().x() - cw * k / 2, area.center().y() - ch * k / 2, cw * k, ch * k)
         pt.drawImage(pic, qimg)
 
-        pts = [(pic.left() + (x - x0) * zoom * k, pic.top() + (yy - y0) * zoom * k) for x, yy in anchors]
+        def on_page(x, y) -> tuple[float, float]:
+            return pic.left() + (x - x0) * zoom * k, pic.top() + (y - y0) * zoom * k
+
+        if axes:
+            pen = QtGui.QPen(QtGui.QColor(70, 70, 70, 150), 3, QtCore.Qt.CustomDashLine, QtCore.Qt.FlatCap)
+            pen.setDashPattern([6, 4])                         # tính theo bề dày nét: gạch 1,8 mm, hở 1,2 mm
+            pt.setPen(pen)
+            for a, b in axes:
+                pt.drawLine(QtCore.QPointF(*on_page(*a)), QtCore.QPointF(*on_page(*b)))
+
+        pts = [on_page(x, y) for x, y in anchors]
         places = layout_labels(pts, area.top() + n_above * line_h + 10,
                                area.bottom() - n_below * line_h - 6, label_h)
         pt.setFont(_font(px, True))

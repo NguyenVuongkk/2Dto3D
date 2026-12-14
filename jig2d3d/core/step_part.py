@@ -11,6 +11,7 @@ Hướng đặt linh kiện: người dùng chọn hướng X và Y trên file 3
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from shapely.ops import unary_union
 from .batch import safe_name, unique_names
 from .step import _fn, _occ
 
+LOG = logging.getLogger("jig2d3d")
 APPID = "JIG2D3D"
 EDGE_LAYER = "STEP_NET"            # nét cạnh bên trong, chỉ để nhìn
 MESH_TOL = 0.05                    # mm – sai lệch khi chia lưới mặt cong
@@ -169,28 +171,275 @@ def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     return StepPart(shape, verts, tris, _silhouette(verts, tris))
 
 
-def _sharp_edges(verts, tris) -> list[tuple]:
-    """Các đoạn cạnh gấp từ 30° trở lên, chiếu lên XY (bỏ đoạn thẳng đứng và đoạn trùng)."""
+def _sharp_pairs(verts, tris) -> list[tuple]:
+    """Các cạnh lưới gấp từ 30° trở lên: cặp chỉ số đỉnh."""
     n = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
     owner: dict[tuple, list] = {}
     for k, t in enumerate(tris):
         for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
             owner.setdefault((min(a, b), max(a, b)), []).append(k)
+    return [ab for ab, ks in owner.items()
+            if len(ks) != 2 or float(n[ks[0]] @ n[ks[1]]) <= math.cos(math.radians(30))]
+
+
+def _sharp_edges(verts, tris) -> list[tuple]:
+    """Các đoạn cạnh gấp, chiếu lên XY (bỏ đoạn thẳng đứng và đoạn trùng)."""
     out = {}
-    for (a, b), ks in owner.items():
-        if len(ks) == 2 and float(n[ks[0]] @ n[ks[1]]) > math.cos(math.radians(30)):
-            continue
+    for a, b in _sharp_pairs(verts, tris):
         p, q = tuple(np.round(verts[a, :2], 3)), tuple(np.round(verts[b, :2], 3))
         if p != q:
             out[(min(p, q), max(p, q))] = None
     return list(out)
 
 
-def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str] = "Z+") -> list[str]:
+def block_edges(verts, tris, mode: str = "all") -> list[tuple]:
+    """Nét trong block (đoạn XY). mode: 'all' = mọi cạnh, 'front' = chỉ nét thấy khi nhìn từ mặt trước (Z+),
+    'back' = chỉ nét thấy từ mặt sau. Nét mặt sau vẫn vẽ theo hướng nhìn từ trên (không lật) để khớp vị trí."""
+    if mode == "all":
+        return _sharp_edges(verts, tris)
+    import shapely
+
+    v = verts * (1.0, 1.0, -1.0 if mode == "back" else 1.0)      # mặt đang xét luôn là phía +Z
+    ends = v[np.array(_sharp_pairs(verts, tris))]                 # (cạnh, 2 đầu, xyz)
+    length = np.linalg.norm(ends[:, 1, :2] - ends[:, 0, :2], axis=1)
+    ends, length = ends[length > 1e-3], length[length > 1e-3]     # bỏ cạnh thẳng đứng
+    if not len(ends):
+        return []
+    # chia mỗi cạnh thành đoạn ≤ 0.5 mm, đoạn nào có mặt nằm cao hơn điểm giữa của nó thì bị che
+    count = np.clip(np.ceil(length / 0.5), 1, 400).astype(int)
+    edge = np.repeat(np.arange(len(ends)), count)
+    k = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count)
+    t = (k + 0.5) / count[edge]
+    mid = ends[edge, 0] + (ends[edge, 1] - ends[edge, 0]) * t[:, None]
+
+    f = v[tris]
+    u, w = f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]
+    det = u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]
+    flat = np.abs(det) > 0.01 * np.maximum(np.linalg.norm(np.cross(u, w), axis=1), 1e-12)   # bỏ mặt đứng
+    f, u, w, det = f[flat], u[flat], w[flat], det[flat]
+    lo, hi = f[:, :, :2].min(axis=1), f[:, :, :2].max(axis=1)
+    tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
+    hidden = np.zeros(len(mid), bool)
+    for start in range(0, len(mid), 20000):
+        part = mid[start:start + 20000]
+        i, j = tree.query(shapely.points(part[:, :2]))
+        d = part[i] - f[j, 0]
+        a = (d[:, 0] * w[j, 1] - d[:, 1] * w[j, 0]) / det[j]
+        b = (u[j, 0] * d[:, 1] - u[j, 1] * d[:, 0]) / det[j]
+        over = (a >= -1e-6) & (b >= -1e-6) & (a + b <= 1 + 1e-6) & (a * u[j, 2] + b * w[j, 2] - d[:, 2] > 0.02)
+        hidden[start + i[over]] = True
+
+    out = {}
+    first = 0
+    for e, n in enumerate(count):                                 # nối các đoạn thấy liên tiếp
+        seen = np.concatenate(([False], ~hidden[first:first + n], [False]))
+        first += n
+        turns = np.flatnonzero(seen[1:] != seen[:-1])
+        for s, stop in zip(turns[::2], turns[1::2]):
+            p, q = (tuple(np.round(ends[e, 0, :2] + (ends[e, 1, :2] - ends[e, 0, :2]) * x / n, 3))
+                    for x in (s, stop))
+            if p != q:
+                out[(min(p, q), max(p, q))] = None
+    return list(out)
+
+
+# ------------------------------------------------------------------ nét trong block
+def _project(shape, mode: str, fast: bool = False) -> list:
+    """Chiếu các cạnh B-rep và đường bao mặt cong của khối lên XY bằng OpenCascade (HLR).
+
+    Lấy được cả nét mà lưới tam giác không có: cạnh tiếp tuyến ở góc bo / mặt lượn, đường ranh giữa 2 mặt
+    phẳng nhau, đường bao trụ nằm ngang; cung tròn giữ là cung thật. fast=True: chiếu trên lưới tam giác (cùng bộ nét, chỉ toàn đoạn thẳng) – nhanh hơn
+    vài chục lần với file lớn, dùng cho khung xem trước. Trả về danh sách nét (xem block_curves)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepLib import BRepLib
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.HLRAlgo import HLRAlgo_Projector
+    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape, HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    if mode == "back":                     # mặt đáy lật lên trên, XY giữ nguyên
+        t = _occ()["gp"].gp_Trsf()
+        t.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)))
+        shape = _move(shape, t)
+    view = HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)))
+    if fast:
+        BRepMesh_IncrementalMesh(shape, MESH_TOL, False, 0.3, True)      # khối vừa xoay chưa có lưới
+        algo = HLRBRep_PolyAlgo()
+        algo.Load(shape)
+        algo.Projector(view)
+        algo.Update()
+        result = HLRBRep_PolyHLRToShape()
+        result.Update(algo)
+    else:
+        algo = HLRBRep_Algo()
+        algo.Add(shape)
+        algo.Projector(view)
+        algo.Update()
+        algo.Hide()
+        result = HLRBRep_HLRToShape(algo)
+
+    kinds = ["VCompound", "Rg1LineVCompound", "RgNLineVCompound", "OutLineVCompound"]
+    if mode == "all":                      # thêm cả nét khuất
+        kinds += [k.replace("VCompound", "HCompound") for k in kinds]
+    out = []
+    for kind in kinds:
+        compound = getattr(result, kind)()
+        if compound.IsNull():
+            continue
+        _fn(BRepLib, "BuildCurves3d")(compound)
+        ex = TopExp_Explorer(compound, TopAbs_EDGE)
+        while ex.More():
+            c = BRepAdaptor_Curve(_fn(TopoDS, "Edge")(ex.Current()))
+            ex.Next()
+            t0, t1 = c.FirstParameter(), c.LastParameter()
+            P = lambda t: (c.Value(t).X(), c.Value(t).Y())  # noqa: E731
+            if c.GetType() == GeomAbs_Line:
+                out.append(("L", P(t0), P(t1)))
+            elif c.GetType() == GeomAbs_Circle and abs(c.Circle().Axis().Direction().Z()) > 0.999:
+                circ = c.Circle()
+                ctr = (circ.Location().X(), circ.Location().Y())
+                if abs(t1 - t0) > 2 * math.pi - 1e-6:
+                    out.append(("C", ctr, circ.Radius()))
+                    continue
+                a0, am = (math.atan2(q[1] - ctr[1], q[0] - ctr[0]) for q in (P(t0), P((t0 + t1) / 2)))
+                ccw = (am - a0) % (2 * math.pi) < math.pi
+                start = a0 if ccw else a0 - (t1 - t0)          # luôn ghi theo chiều ngược kim đồng hồ
+                out.append(("A", ctr, circ.Radius(), start % (2 * math.pi), t1 - t0))
+            else:                                               # elip, spline: chia thành đoạn thẳng
+                d = GCPnts_QuasiUniformDeflection(c, 0.01)
+                pts = [(d.Value(i).X(), d.Value(i).Y()) for i in range(1, d.NbPoints() + 1)]
+                if len(pts) > 1:
+                    out.append(("P", pts))
+    return out
+
+
+def _union(spans: list) -> list:
+    """Gộp các khoảng (đầu, cuối) CHỒNG lên nhau; chỉ chạm đầu mút thì giữ nguyên để còn điểm bắt."""
+    out: list = []
+    for a, b in sorted(spans):
+        if out and a < out[-1][1] - 1e-4:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _merge_curves(curves: list) -> list:
+    """Bỏ nét trùng / đè lên nhau (cạnh trên và cạnh dưới của 1 thành đứng chiếu xuống cùng chỗ)."""
+    lines: dict = {}            # (góc, khoảng lệch) -> (hướng, pháp tuyến, lệch, [khoảng dọc đường])
+    circles: dict = {}          # (tâm, bán kính) -> (tâm, r, [khoảng góc] hoặc None nếu trọn vòng)
+    polys: dict = {}
+    for cur in curves:
+        if cur[0] == "L":
+            p, q = np.array(cur[1]), np.array(cur[2])
+            length = float(np.linalg.norm(q - p))
+            if length < 1e-3:
+                continue
+            d = (q - p) / length
+            if d[0] < -1e-9 or (abs(d[0]) <= 1e-9 and d[1] < 0):
+                d = -d
+            n = np.array((-d[1], d[0]))
+            off = float(n @ p)
+            item = lines.setdefault((round(math.atan2(d[1], d[0]), 4), round(off, 3)), (d, n, off, []))
+            item[3].append(tuple(sorted((float(item[0] @ p), float(item[0] @ q)))))
+        elif cur[0] in "CA":
+            c, r = cur[1], cur[2]
+            if r < 1e-3:
+                continue
+            key = (round(c[0], 3), round(c[1], 3), round(r, 3))
+            spans = circles.setdefault(key, [c, r, []])
+            if cur[0] == "C":
+                spans[2] = None
+            elif spans[2] is not None:
+                a0, sweep = cur[3], cur[4]
+                spans[2] += [(a0, a0 + sweep), (a0 + 2 * math.pi, a0 + 2 * math.pi + sweep)]
+        else:
+            pts = [tuple(np.round(v, 3)) for v in cur[1]]
+            polys[min(tuple(pts), tuple(pts[::-1]))] = ("P", pts)
+
+    out = []
+    for d, n, off, spans in lines.values():
+        for a, b in _union(spans):
+            out.append(("L", tuple(d * a + n * off), tuple(d * b + n * off)))
+    for c, r, spans in circles.values():
+        if spans is None:
+            out.append(("C", c, r))
+            continue
+        done = []                     # mỗi cung được thêm 2 lần (lệch 360°) để gộp được cung vắt qua 0°
+        for a, b in _union(spans):
+            if b - a >= 2 * math.pi - 1e-4:
+                done = None
+                break
+            a0 = a % (2 * math.pi)
+            if not any((a0 - x) % (2 * math.pi) + (b - a) <= y + 1e-4 for x, y in done):
+                done = [(x, y) for x, y in done if not (x - a0) % (2 * math.pi) + y <= b - a + 1e-4]
+                done.append((a0, b - a))
+        if done is None:
+            out.append(("C", c, r))
+        else:
+            out += [("A", c, r, a, sweep) for a, sweep in done]
+    return out + list(polys.values())
+
+
+def block_curves(shape, verts, tris, mode: str = "all", fast: bool = False) -> list:
+    """Nét trong block (hình chiếu XY). mode: 'all' = mọi nét kể cả khuất, 'front' = chỉ nét thấy khi nhìn từ
+    mặt trước (Z+), 'back' = chỉ nét thấy từ mặt sau (vẫn theo hướng nhìn từ trên, không lật, để khớp vị trí).
+
+    Mỗi nét: ('L', p, q) | ('C', tâm, r) | ('A', tâm, r, góc đầu, góc quét – radian, ngược kim đồng hồ) |
+    ('P', [điểm…]). OpenCascade chiếu lỗi thì lấy tạm các cạnh gấp của lưới (ít nét hơn)."""
+    try:
+        got = _merge_curves(_project(shape, mode, fast))
+        if got:
+            return got
+    except Exception:
+        LOG.exception("Không chiếu được nét bằng OpenCascade, lấy cạnh của lưới.")
+    return [("L", p, q) for p, q in block_edges(verts, tris, mode)]
+
+
+def curve_segments(curves: list) -> list[tuple]:
+    """Đổi các nét của block_curves thành đoạn thẳng (đầu, cuối) để vẽ xem trước."""
+    out = []
+    for cur in curves:
+        if cur[0] == "L":
+            out.append((cur[1], cur[2]))
+            continue
+        if cur[0] == "P":
+            pts = cur[1]
+        else:
+            c, r = cur[1], cur[2]
+            a0, sweep = (0.0, 2 * math.pi) if cur[0] == "C" else (cur[3], cur[4])
+            n = max(2, int(sweep / math.radians(6)) + 1)
+            pts = [(c[0] + r * math.cos(a), c[1] + r * math.sin(a)) for a in a0 + sweep * np.arange(n + 1) / n]
+        out += list(zip(pts, pts[1:]))
+    return out
+
+
+def _add_curve(blk, cur):
+    attr = {"layer": EDGE_LAYER}
+    R = lambda p: tuple(round(float(v), 4) for v in p)  # noqa: E731
+    if cur[0] == "L":
+        blk.add_line(R(cur[1]), R(cur[2]), dxfattribs=attr)
+    elif cur[0] == "C":
+        blk.add_circle(R(cur[1]), float(cur[2]), dxfattribs=attr)
+    elif cur[0] == "A":
+        blk.add_arc(R(cur[1]), float(cur[2]), math.degrees(cur[3]), math.degrees(cur[3] + cur[4]), dxfattribs=attr)
+    else:
+        blk.add_lwpolyline([R(p) for p in cur[1]], dxfattribs=attr)
+
+
+def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str] = "Z+",
+                   edges: str | list[str] = "all") -> list[str]:
     """Ghi DXF chứa 1 block cho mỗi file STEP (xếp thành hàng). Trả về tên các block.
-    orient: 1 mã hướng chung, hoặc danh sách mã theo từng file."""
+    orient: 1 mã hướng chung, hoặc danh sách mã theo từng file.
+    edges: 'all' / 'front' / 'back' (xem block_curves), chung hoặc theo từng file."""
     orients = [orient] * len(step_paths) if isinstance(orient, str) else list(orient)
+    modes = [edges] * len(step_paths) if isinstance(edges, str) else list(edges)
     names = unique_names([safe_name(os.path.splitext(os.path.basename(p))[0]).replace(";", " ")
                           .replace("=", "-").replace(",", " ").replace("`", "'") or "linhkien"
                           for p in step_paths])
@@ -199,7 +448,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
     doc.appids.new(APPID)
     doc.layers.new(EDGE_LAYER, dxfattribs={"color": 8})
     x = 0.0
-    for path, name, part, code in zip(step_paths, names, parts, orients):
+    for path, name, part, code, mode in zip(step_paths, names, parts, orients, modes):
         layer = f"PHOI {round(part.height, 2):g}"
         if layer not in doc.layers:
             doc.layers.new(layer, dxfattribs={"color": 7})
@@ -212,8 +461,8 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
                 line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, code)])
                 for hole in poly.interiors:
                     blk.add_lwpolyline(list(hole.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
-        for p, q in _sharp_edges(part.verts, part.tris):
-            blk.add_line(p, q, dxfattribs={"layer": EDGE_LAYER})
+        for cur in block_curves(part.shape, part.verts, part.tris, mode):
+            _add_curve(blk, cur)
         doc.modelspace().add_blockref(name, (x, 0))
         x += float(part.verts[:, 0].max()) + 20
     doc.saveas(out_path)

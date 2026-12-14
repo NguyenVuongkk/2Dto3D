@@ -77,3 +77,26 @@ def test_missing_glyph_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(cad_text, "_ttf_glyph", lambda *a: None)
     model = drawing(tmp_path, lambda m, a: m.add_text("A 龘", height=5, dxfattribs={**a, "insert": (10, 20)}))
     assert any("龘" in i.message for i in model.issues)
+
+
+def test_custom_latin_shx_is_read_directly(tmp_path):
+    """Font SHX tự chế (chữ Việt) không có TTF tương ứng -> khắc nét đơn đúng theo font."""
+    bar = b"\x02\x08\x00\x00\x01\x08\x00\x15\x02\x08\x0a\xeb\x00"     # 1 vạch đứng cao 21, bước 10
+    info = b"thu\0" + bytes([21, 7, 0, 0, 0, 0])
+    data = b"AutoCAD-86 unifont 1.0\r\n\x1a" + struct.pack("<HHH", 2, 0, len(info)) + info
+    data += struct.pack("<HH", ord("ệ"), len(bar) + 1) + b"\0" + bar
+    (tmp_path / "thu_latin_vn.shx").write_bytes(data)
+    d = ezdxf.new("R2018")
+    d.header["$INSUNITS"] = 4
+    d.styles.add("vn", font="thu_latin_vn.shx")
+    msp = d.modelspace()
+    d.layers.add("PHOI 5")
+    d.layers.add("KHAC")
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+    msp.add_text("ệệ", height=4.2, dxfattribs={"layer": "KHAC", "style": "vn", "insert": (10, 20)})
+    d.saveas(tmp_path / "vn.dxf")
+    model = JigModel(str(tmp_path / "vn.dxf"))
+    groups, strokes, missing = model._laser_texts("KHAC")
+    assert not groups and not missing and len(strokes) == 2
+    assert strokes[0] == pytest.approx(np.array([(10, 20), (10, 24.2)]))
+    assert strokes[1][0, 0] == pytest.approx(12)

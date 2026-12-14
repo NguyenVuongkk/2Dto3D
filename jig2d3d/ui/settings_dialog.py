@@ -43,7 +43,7 @@ _DEFAULT_NOTES = (
 )
 
 
-class _NoWheelCombo(QtWidgets.QComboBox):
+class NoWheelCombo(QtWidgets.QComboBox):
     """Ô chọn loại trong bảng: bỏ qua con lăn chuột để cuộn bảng không vô tình đổi loại."""
 
     def wheelEvent(self, e):
@@ -72,11 +72,11 @@ def _block_syntax_preview(kw: str, role: str) -> str:
     if role == "BASE":
         return tr("<Mã>_{k}  (vd: A01_{k})", k=k)
     if role == "TREN":
-        return tr("<Mã>_{k}<cấp>_<khe>  (vd: A02_{k}1_0)", k=k)
+        return tr("<Mã>_{k}<cấp>_<cao>  (vd: A02_{k}1_5)", k=k)
     if role == "DUOI":
-        return tr("<Mã>_{k}<cấp>_<khe>  (vd: A05_{k}1_0)", k=k)
+        return tr("<Mã>_{k}<cấp>_<cao>  (vd: A05_{k}1_-10)", k=k)
     if role == "CHOT":
-        return tr("<Mã>_{k}_<khe>  (vd: P1_{k}_5)", k=k)
+        return tr("<Mã>_{k}_<cao>  (vd: P1_{k}_5)", k=k)
     return kw.strip() or "?"
 
 
@@ -272,7 +272,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         it_kw.setForeground(QtGui.QColor(theme.ACCENT_HOVER))
         self.t_layer.setItem(r, COL_KW, it_kw)
 
-        cb = _NoWheelCombo()
+        cb = NoWheelCombo()
         for k, label in LAYER_KINDS.items():
             cb.addItem(tr(label), k)
         cb.setCurrentIndex(max(0, cb.findData(kind)))
@@ -298,7 +298,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         it_kw.setForeground(QtGui.QColor(theme.ACCENT_HOVER))
         self.t_block.setItem(r, COL_KW, it_kw)
 
-        cb = _NoWheelCombo()
+        cb = NoWheelCombo()
         for k, label in BLOCK_ROLES.items():
             cb.addItem(tr(label), k)
         cb.setCurrentIndex(max(0, cb.findData(role)))
@@ -557,16 +557,16 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         if r.kind != "IGNORE":
             return (tr("Block → Không đọc được vị trí lắp  |  Nếu là Layer → {k} ({desc})",
                        k=tr(KINDS[r.kind]), desc=r.describe()), "warning")
-        return tr("Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<khe hở>)"), "warning"
+        return tr("Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<chiều cao>)"), "warning"
 
     @staticmethod
     def _describe_block(bn) -> str:
         role_txt = tr(BLOCK_ROLES[bn.pos])
         if bn.pos == "BASE":
-            return tr("Mã: {c} · Vị trí: {r} · Khe hở: 0 mm", c=bn.code, r=role_txt)
+            return tr("Mã: {c} · Vị trí: {r}", c=bn.code, r=role_txt)
         if bn.pos == "CHOT":
-            return tr("Mã: {c} · Vị trí: {r} · Khe hở: {g} mm", c=bn.code, r=role_txt, g=fmt(bn.gap))
-        return tr("Mã: {c} · Vị trí: {r} (cấp {lv}) · Khe hở: {g} mm",
+            return tr("Mã: {c} · Vị trí: {r} · Cao so với mặt tấm nền: {g} mm", c=bn.code, r=role_txt, g=fmt(bn.gap))
+        return tr("Mã: {c} · Vị trí: {r} (cấp {lv}) · Cao so với mặt tấm nền: {g} mm",
                   c=bn.code, r=role_txt, lv=bn.level, g=fmt(bn.gap))
 
     def _update_probe(self):
@@ -580,7 +580,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
                 tr("Ví dụ: PHOI 6, F1.5+1.0--2.5, VAT C1 BOT, THR…"))
         else:
             self.probe_edit.setPlaceholderText(
-                tr("Ví dụ: A01_BASE, KTD02_Tren1_0, P1_CHOT_-1.5, lapghep…"))
+                tr("Ví dụ: A01_BASE, KTD02_Tren1_5, P1_CHOT_-1.5, lapghep…"))
 
     def _focus_issue(self, issue: ValidationIssue):
         idx = 0 if issue.tab == "layer" else 1
@@ -627,7 +627,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.setWindowTitle(tr("Cài đặt"))
         self.lbl_intro.setText(tr(
             "Chỉ cần gõ từ khoá nhận dạng (không phân biệt chữ hoa/thường, có dấu hay không dấu). "
-            "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số khe hở được giữ cố định để đảm bảo an toàn."
+            "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số chiều cao được giữ cố định để đảm bảo an toàn."
         ))
         self.btn_add.setText(tr("Thêm dòng"))
         self.btn_del.setText(tr("Xoá dòng"))
@@ -647,8 +647,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             tr("Tên vật liệu"), tr("Tên tiếng Trung"), tr("Xử lý bề mặt"), tr("Khối lượng riêng (g/cm³)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
         ])
         self.lbl_block_gap.setText(tr(
-            "Quy tắc đọc số khe hở (cố định): ghi số mm ở cuối tên block sau dấu '_' "
-            "(dùng dấu chấm thập phân, hỗ trợ cả số âm như _-0.5; Tấm nền không cần ghi khe hở)."
+            "Quy tắc đọc số chiều cao (cố định): số mm cuối tên block sau dấu '_' là mặt trên linh kiện so với "
+            "mặt trên tấm nền (số âm = chìm xuống; dùng dấu chấm thập phân; Tấm nền không cần ghi)."
         ))
         self.t_layer.setHorizontalHeaderLabels([
             tr("Từ khoá nhận dạng"), tr("Loại"), tr("Cách viết mẫu"), tr("Ghi chú"),

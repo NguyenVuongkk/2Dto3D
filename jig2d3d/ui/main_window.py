@@ -13,7 +13,7 @@ from .. import __version__, i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
 from ..core.naming_config import get_load_warning
-from ..core.rules import KINDS, LayerRule, fmt
+from ..core.rules import KINDS, LayerRule, fmt, is_gerber_layer
 from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
@@ -22,7 +22,7 @@ from .issue_actions import ISSUE_ROLE, IssueActions
 from .help_data import collect_from_model
 from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
-from .settings_dialog import NamingSettingsDialog
+from .settings_dialog import NamingSettingsDialog, NoWheelCombo
 from ..core.asm_sets import asm_sets, use_set
 from ..core.assembly import save_positions
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
@@ -225,10 +225,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
         tb.addSeparator()
-        self.act_dwg = tb.addAction(load_icon("reload"), "", self.open_dwgdxf)
-        self.tx.add(self.act_dwg.setText, "DWG → DXF")
-        self.tx.add(self.act_dwg.setToolTip, "Mở công cụ tự động chuyển DWG sang DXF bằng AutoCAD")
-        tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
         self.tx.add(self.act_settings.setToolTip, "Cài đặt quy tắc đặt tên layer, tên block và danh sách vật liệu")
@@ -275,6 +271,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_watch.changed.connect(self._on_batch_file_changed)
         self._batch_box = None                         # hộp thoại xem trước đang mở (nếu có)
         self._batch_stale = False                      # DXF đã đổi lúc không có hộp thoại nào mở
+        self._revealed: set[str] = set()               # layer ẩn đã bấm xem từ danh sách kiểm tra
 
         # ---------------- bên trái
         left = QtWidgets.QWidget()
@@ -287,25 +284,21 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_prop(self.lbl_file, role="heading")
         lv.addWidget(self.lbl_file)
 
-        # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD
+        # thanh báo khi file DXF vừa được lưu lại từ phần mềm CAD: chỉ nạp lại khi người dùng bấm nút
         self.reload_bar = QtWidgets.QFrame()
         self.reload_bar.setObjectName("reloadBar")
         rb = QtWidgets.QHBoxLayout(self.reload_bar)
         rb.setContentsMargins(8, 4, 8, 4)
         rb.setSpacing(8)
         self.lbl_changed = QtWidgets.QLabel()
-        self.tx.add(self.lbl_changed.setText, "File DXF vừa thay đổi trên đĩa.")
+        self.lbl_changed.setWordWrap(True)
+        self.tx.add(self.lbl_changed.setText, "Phát hiện bản vẽ đã bị sửa đổi")
         rb.addWidget(self.lbl_changed, 1)
-        b_rel = QtWidgets.QPushButton()
-        self.tx.add(b_rel.setText, "Tải lại")
-        b_rel.clicked.connect(self.reload)
-        rb.addWidget(b_rel)
-        self.ck_auto_reload = QtWidgets.QCheckBox()
-        self.tx.add(self.ck_auto_reload.setText, "Tự động")
-        auto_on = str(self.settings.value("auto_reload", "true")).lower() == "true"
-        self.ck_auto_reload.setChecked(auto_on)
-        self.ck_auto_reload.toggled.connect(lambda on: self.settings.setValue("auto_reload", bool(on)))
-        rb.addWidget(self.ck_auto_reload)
+        self.btn_update = QtWidgets.QPushButton()
+        self.tx.add(self.btn_update.setText, "Cập nhật bản vẽ")
+        self.tx.add(self.btn_update.setToolTip, "Đọc lại file DXF và dựng lại bản xem trước 3D")
+        self.btn_update.clicked.connect(self.update_drawing)
+        rb.addWidget(self.btn_update)
         self.reload_bar.setVisible(False)
         lv.addWidget(self.reload_bar)
 
@@ -649,19 +642,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self.model or not os.path.isfile(self.model.path):
             return
         sheet_ui.auto_update(self, self.model.path)           # PDF khung bản vẽ đi theo DXF
-        if self.ck_auto_reload.isChecked() and not self._busy():
-            self.reload()
-        else:
-            self.reload_bar.setVisible(True)
+        self.reload_bar.setVisible(True)
 
     def _on_batch_file_changed(self):
         """CAD vừa lưu xong DXF đang xem trước hàng loạt / lắp ghép."""
-        box = self._batch_box
         sheet_ui.auto_update(self, self._batch_watch.path)
-        if box is None:
-            self._batch_stale = True          # đang dựng / xuất: nạp lại ở vòng sau
-            return
-        box.show_changed()
+        self._batch_stale = True              # còn đó cho tới khi đọc lại (mở lại hộp thoại vẫn phải báo)
+        if self._batch_box is not None:       # đang dựng / xuất thì hộp thoại mở sau sẽ báo
+            self._batch_box.show_changed()
 
     def dragEnterEvent(self, ev):
         if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
@@ -685,6 +673,14 @@ class MainWindow(QtWidgets.QMainWindow):
             ov = self.model.overrides
             self.open_file(self.model.path, overrides=ov)
 
+    def update_drawing(self):
+        """Nút trên thanh báo DXF đã sửa: đọc lại bản vẽ rồi dựng lại bản xem trước 3D."""
+        if not self.model or self._busy():
+            return
+        self.reload()      # thành bản vẽ nhiều linh kiện / lắp ghép thì open_file tự dựng cửa sổ xem trước
+        if self.model:
+            self.make_3d(confirm=False)      # lỗi bản vẽ đã hiện ở danh sách, không hỏi thêm
+
     def _busy(self) -> bool:
         """Đang dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
         if (self._step_job is not None or getattr(self, "_solid_job", None) is not None
@@ -705,6 +701,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clear_state(self):
         """Xoá sạch file đang mở (bảng layer, cảnh báo, 2D, 3D) -> như lúc vừa khởi động."""
         self._watch_file(None)
+        self._revealed = set()
         self.model = None
         self.solid = None
         self._status3d = None
@@ -802,7 +799,8 @@ class MainWindow(QtWidgets.QMainWindow):
         folder = os.path.dirname(files[0])
         self.settings.setValue("step_dir", folder)
         from .orient_dialog import ask_orientations
-        orients = ask_orientations(self, files)
+        edges: list[str] = []
+        orients = ask_orientations(self, files, edges)
         if orients is None:
             return
         stem = os.path.splitext(os.path.basename(files[0]))[0] if len(files) == 1 else "linhkien3d"
@@ -813,7 +811,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg = self._progress(tr("Đang chuyển đổi file 3D sang block 2D..."), 0)
         res = []
         job = _Job(lambda: __import__("jig2d3d.core.step_part", fromlist=["make_block_dxf"]).make_block_dxf(
-            files, out, orients))
+            files, out, orients, edges))
         job.done.connect(lambda ok, val: res.append((ok, val)))
         self._wait(job)
         dlg.close()
@@ -967,14 +965,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return items, sets, asms
 
     def _run_batch_inner(self, base, parts, note=""):
-        items, sets, asms = self._build_batch(base, parts)
         state = None
         current, exported = 0, ""            # bộ đang xem; thông báo của lần xuất gần nhất
         warn = ""                            # cảnh báo nạp lại DXF không thành (hiện kèm ghi chú)
         reload_now = False
         self._batch_stale = False
-        self._batch_watch.watch(base.path)   # CAD lưu lại DXF -> cửa sổ xem trước tự nạp lại
+        self._batch_watch.watch(base.path)   # CAD lưu lại DXF (kể cả lúc đang dựng) -> cửa sổ xem trước báo
         try:
+            items, sets, asms = self._build_batch(base, parts)
             return self._batch_loop(base, items, sets, asms, note, state, current, exported, warn, reload_now)
         finally:
             self._batch_watch.stop()
@@ -982,7 +980,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _batch_loop(self, base, items, sets, asms, note, state, current, exported, warn, reload_now):
         while True:
-            if reload_now or self._batch_stale:      # DXF đã đổi: đọc lại, dựng lại, giữ bộ + mức tách đang xem
+            if reload_now:      # người dùng bấm cập nhật: đọc lại, dựng lại, giữ bộ + mức tách đang xem
                 reload_now = self._batch_stale = False
                 try:
                     nb, nsel = self._reread_batch(base)
@@ -992,6 +990,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 except Exception as e:
                     traceback.print_exc()
                     warn = "⚠ " + tr("Không nạp lại được DXF mới, đang hiện bản cũ: {e}", e=e)
+                    self._batch_stale = True             # vẫn còn bản mới chưa nạp: giữ nút để thử lại
                 else:
                     base, warn = nb, ""
                     note = "\n".join(export_notes(nb, nsel)) if nb.export_marked else ""
@@ -1008,6 +1007,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 box.restore_state(state)
                 state = None
             self._batch_box = box
+            if self._batch_stale:
+                box.show_changed()
             try:
                 code = box.exec()
             finally:
@@ -1098,15 +1099,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.view3d.cb_mat.setCurrentIndex(i)
         self.settings.setValue("material", self.view3d.cb_mat.currentData())
 
-    def open_dwgdxf(self):
-        from .. import dwgdxf
-        try:
-            if not dwgdxf.show_window():
-                dwgdxf.launch()
-        except Exception as e:
-            traceback.print_exc()
-            QtWidgets.QMessageBox.warning(self, APP, str(e))
-
     # ============================================================ bảng layer
     def _fill_table(self):
         m = self.model
@@ -1116,7 +1108,10 @@ class MainWindow(QtWidgets.QMainWindow):
         order = {k: i for i, k in enumerate(["PHOI", "THR", "F", "B", "DAO", "VAT", "VTOOL", "LASER", "IGNORE"])}
         order.update({k: len(order) for k in KIND_KEYS if k not in order})
         names = sorted(m.layers, key=lambda n: (order[m.rule(n).kind], m.rule(n).depth or 0, n))
+        hidden = self._hidden_layers()
         for n in names:
+            if n in hidden:
+                continue
             info = m.layers[n]
             r = t.rowCount()
             t.insertRow(r)
@@ -1132,7 +1127,7 @@ class MainWindow(QtWidgets.QMainWindow):
             it = QtWidgets.QTableWidgetItem(n)
             it.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
             t.setItem(r, COL_NAME, it)
-            cb = QtWidgets.QComboBox()
+            cb = NoWheelCombo()      # lăn chuột chỉ cuộn bảng, đổi loại phải bấm chọn
             row_kinds = KIND_KEYS if m.rule(n).kind in ("LAPGHEP", "XUAT") else EDIT_KINDS
             for k in row_kinds:
                 cb.addItem(tr(KINDS[k]), k)
@@ -1144,6 +1139,30 @@ class MainWindow(QtWidgets.QMainWindow):
                 x.setFlags(QtCore.Qt.ItemIsEnabled | (QtCore.Qt.ItemIsEditable if c == COL_VAL else QtCore.Qt.NoItemFlags))
                 t.setItem(r, c, x)
             self._update_row(r)
+        self._filling = False
+
+    def _hidden_layers(self) -> set[str]:
+        """Layer không đưa vào bảng: không có nét / chữ nào trong phôi, hoặc "Bỏ qua" (chưa có phôi thì chỉ
+        ẩn layer Gerber). Vẫn hiện: layer người dùng tự gán loại, layer vừa bấm xem từ danh sách kiểm tra."""
+        m = self.model
+        inside = m.layers_in_plate()
+
+        def hidden(n):
+            if m.rule(n).kind == "IGNORE" and n not in m.overrides:
+                return m.plate is not None or is_gerber_layer(n)
+            return n not in inside
+
+        return {n for n in m.layers if n not in self._revealed and hidden(n)}
+
+    def _refill_table(self):
+        """Lập lại bảng layer, giữ ô Hiện đang tích."""
+        vis = {self._layer_of_row(r): self.table.item(r, COL_ON).checkState() for r in range(self.table.rowCount())}
+        self._fill_table()
+        self._filling = True
+        for r in range(self.table.rowCount()):
+            n = self._layer_of_row(r)
+            if n in vis:
+                self.table.item(r, COL_ON).setCheckState(vis[n])
         self._filling = False
 
     def _row_of(self, layer):
@@ -1262,8 +1281,15 @@ class MainWindow(QtWidgets.QMainWindow):
         r = self._row_of(layer)
         if r >= 0:
             self._update_row(r)
+        shown = {self._layer_of_row(i) for i in range(self.table.rowCount())}
+        if shown != set(self.model.layers) - self._hidden_layers():     # đổi layer phôi -> đổi danh sách
+            QtCore.QTimer.singleShot(0, self._refill_table_if_open)     # sau khi ô vừa sửa xử lý xong
         self._refresh()
         self.statusBar().showMessage(tr("Đã cập nhật layer '{n}'. Bấm XUẤT 3D để dựng lại.", n=layer))
+
+    def _refill_table_if_open(self):
+        if self.model:
+            self._refill_table()
 
     def _show_layers(self, mode):
         if not self.model:
@@ -1272,6 +1298,8 @@ class MainWindow(QtWidgets.QMainWindow):
             n = self.table.item(r, COL_ON).data(QtCore.Qt.UserRole)
             on = mode is None or self.model.rule(n).kind not in ("IGNORE",)
             self.table.item(r, COL_ON).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
+        for n in self._hidden_layers():      # layer không có dòng trong bảng vẫn ẩn/hiện theo nút
+            self.view2d.set_layer_visible(n, mode is None or self.model.rule(n).kind != "IGNORE")
         self.view2d.fit()
 
     def _spin(self, tb, label, tip, value, hi: float = 5.0):
@@ -1357,6 +1385,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._show_marks()
         if iss.layer:
+            if iss.layer in self.model.layers and self._row_of(iss.layer) < 0:
+                self._revealed.add(iss.layer)          # layer đang ẩn: hiện ra để đổi loại được
+                self._refill_table()
             r = self._row_of(iss.layer)
             if r >= 0:
                 self.table.selectRow(r)

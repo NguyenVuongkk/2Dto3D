@@ -133,13 +133,26 @@ def test_heading_project_code_and_materials():
     assert project_code([part("CHOT3X15")]) == "" and material_share([part("A", "", 0)]) == "—"
 
 
-def test_label_shows_code_and_name():
+def test_label_shows_code_and_name(monkeypatch):
     """Chú thích ghi cả mã bản vẽ (trên đường dẫn) và tên linh kiện (dưới), số lượng ghi một lần."""
     from types import SimpleNamespace as NS
     from PySide6 import QtGui
+    from jig2d3d.ui import asm_pdf
     from jig2d3d.ui.asm_pdf import _font, label_lines
+    monkeypatch.setattr(asm_pdf, "LABEL_W", 5000)      # bề rộng chữ tuỳ font của máy; ở đây không kiểm xuống dòng
     fm = QtGui.QFontMetricsF(_font(50), _device())
     p = NS(alias="定位销", named=NS(code="CHOT3X15"), bn=None, block="CHOT3X15_Chot_6")
     assert label_lines(fm, p, 24) == (["CHOT3X15"], ["定位销 (×24)"])
     p.alias = ""
     assert label_lines(fm, p, 24) == (["CHOT3X15 (×24)"], [])
+
+
+def test_pin_axes_link_exploded_pin_to_its_seat():
+    """Chỉ chốt đã tách ra mới có đường trục: từ đáy chốt ở trên thẳng xuống đáy chốt lúc lắp."""
+    from types import SimpleNamespace as NS
+    from shapely.geometry import box
+    from jig2d3d.ui.asm_pdf import pin_axes
+    parts = [NS(bn=NS(pos=pos), plate=box(10, 20, 14, 24), z0=z0) for pos, z0 in (("BASE", 0), ("TREN", 10), ("CHOT", -2))]
+    asm = NS(parts=parts)
+    assert pin_axes(asm, [0, 30, 60]) == [((12, 22, 58), (12, 22, -2))]
+    assert pin_axes(asm, [0, 0, 0]) == []                  # không tách thì không vẽ

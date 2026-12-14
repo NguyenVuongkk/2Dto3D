@@ -15,11 +15,11 @@ from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
-from .bigfont import find_bigfont
+from .bigfont import find_bigfont, find_unifont
 from .cad_text import cjk_text_paths, has_cjk
 from . import ignored
 from .naming_config import is_frame_block
-from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
+from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_gerber_layer, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
@@ -589,9 +589,9 @@ class JigModel:
         self._check_chamfers()
         self._check_laser()
         for n, info in self.layers.items():
-            if self.rule(n).kind == "IGNORE" and info.count and n not in ("0", "Defpoints"):
+            if self.rule(n).kind == "IGNORE" and info.count and n != "0" and not is_gerber_layer(n):
                 add(Issue("info", f"Layer '{n}' có {info.count} nét trong phôi nhưng không nhận dạng "
-                                  "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
+                                  "-> bỏ qua. Cần gia công thì bấm dòng này để hiện layer rồi đổi loại.", n))
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
         ignored.apply(self, self.path)
@@ -1046,7 +1046,10 @@ class JigModel:
         src = getattr(self, "_laser_entities", None)
         if src is not None:
             return [e for e in src if e.dxf.layer == layer]
-        out = []
+        return [e for name, e in self._all_texts() if name == layer]
+
+    def _all_texts(self):
+        """(layer, TEXT/MTEXT) của cả bản vẽ; chữ layer '0' trong block theo layer của block."""
         asm = {id(e) for e in getattr(self, "asm_inserts", [])}
 
         def walk(entities, inherit, depth):
@@ -1054,25 +1057,34 @@ class JigModel:
                 kind = e.dxftype()
                 name = inherit if inherit and e.dxf.layer == "0" else e.dxf.layer
                 if kind in ("TEXT", "MTEXT"):
-                    if name == layer:
-                        out.append(e)
+                    yield name, e
                 elif kind == "INSERT" and depth < 8 and id(e) not in asm:
                     try:
-                        walk(e.virtual_entities(), name, depth + 1)
+                        yield from walk(e.virtual_entities(), name, depth + 1)
                     except Exception:
                         pass
 
-        walk(self.doc.modelspace(), None, 0)
+        return walk(self.doc.modelspace(), None, 0)
+
+    def layers_in_plate(self) -> set[str]:
+        """Layer phôi + layer có nét hoặc chữ nằm trong phạm vi phôi. Chưa có phôi: mọi layer."""
+        if self.plate is None:
+            return set(self.layers)
+        zone = self.plate.buffer(0.01)
+        out = {n for n, info in self.layers.items() if info.count or self.rule(n).kind == "PHOI"}
+        for name, e in self._all_texts():
+            if name in self.layers and name not in out and zone.intersects(Point(e.dxf.insert.x, e.dxf.insert.y)):
+                out.add(name)
         return out
 
-    def _bigfont(self, entity):
-        """Font chữ Trung (bigfont) của kiểu chữ, None nếu kiểu chữ không dùng hoặc không tìm thấy."""
+    def _shx_font(self, entity, attr, find):
+        """Font SHX của kiểu chữ (`bigfont` = chữ Trung, `font` = chữ Latin), None nếu không cần / không thấy."""
         try:
-            name = self.doc.styles.get(entity.dxf.get("style", "Standard")).dxf.get("bigfont", "")
+            name = self.doc.styles.get(entity.dxf.get("style", "Standard")).dxf.get(attr, "")
         except Exception:
             return None
         folder = os.path.dirname(self.doc.filename or "")
-        return find_bigfont(name, [folder] if folder else [])
+        return find(name, [folder] if folder else [])
 
     def _laser_texts(self, layer: str) -> tuple[list[list[np.ndarray]], list[np.ndarray], set]:
         """(đường bao chữ theo nhóm – để biết nét nào là lỗ của chữ 'O', 'A'…, nét đơn, chữ thiếu font)."""
@@ -1089,8 +1101,9 @@ class JigModel:
             try:
                 for idx, e in enumerate(self._text_entities(layer)):
                     plain = e.plain_text()
-                    if has_cjk(plain):
-                        o, s, m = cjk_text_paths(self.doc, e, self._bigfont(e))
+                    shx = self._shx_font(e, "font", find_unifont)
+                    if shx or has_cjk(plain):
+                        o, s, m = cjk_text_paths(self.doc, e, self._shx_font(e, "bigfont", find_bigfont), shx)
                         out += [g for g in o if g]
                         strokes += s
                         missing |= m

@@ -17,14 +17,14 @@ def drawing(tmp_path):
     doc = ezdxf.new("R2018")
     msp = doc.modelspace()
     _box(doc, "A_BASE", 100, 80, 10)
-    _box(doc, "B_Tren1_0", 30, 20, 5)
-    _box(doc, "C_Tren2_0", 10, 10, 3)
+    _box(doc, "B_Tren1_5", 30, 20, 5)
+    _box(doc, "C_Tren2_8", 10, 10, 3)
     msp.add_lwpolyline([(-10, -10), (210, -10), (210, 110), (-10, 110)], close=True,
                        dxfattribs={"layer": "lapghep"})
     msp.add_blockref("A_BASE", (0, 0))
-    msp.add_blockref("B_Tren1_0", (10, 10))
-    msp.add_blockref("B_Tren1_0", (60, 10))          # cùng tên, khác X
-    msp.add_blockref("C_Tren2_0", (15, 15))
+    msp.add_blockref("B_Tren1_5", (10, 10))
+    msp.add_blockref("B_Tren1_5", (60, 10))          # cùng tên, khác X
+    msp.add_blockref("C_Tren2_8", (15, 15))
     path = str(tmp_path / "asm.dxf")
     doc.saveas(path)
     asm = build_assembly(JigModel(path))
@@ -60,7 +60,7 @@ def _z(asm, block):
 def test_untouched_views_keep_heights(drawing):
     asm = _merge(*drawing, lambda msp: None)
     assert len(asm.parts) == 4 and not asm.errors, [i.message for i in asm.issues]
-    assert _z(asm, "B_Tren1_0") == [(10, 10), (60, 10)] and _z(asm, "C_Tren2_0") == [(15, 15)]
+    assert _z(asm, "B_Tren1_5") == [(10, 10), (60, 10)] and _z(asm, "C_Tren2_8") == [(15, 15)]
     assert all(p.view_z is not None for p in asm.parts)
 
 
@@ -71,17 +71,17 @@ def test_height_from_view_wins_and_x_is_ignored(drawing):
             if e.dxf.name.startswith("HC_"):
                 e.translate(33, -250, 0)
     asm = _merge(*drawing, edit)
-    assert _z(asm, "B_Tren1_0") == [(10, 17), (60, 10)], [i.message for i in asm.issues]
-    assert _z(asm, "C_Tren2_0") == [(15, 15)]
+    assert _z(asm, "B_Tren1_5") == [(10, 17), (60, 10)], [i.message for i in asm.issues]
+    assert _z(asm, "C_Tren2_8") == [(15, 15)]
 
 
-def test_part_missing_from_view_follows_the_one_below(drawing):
+def test_part_missing_from_view_keeps_name_height(drawing):
     def edit(msp):
         _views(msp, "B_")[0].translate(0, 7, 0)
         msp.delete_entity(_views(msp, "C_")[0])
     asm = _merge(*drawing, edit)
-    assert _z(asm, "C_Tren2_0") == [(15, 22)]          # theo tên block: nằm trên B đã nâng
-    assert any("theo tên block: C_Tren2_0" in i.message for i in asm.issues)
+    assert _z(asm, "C_Tren2_8") == [(15, 15)]          # theo tên block: không chạy theo B đã nâng
+    assert any("theo tên block: C_Tren2_8" in i.message for i in asm.issues)
 
 
 def test_duplicate_view_blocks_conflict(drawing):
@@ -92,4 +92,4 @@ def test_duplicate_view_blocks_conflict(drawing):
         copy.translate(0, 4, 0)
     asm = _merge(*drawing, edit)
     assert any("độ cao khác nhau" in i.message for i in asm.errors)
-    assert _z(asm, "C_Tren2_0") == [(15, 15)]
+    assert _z(asm, "C_Tren2_8") == [(15, 15)]
