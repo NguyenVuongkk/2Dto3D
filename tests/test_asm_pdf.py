@@ -145,3 +145,14 @@ def test_label_shows_code_and_name(monkeypatch):
     assert label_lines(fm, p, 24) == (["CHOT3X15"], ["定位销 (×24)"])
     p.alias = ""
     assert label_lines(fm, p, 24) == (["CHOT3X15 (×24)"], [])
+
+
+def test_pin_axes_link_exploded_pin_to_its_seat():
+    """Chỉ chốt đã tách ra mới có đường trục: từ đáy chốt ở trên thẳng xuống đáy chốt lúc lắp."""
+    from types import SimpleNamespace as NS
+    from shapely.geometry import box
+    from jig2d3d.ui.asm_pdf import pin_axes
+    parts = [NS(bn=NS(pos=pos), plate=box(10, 20, 14, 24), z0=z0) for pos, z0 in (("BASE", 0), ("TREN", 10), ("CHOT", -2))]
+    asm = NS(parts=parts)
+    assert pin_axes(asm, [0, 30, 60]) == [((12, 22, 58), (12, 22, -2))]
+    assert pin_axes(asm, [0, 0, 0]) == []                  # không tách thì không vẽ
