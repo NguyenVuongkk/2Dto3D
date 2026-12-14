@@ -1,6 +1,7 @@
 """Xuất STEP: dựng khối B-rep bằng OpenCascade (OCP), giữ cung tròn thật từ DXF."""
 from __future__ import annotations
 
+import logging
 import re
 
 import numpy as np
@@ -153,6 +154,25 @@ def _seg_dist(p, pts):
     return float(np.sqrt((d ** 2).sum(1)).min())
 
 
+def _apart(solids):
+    """Chia thành các nhóm mà trong 1 nhóm không khối nào có hộp bao chạm nhau."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    add = _fn(BRepBndLib, "Add")
+    groups: list[tuple[list, list]] = []
+    for s in solids:
+        box = Bnd_Box()
+        add(s, box)
+        for boxes, members in groups:
+            if all(box.IsOut(b) for b in boxes):
+                boxes.append(box)
+                members.append(s)
+                break
+        else:
+            groups.append(([box], [s]))
+    return [members for _, members in groups]
+
+
 def build_step_shape(model: JigModel, log=None):
     """Khối B-rep (TopoDS_Shape) của jig, gốc toạ độ tại góc phôi."""
     o = _occ()
@@ -192,11 +212,11 @@ def build_step_shape(model: JigModel, log=None):
     tools += b_cuts
     for n in model.layers_of("THR"):
         tools += _layer_solids(o, model, n, -1, T + 1)
-    # cắt lần lượt từng khối: chậm hơn nhưng chắc chắn đúng khi các khối chồng nhau
     if model.layers_of("VTOOL"):
         log("Dao vát V chưa có trong STEP chính xác (dùng kiểu 'đầy đủ vát V')")
-    for i, t in enumerate(tools):
-        shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [t])
+    # mỗi phép trừ gom các khối cắt rời nhau (chắc chắn đúng như trừ lần lượt, nhanh hơn hàng chục lần)
+    for group in _apart(tools):
+        shape = _bool(o, "BRepAlgoAPI_Cut", [shape], group)
     shape = _unify(shape)
     shape, nch, nfail = _chamfers(o, model, shape)
     if nch:
@@ -213,8 +233,14 @@ def build_step_shape(model: JigModel, log=None):
 
 def _unify(shape):
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-    u = ShapeUpgrade_UnifySameDomain(shape, True, True, True)
-    u.Build()
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    # gộp trên bản chép: gộp lỗi giữa chừng vẫn làm hỏng khối đầu vào
+    u = ShapeUpgrade_UnifySameDomain(BRepBuilderAPI_Copy(shape).Shape(), True, True, True)
+    try:
+        u.Build()
+    except Exception:            # "Courbes non jointives" trên vài bản vẽ: giữ khối chưa gộp mặt
+        logging.getLogger("jig2d3d").warning("Không gộp được các mặt đồng phẳng khi xuất STEP.", exc_info=True)
+        return shape
     return u.Shape()
 
 

@@ -10,10 +10,13 @@ hướng ra ngoài khối.
 """
 from __future__ import annotations
 
+import itertools
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
+from shapely.geometry import Polygon
 
 TOL_Z = 2e-3          # mm – coi là cùng cao độ
 TOL_ON = 4e-3         # mm – đỉnh nằm trên mặt trụ
@@ -22,8 +25,12 @@ SAG = 0.06            # mm – điểm giao của mép hốc với dây cung l�
 SLOPES = (1.0, float(np.tan(np.radians(30))), float(np.tan(np.radians(60))))     # dao vát 90°, 60°, 120°
 TOL_CHORD = 0.01      # mm – tâm nằm trên trung trực dây cung
 MAX_SPAN = 65.0       # độ – 1 mảnh phẳng của cung không rộng hơn thế
-MIN_FACETS = 3        # ít mảnh hơn thì không đủ chắc là mặt cong
+MIN_FACETS = 3        # ít mảnh hơn thì không đủ chắc là mặt cong (trừ mặt biết trước từ bản vẽ)
+SAG_MESH = 0.08       # mm – sai số dây cung lớn nhất của lưới làm thô
+JOIN = 2e-3
+APEX_SNAP = 0.03    # mm – đỉnh sát đỉnh nón hơn mức này thì đưa về đúng đỉnh nón
 APEX = 1e-3           # mm – đỉnh nón
+NEAR_TIP = 0.02       # mm – đỉnh sát đỉnh nón (vụn do giao khối)
 
 
 @dataclass
@@ -41,6 +48,11 @@ class Body:
     points: list                                  # [(x, y, z)]
     edges: list = field(default_factory=list)     # [(va, vb, None | (cx, cy, r, sweep))], sweep>0: CCW quanh +Z
     faces: list = field(default_factory=list)
+
+
+class Centers(np.ndarray):
+    """Mảng tâm cung (N, 2) kèm các mặt tròn xoay biết chắc từ bản vẽ: known[i] = [(k, r0)] quanh tâm i."""
+    known: dict = {}
 
 
 def arc_centers(model) -> np.ndarray:
@@ -68,7 +80,69 @@ def arc_centers(model) -> np.ndarray:
     x0, y0, _, _ = model.plate.bounds
     pts = np.array(out, float)[:, :2] - (x0, y0)
     _, keep = np.unique(np.round(pts, 3), axis=0, return_index=True)
-    return pts[np.sort(keep)]
+    pts = pts[np.sort(keep)].view(Centers)
+    pts.known = _known_surfaces(model, np.asarray(pts), (x0, y0))
+    return pts
+
+
+def _known_surfaces(model, centers, origin) -> dict:
+    """Thành trụ, mặt vát, rãnh dao V suy thẳng từ cung / đỉnh trong bản vẽ: {chỉ số tâm: [(k, r0)]}.
+    Mảnh phẳng khớp đúng 1 mặt biết trước thì 1-2 mảnh cũng đủ nhận là mặt cong."""
+    index = {(round(float(x), 3), round(float(y), 3)): i for i, (x, y) in enumerate(centers)}
+    known: dict = defaultdict(set)
+
+    def add(c, k, r0):
+        i = index.get((round(float(c[0]) - origin[0], 3), round(float(c[1]) - origin[1], 3)))
+        if i is not None:
+            known[i].add((round(float(k), 6), round(float(r0), 4)))
+
+    circles = []                                    # (tâm, bán kính) của cung / đường tròn
+    for shapes in model.shapes.values():
+        for sh in shapes:
+            for sg in sh.segs or []:
+                if sg[0] == "C":
+                    circles.append((sg[1], float(sg[2])))
+                elif sg[0] == "A":
+                    c = _circumcenter(*sg[1:4])
+                    if c is not None:
+                        circles.append((c, float(np.hypot(sg[1][0] - c[0], sg[1][1] - c[1]))))
+    T = model.thickness
+    chamfers = set()                                # (z mép, hướng vào phôi, cỡ vát)
+    for n in model.layers_of("VAT", "DAO"):
+        r = model.rule(n)
+        if not r.chamfer:
+            continue
+        for side in ("F", "B") if r.side not in ("F", "B") else (r.side,):
+            off = r.offset or 0.0
+            chamfers.add((T - off, -1.0, r.chamfer) if side == "F" else (off, 1.0, r.chamfer))
+    for c, r in circles:
+        add(c, 0.0, r)
+        for z0, dz, size in chamfers:               # bán kính = r ± (C - dz·(z - z0))
+            for s in (1.0, -1.0):
+                add(c, -s * dz, r + s * (size + dz * z0))
+    from .solid import tool_cone_params
+    for n in model.layers_of("VTOOL"):
+        r = model.rule(n)
+        if not r.angle or not r.depth or not 10 <= r.angle < 180:
+            continue
+        zt, up, _, _ = tool_cone_params(r, T)
+        k = up * np.tan(np.radians(r.angle / 2))    # bán kính dao ở cao độ z: k·(z - zt)
+        for sh in model.shapes.get(n, []):
+            for q in np.asarray(sh.pts, float):
+                add(q, k, -k * zt)
+            for sg in sh.segs or []:
+                if sg[0] == "C":
+                    c, rp = sg[1], float(sg[2])
+                elif sg[0] == "A":
+                    c = _circumcenter(*sg[1:4])
+                    if c is None:
+                        continue
+                    rp = float(np.hypot(sg[1][0] - c[0], sg[1][1] - c[1]))
+                else:
+                    continue
+                add(c, k, rp - k * zt)
+                add(c, -k, rp + k * zt)
+    return {i: sorted(v) for i, v in known.items()}
 
 
 def _flat_centers(p):
@@ -102,79 +176,129 @@ def _wrap(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
-def _on(verts, loop, c, k, r0, sag=0.0):
-    """Mọi đỉnh của mảnh nằm trên mặt tròn xoay, và mảnh không rộng quá 1 đoạn cung.
-    sag: cho phép đỉnh mặt trụ lọt vào trong đường tròn (điểm cắt giữa dây cung)."""
-    p = verts[loop]
-    rel = p[:, :2] - c
-    d = np.hypot(rel[:, 0], rel[:, 1])
-    dev = d - r0 - k * p[:, 2]
-    tol = TOL_ON if k == 0 else TOL_CONE
-    if dev.max() > tol or dev.min() < -(tol + (sag if k == 0 else 0.0)):
-        return False
-    ang = np.degrees(np.arctan2(rel[d > APEX, 1], rel[d > APEX, 0]))
-    if not len(ang):
-        return False
-    span = _wrap(ang - ang[0])
-    return span.max() - span.min() <= MAX_SPAN
+def _on(p, cx, cy, k, r0, sag=0.0):
+    """Mọi đỉnh của mảnh (p = [(x, y, z)]) nằm trên mặt tròn xoay, và mảnh không rộng quá 1 đoạn cung.
+    sag: cho phép đỉnh mặt trụ lọt vào trong đường tròn (điểm cắt giữa dây cung).
+    Viết bằng số thực thuần: mảnh chỉ vài đỉnh, numpy chậm hơn nhiều lần."""
+    hi = TOL_ON if k == 0 else TOL_CONE
+    lo = -(hi + (sag if k == 0 else 0.0))
+    first = None
+    low = high = 0.0
+    for x, y, z in p:
+        dx, dy = x - cx, y - cy
+        d = math.hypot(dx, dy)
+        dev = d - r0 - k * z
+        if dev > hi or dev < lo:
+            return False
+        if d > APEX:
+            a = math.degrees(math.atan2(dy, dx))
+            if first is None:
+                first = a
+            else:
+                a = (a - first + 180.0) % 360.0 - 180.0
+                low, high = min(low, a), max(high, a)
+    return first is not None and high - low <= MAX_SPAN
 
 
-def _fit(verts, loop, normal, centers):
-    """Các mặt tròn xoay suy được từ 1 mảnh có cạnh nằm ngang: [(chỉ số tâm, k, r0, hướng ra ngoài)]."""
-    p = verts[loop]
-    z = p[:, 2]
-    if z.max() - z.min() < 10 * TOL_Z:
+def _fit(p, normal, centers, cen, known, apexes):
+    """Các mặt tròn xoay suy được từ 1 mảnh: [(chỉ số tâm, k, r0, hướng ra ngoài, biết chắc)].
+    centers: mảng (N, 2); cen: cùng dữ liệu dạng list; apexes: ô lưới -> tâm có mặt nón biết trước."""
+    zs = [v[2] for v in p]
+    zmin, zmax = min(zs), max(zs)
+    if zmax - zmin < 10 * TOL_Z:
         return []
-    q = np.roll(p, -1, axis=0)
-    flat = np.nonzero((np.abs(p[:, 2] - q[:, 2]) < TOL_Z) & (np.abs(p[:, :2] - q[:, :2]).sum(1) > 1e-6))[0]
-    if not len(flat):
-        return []
-    a, b = p[flat[0], :2], q[flat[0], :2]
-    mid, t = (a + b) / 2, (b - a) / np.linalg.norm(b - a)
-    hits = np.nonzero(np.abs((centers - mid) @ t) < TOL_CHORD)[0]
-    low, high = z < z.min() + TOL_Z, z > z.max() - TOL_Z
+    flat = next(((a, b) for a, b in zip(p, p[1:] + p[:1])
+                 if abs(a[2] - b[2]) < TOL_Z and abs(a[0] - b[0]) + abs(a[1] - b[1]) > 1e-6), None)
+    if flat is None:
+        return _fit_apex(p, normal, cen, known, apexes)
+    a, b = flat
+    mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    chord = math.hypot(b[0] - a[0], b[1] - a[1])
+    tx, ty = (b[0] - a[0]) / chord, (b[1] - a[1]) / chord
+    hits = np.nonzero(np.abs(centers[:, 0] * tx + centers[:, 1] * ty - (mx * tx + my * ty)) < TOL_CHORD)[0]
     out = []
-    for h in hits:
-        c = centers[h]
-        d = np.hypot(*(p[:, :2] - c).T)
-        if d.max() < 0.05:
+    for h in hits.tolist():
+        cx, cy = cen[h]
+        d = [math.hypot(v[0] - cx, v[1] - cy) for v in p]
+        dmax = max(d)
+        if dmax < 0.05:
             continue
-        k = (d[high].mean() - d[low].mean()) / (z[high].mean() - z[low].mean())
+        out_way = normal[0] * (mx - cx) + normal[1] * (my - cy) > 0
+        # dây cung của lưới luôn rất sát cung (sai số dây cung nhỏ); cạnh thẳng dài thì không nhận
+        if chord * chord <= 8 * SAG_MESH * dmax:
+            exact = next(((h, k, r0, out_way, True) for k, r0 in known.get(h, ())
+                          if _on(p, cx, cy, k, r0)), None)
+            if exact:
+                out.append(exact)
+                continue
+        low = [i for i, z in enumerate(zs) if z < zmin + TOL_Z]
+        high = [i for i, z in enumerate(zs) if z > zmax - TOL_Z]
+        d_low = sum(d[i] for i in low) / len(low)
+        k = ((sum(d[i] for i in high) / len(high) - d_low)
+             / (sum(zs[i] for i in high) / len(high) - sum(zs[i] for i in low) / len(low)))
         if abs(k) < 5e-3:
             k = 0.0
         else:
             near = min(SLOPES, key=lambda v: abs(abs(k) - v))
             if abs(abs(k) - near) < 0.07 * near:
-                k = float(np.copysign(near, k))
+                k = math.copysign(near, k)
         if abs(k) > 50:
             continue
-        dev = d - k * z
-        r0 = float(dev[low].mean())                  # ưu tiên khớp đúng cạnh đáy
-        if _on(verts, loop, c, k, r0):
-            out.append((int(h), float(k), r0, float(normal[:2] @ (mid - c)) > 0))
+        r0 = sum(d[i] - k * zs[i] for i in low) / len(low)    # ưu tiên khớp đúng cạnh đáy
+        if _on(p, cx, cy, k, r0):
+            out.append((h, k, r0, out_way, False))
+    return out
+
+
+def _cell(x, y):
+    return int(x * 100 // 1), int(y * 100 // 1)
+
+
+def _fit_apex(p, normal, cen, known, apexes):
+    """Mảnh không có cạnh ngang nhưng chạm đỉnh nón (nón đầu dao tại góc đường dao bị khối khác cắt xiên)."""
+    out = []
+    mx, my = sum(v[0] for v in p) / len(p), sum(v[1] for v in p) / len(p)
+    for x, y, z in p:
+        i, j = _cell(x, y)
+        for h in (h for di in (-1, 0, 1) for dj in (-1, 0, 1) for h in apexes.get((i + di, j + dj), ())):
+            cx, cy = cen[h]
+            if abs(cx - x) >= APEX or abs(cy - y) >= APEX:
+                continue
+            out_way = normal[0] * (mx - cx) + normal[1] * (my - cy) > 0
+            out.extend((h, k, r0, out_way, True) for k, r0 in known[h]
+                       if k and abs(r0 + k * z) < APEX and _on(p, cx, cy, k, r0))
     return out
 
 
 def _group_facets(verts, faces, normals, centers, edge_owner):
     """Gán mỗi mảnh vào 1 mặt tròn xoay. Mảnh có cạnh ngang lập ra mặt; các mảnh kề còn lại nằm trên
     mặt đó (mảnh ghép mí, tam giác vát) được lan sang. Trả ({mảnh: mã mặt}, [mặt])."""
-    surfs: list = []                  # [chỉ số tâm, k, r0, outward, số mảnh]
+    surfs: list = []                  # [chỉ số tâm, k, r0, outward, số mảnh, biết chắc]
     if not len(centers):
         return {}, surfs
     by_center = defaultdict(list)
+    arr = np.asarray(centers, float)
+    cen = arr.tolist()
+    known = getattr(centers, "known", None) or {}
+    apexes = defaultdict(list)
+    for h, items in known.items():
+        if any(k for k, _ in items):
+            apexes[_cell(*cen[h])].append(h)
     side = [i for i, f in enumerate(faces) if len(f) == 1 and abs(normals[i][2]) < 0.999]
-    height = {i: float(np.ptp(verts[faces[i][0], 2])) for i in side}
+    xyz = verts.tolist()
+    pts = {i: [xyz[v] for v in faces[i][0]] for i in side}
+    height = {i: max(v[2] for v in p) - min(v[2] for v in p) for i, p in pts.items()}
     cand = {}
     for i in sorted(side, key=lambda i: -height[i]):       # mảnh cao cho số liệu chính xác hơn
         ids = []
-        for h, k, r0, out in _fit(verts, faces[i][0], normals[i], centers):
+        for h, k, r0, out, sure in _fit(pts[i], normals[i].tolist(), arr, cen, known, apexes):
             for s in by_center[h]:
-                if surfs[s][3] == out and abs(surfs[s][1] - k) < 0.02 and _on(verts, faces[i][0], centers[h],
-                                                                               surfs[s][1], surfs[s][2]):
+                if (surfs[s][3] == out and abs(surfs[s][1] - k) < 0.02
+                        and _on(pts[i], *cen[h], surfs[s][1], surfs[s][2])):
                     break
             else:
                 s = len(surfs)
-                surfs.append([h, k, r0, out, 0])
+                surfs.append([h, k, r0, out, 0, sure])
                 by_center[h].append(s)
             surfs[s][4] += 1
             ids.append(s)
@@ -183,10 +307,9 @@ def _group_facets(verts, faces, normals, centers, edge_owner):
     facet = {}
     for i, ids in cand.items():
         best = max(ids, key=lambda s: surfs[s][4])
-        if surfs[best][4] >= MIN_FACETS:
+        if surfs[best][4] >= MIN_FACETS or surfs[best][5]:
             facet[i] = best
     todo = list(facet)
-    allowed = set(side)
     while todo:
         i = todo.pop()
         s = facet[i]
@@ -194,7 +317,7 @@ def _group_facets(verts, faces, normals, centers, edge_owner):
         loop = faces[i][0]
         for a, b in zip(loop, loop[1:] + loop[:1]):
             j = edge_owner.get((b, a))
-            if j in allowed and j not in facet and _on(verts, faces[j][0], centers[h], k, r0, SAG):
+            if j in pts and j not in facet and _on(pts[j], *cen[h], k, r0, SAG):
                 facet[j] = s
                 todo.append(j)
     return facet, surfs
@@ -300,9 +423,35 @@ def _sweep(verts, loop, c):
 class _Comp:
     def __init__(self, facets, surf, center):
         self.facets, self.center = facets, center
-        _, self.k, self.r0, self.outward, _ = surf
+        _, self.k, self.r0, self.outward = surf[:4]
         self.loops, self.rings, self.apex, self.patch = [], [], None, False
-        self.surf, self.halved = surf, False
+        self.surf, self.halved, self.good = surf, False, None
+
+
+def _simple_uv(verts, loop, center) -> bool:
+    """Biên mảng cong trải phẳng ra (góc, z) phải là đa giác đơn: không tự cắt, chạm đỉnh nón nhiều nhất 1 chỗ."""
+    rel = verts[loop][:, :2] - center
+    d = np.hypot(rel[:, 0], rel[:, 1])
+    tip = d <= NEAR_TIP                             # sát đỉnh nón thì góc không còn tin được
+    if tip.any():
+        if tip.all() or int((tip & ~np.roll(tip, 1)).sum()) > 1:
+            return False                            # thắt nút: qua đỉnh nhiều lần
+        k = int(np.argmax(~tip & np.roll(tip, 1)))  # bắt đầu vòng ngay sau đỉnh nón
+        loop, rel, d, tip = loop[k:] + loop[:k], np.roll(rel, -k, 0), np.roll(d, -k), np.roll(tip, -k)
+    n = len(loop) - int(tip.sum())
+    ang = np.arctan2(rel[:n, 1], rel[:n, 0])
+    u = ang[0] + np.concatenate([[0.0], np.cumsum((np.diff(ang) + np.pi) % (2 * np.pi) - np.pi)])
+    z = verts[loop][:, 2]
+    r = float(d.max())
+    ring = np.column_stack([u * r, z[:n]])
+    if tip.any():                                   # đỉnh nón trải thành 1 cạnh: góc cuối rồi góc đầu
+        ring = np.vstack([ring, (u[-1] * r, z[n]), (u[0] * r, z[n])])
+    elif abs((ang[0] - ang[-1] + np.pi) % (2 * np.pi) - np.pi - (u[0] - u[-1])) > 1e-6:
+        return False                                # vòng quấn quanh trục mà không phải vòng tròn đủ
+    if len(ring) < 3:
+        return False
+    poly = Polygon(ring)
+    return poly.is_valid or poly.simplify(0.02, preserve_topology=False).is_valid     # bỏ qua gai vụn
 
 
 def _components(verts, faces, facet, surfs, centers, owner):
@@ -328,65 +477,45 @@ def _components(verts, faces, facet, surfs, centers, owner):
     while True:
         of = {i: c for c in comps for i in c.facets}
         bad = set()
-        for c in comps:
-            half = {(a, b) for i in c.facets for loop in faces[i] for a, b in zip(loop, loop[1:] + loop[:1])}
-            edge = [(a, b) for a, b in half if (b, a) not in half]
-            for a, b in edge:
-                pa, pb = verts[a], verts[b]
-                ra, rb = pa[:2] - c.center, pb[:2] - c.center
-                if abs(pa[2] - pb[2]) < TOL_Z:          # cạnh ngang: phải thành cung tròn được
-                    j = owner["edge"].get((b, a))
-                    o = of.get(j)
-                    if not (j in normals_flat or (o is not None and np.allclose(o.center, c.center))):
-                        bad.add(id(c))
-                elif min(np.hypot(*ra), np.hypot(*rb)) > APEX:      # cạnh xiên: phải là đường sinh
-                    if abs(_wrap(np.degrees(np.arctan2(ra[1], ra[0]) - np.arctan2(rb[1], rb[0])))) > 0.3:
-                        c.patch_bad = True
-            c.loops = _walk(edge)
-            if c.loops is None:
-                bad.add(id(c))
-                continue
-            c.rings, c.patch, c.apex = [], False, None
-            for loop in c.loops:
-                z = verts[loop][:, 2]
-                if z.max() - z.min() < TOL_Z and abs(abs(_sweep(verts, loop, c.center)) - 360) < 1:
-                    c.rings.append(loop)
-            if len(c.rings) == len(c.loops) == 2:
-                pass
-            elif len(c.rings) == len(c.loops) == 1:
-                used = {v for i in c.facets for v in faces[i][0]}
-                tips = [v for v in used if np.hypot(*(verts[v][:2] - c.center)) <= APEX]
-                if tips:
-                    c.apex = tips[0]
-                else:
-                    bad.add(id(c))
-            elif len(c.loops) == 1 and not c.rings:
-                c.patch = True
-                if getattr(c, "patch_bad", False):
-                    bad.add(id(c))
-            else:
+        for c in comps:                       # phần tự thân của mảng chỉ xét 1 lần
+            if c.good is None:
+                c.good = _shape_comp(c, verts, faces)
+            if not c.good:
                 bad.add(id(c))
         if not bad:
             # vòng tròn đủ: mặt bên kia phải dùng đúng nguyên vòng đó
-            ring_of = {frozenset(r) for c in comps for r in c.rings}
+            rings_of = {id(c): {frozenset(r) for r in c.rings} for c in comps}
+            face_loops: dict[int, set] = {}
+            ring_of = set().union(*rings_of.values())
             for c in comps:
                 for ring in c.rings:
+                    key = frozenset(ring)
+                    seen = set()                        # mỗi mặt / mảng bên kia chỉ xét 1 lần
                     for a, b in zip(ring, ring[1:] + ring[:1]):
                         j = owner["edge"].get((b, a))
                         o = of.get(j)
+                        other = id(o) if o is not None else j
+                        if other in seen:
+                            continue
+                        seen.add(other)
                         if o is not None:
-                            ok = any(frozenset(r) == frozenset(ring) for r in o.rings)
+                            ok = key in rings_of[id(o)]
+                        elif j is not None:
+                            if j not in face_loops:
+                                face_loops[j] = {frozenset(lp) for lp in faces[j]}
+                            ok = key in face_loops[j]
                         else:
-                            ok = j is not None and any(frozenset(lp) == frozenset(ring) for lp in faces[j])
+                            ok = False
                         if not ok:
                             bad.add(id(c))
+            pairs = {r for r in ring_of if len(r) == 2}
             for c in comps:
-                if c.patch:
+                if c.patch and pairs:
                     for a, b in zip(c.loops[0], c.loops[0][1:] + c.loops[0][:1]):
-                        if frozenset((a, b)) in {frozenset(e) for r in ring_of for e in [tuple(r)] if len(e) == 2}:
+                        if frozenset((a, b)) in pairs:
                             bad.add(id(c))
         if not bad:
-            return comps
+            break
         # mảng không ghi được nguyên khối (miệng nhiều bậc…): thử chia 2 nửa 0–180° / 180–360°, rồi mới bỏ
         kept = [c for c in comps if id(c) not in bad]
         for c in comps:
@@ -399,6 +528,42 @@ def _components(verts, faces, facet, surfs, centers, owner):
                     part.halved = True
                     kept.append(part)
         comps = kept
+
+    # cạnh ngang thành cung tròn, trừ giao tuyến với mặt khác trục: giữ là dây cung
+    of = {i: c for c in comps for i in c.facets}
+    for c in comps:
+        c.chords = set()
+        for a, b in c.edge:
+            if abs(verts[a][2] - verts[b][2]) < TOL_Z:
+                j = owner["edge"].get((b, a))
+                o = of.get(j)
+                if not (j in normals_flat or (o is not None and o.surf[0] == c.surf[0])):
+                    c.chords.add(frozenset((a, b)))
+    return comps
+
+
+def _shape_comp(c, verts, faces) -> bool:
+    """Tìm biên của mảng, phân loại (2 vòng tròn / chóp nón / mảng vá); False nếu không ghi được."""
+    half = {(a, b) for i in c.facets for loop in faces[i] for a, b in zip(loop, loop[1:] + loop[:1])}
+    c.edge = [(a, b) for a, b in half if (b, a) not in half]
+    c.loops = _walk(c.edge)
+    if c.loops is None:
+        return False
+    c.rings, c.patch, c.apex = [], False, None
+    for loop in c.loops:
+        z = verts[loop][:, 2]
+        if z.max() - z.min() < TOL_Z and abs(abs(_sweep(verts, loop, c.center)) - 360) < 1:
+            c.rings.append(loop)
+    if len(c.rings) == len(c.loops) == 2:
+        return True
+    if len(c.rings) == len(c.loops) == 1:
+        used = {v for i in c.facets for v in faces[i][0]}
+        c.apex = next((v for v in used if np.hypot(*(verts[v][:2] - c.center)) <= APEX), None)
+        return c.apex is not None
+    if len(c.loops) == 1 and not c.rings:
+        c.patch = True
+        return _simple_uv(verts, c.loops[0], c.center)
+    return False
 
 
 def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
@@ -444,6 +609,12 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
                 r = c.r0 + c.k * verts[v][2]
                 if d > APEX and abs(d - r) < (TOL_ON if c.k == 0 else TOL_CONE):
                     moved[v, :2] = c.center + rel * (r / d)
+    # đỉnh sát đỉnh nón (lệch vài phần trăm mm) đưa về đúng đỉnh nón: để lệch thì biên mặt côn bị coi là hở
+    for c in comps:
+        if c.k:
+            tip = np.array([c.center[0], c.center[1], -c.r0 / c.k])
+            used = np.array(sorted({v for i in c.facets for v in faces[i][0]}))
+            moved[used[np.linalg.norm(verts[used] - tip, axis=1) < APEX_SNAP]] = tip
     body.points = points = moved.tolist()
 
     def arc(a, b, center, r, sweep):
@@ -469,7 +640,7 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
             ring(loop, c.center)
         if c.patch:
             for a, b in zip(c.loops[0], c.loops[0][1:] + c.loops[0][:1]):
-                if abs(verts[a][2] - verts[b][2]) < TOL_Z and frozenset((a, b)) not in arcs:
+                if abs(verts[a][2] - verts[b][2]) < TOL_Z and frozenset((a, b)) not in arcs and frozenset((a, b)) not in c.chords:
                     ra, rb = moved[a][:2] - c.center, moved[b][:2] - c.center
                     sweep = _wrap(np.degrees(np.arctan2(rb[1], rb[0]) - np.arctan2(ra[1], ra[0])))
                     arcs[frozenset((a, b))] = arc(a, b, c.center, (np.hypot(*ra) + np.hypot(*rb)) / 2, sweep)
@@ -518,8 +689,77 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
             else:
                 loops_out.append([use(a, b) for a, b in zip(loop, loop[1:] + loop[:1])])
         body.faces.append(Face("plane", loops_out, normal=normals[i], origin=f[0][0]))
+    _join_points(body)
     _merge_arcs(body)
     return body
+
+
+_AROUND = list(itertools.product((0, -1, 1), repeat=3))
+
+
+def _same_points(points, tol):
+    """canon[i] = đỉnh đại diện của cụm đỉnh cách nhau không quá `tol`; None nếu không đỉnh nào trùng.
+    Dò cả ô lưới bên cạnh: làm tròn toạ độ thì 2 đỉnh sát nhau nằm hai bên ranh ô bị sót."""
+    pts = np.asarray(points, float)
+    cells: dict = defaultdict(list)                  # ô lưới cạnh `tol` -> các đỉnh đại diện
+    canon = list(range(len(pts)))
+    for i, c in enumerate(np.floor(pts / tol).astype(np.int64).tolist()):
+        for d in _AROUND:
+            near = cells.get((c[0] + d[0], c[1] + d[1], c[2] + d[2]))
+            j = next((j for j in near or () if np.abs(pts[j] - pts[i]).max() <= tol), None)
+            if j is not None:
+                canon[i] = j
+                break
+        else:
+            cells[tuple(c)].append(i)
+    return None if all(j == i for i, j in enumerate(canon)) else canon
+
+
+def _join_points(body: Body):
+    """Gộp các đỉnh trùng nhau (đưa lên mặt tròn thì chập làm một) và bỏ cạnh dài 0: cạnh như vậy làm
+    phần mềm CAD đọc mặt cong thành mặt vô hạn."""
+    canon = _same_points(body.points, JOIN)
+    if canon is None:
+        return
+    lines: dict = {}
+    remap: list = []                                 # cạnh cũ -> (cạnh mới, đảo chiều) | None
+    edges: list = []
+    for a, b, arc in body.edges:
+        a, b = canon[a], canon[b]
+        if a == b:
+            remap.append(None)
+            continue
+        key = None if arc else frozenset((a, b))
+        if key in lines:
+            e = lines[key]
+            remap.append((e, edges[e][0] != a))
+            continue
+        if key:
+            lines[key] = len(edges)
+        remap.append((len(edges), False))
+        edges.append((a, b, arc))
+    body.edges = edges
+    faces = []
+    for f in body.faces:
+        loops = []
+        for loop in f.loops:
+            out: list = []
+            for e, fwd in loop:
+                if remap[e] is None:
+                    continue
+                new = (remap[e][0], fwd != remap[e][1])
+                if out and out[-1] == (new[0], not new[1]):    # đi rồi quay lại đúng cạnh đó
+                    out.pop()
+                else:
+                    out.append(new)
+            while len(out) > 1 and out[0] == (out[-1][0], not out[-1][1]):
+                out = out[1:-1]
+            if len(out) > 1:
+                loops.append(out)
+        if loops:
+            f.loops = loops
+            faces.append(f)
+    body.faces = faces
 
 
 def _merge_arcs(body: Body):

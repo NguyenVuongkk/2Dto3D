@@ -82,7 +82,7 @@ def test_assembly_step(tmp_path, monkeypatch, direct):
     assert used == ([True] if direct else [])
     names, top, shape = _read(out)
     assert BRepCheck_Analyzer(shape).IsValid()
-    assert shape_volume(shape) == pytest.approx(vol, abs=0.1)
+    assert shape_volume(shape) == pytest.approx(vol, abs=0.5)     # đầu đường dao V ghi thành nón thật
     box = Bnd_Box()
     _fn(BRepBndLib, "AddOptimal")(shape, box, False, False)
     lo, hi = box.CornerMin(), box.CornerMax()
