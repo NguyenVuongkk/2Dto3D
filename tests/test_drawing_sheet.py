@@ -17,6 +17,9 @@ def make_template(path):
     m.add_lwpolyline([(10, 10), (590, 10), (590, 410), (10, 410)], close=True)
     m.add_line((10, 70), (300, 70))                       # đỉnh dải bảng tên / yêu cầu
     m.add_line((300, 10), (300, 70))
+    for y in (25, 40, 55):                                # lưới ô của bảng tên: mỗi giá trị nằm trong 1 ô
+        m.add_line((300, y), (590, y))
+    m.add_line((450, 10), (450, 70))
     for text, x, y in (("mã bản vẽ", 320, 55), ("mã hạng mục", 320, 40), ("vật liệu", 320, 25),
                        ("phương pháp xử lý", 450, 55), ("số lượng", 450, 40), ("ngày tháng", 450, 25),
                        ("Design", 20, 20)):
@@ -79,7 +82,7 @@ def test_build_and_reread(tmp_path):
     assert frames[0].k == frames[1].k                         # chênh ít -> cùng mức
     doc = ezdxf.readfile(o)
     texts = [e.plain_text() for e in doc.modelspace() if e.dxftype() == "MTEXT"]
-    for want in ("KTD123456-01", "KTD123456-02", "Nhôm A6061", "Anod đen", "4", "5"):
+    for want in ("KTD123456-01", "KTD123456-02", "Nhôm A6061", "Anod đen", "4 pcs", "5 pcs"):
         assert want in texts, want
     assert "mã bản vẽ" not in texts and "Design" in texts
     dims = [e for e in doc.modelspace() if e.dxftype() == "DIMENSION"]
@@ -94,7 +97,7 @@ def test_build_and_reread(tmp_path):
 
 def test_levels():
     from jig2d3d.core.drawing_sheet import LEVELS
-    assert LEVELS[0] == 1.0 and list(LEVELS) == sorted(LEVELS)
+    assert 1.0 in LEVELS and LEVELS[0] < 1.0 and list(LEVELS) == sorted(LEVELS)
 
 
 def test_ui_pieces(tmp_path, monkeypatch):
@@ -135,3 +138,39 @@ def test_ui_pieces(tmp_path, monkeypatch):
     ds.build_sheets(items, asm2.parts[0].model, ds.SheetOptions(template=str(t)), str(out))
     pdfs = sheet_pdf.export_pdfs(str(out), str(tmp_path / "pdf"))
     assert [os.path.basename(p) for p in pdfs] == ["KTD123456-01.pdf"] and os.path.getsize(pdfs[0]) > 1000
+
+
+def test_values_centered_in_cell_with_pcs(tmp_path):
+    from jig2d3d.core.model import JigModel
+    t, s, o = tmp_path / "t.dxf", tmp_path / "s.dxf", tmp_path / "o.dxf"
+    make_template(t)
+    make_source(s, ["KTD123456-01"])
+    items = [ds.SheetItem("KTD123456-01", "KTD123456-01", "KTD123456", "Nhôm", "Anod", 7)]
+    fr = ds.build_sheets(items, JigModel(str(s)), ds.SheetOptions(template=str(t)), str(o))
+    k = fr[0].k
+    doc = ezdxf.readfile(o)
+    qty = next(e for e in doc.modelspace() if e.dxftype() == "MTEXT" and e.plain_text() == "7 pcs")
+    assert qty.dxf.attachment_point == 5
+    # ô số lượng của khung mẫu là x 450..590, y 25..40 (đã scale k, khung đặt ở gốc)
+    assert abs(qty.dxf.insert.x - 520 * k) < 1e-6 and abs(qty.dxf.insert.y - 32.5 * k) < 1e-6
+
+
+def test_fill_ratio_and_layer_position(tmp_path):
+    """Linh kiện nhỏ thì khung thu nhỏ (mức < 1) để bản vẽ không lọt thỏm; linh kiện dài thì danh sách layer lên trên."""
+    from jig2d3d.core.model import JigModel
+    t, s = tmp_path / "t.dxf", tmp_path / "s.dxf"
+    make_template(t)
+    make_source(s, ["KTD123456-01"])
+    tpl = ds.read_template(str(t))
+    g = ds.part_geom(JigModel(str(s)), "KTD123456-01")
+    big = ds.SheetOptions(template=str(t), fill_ratio=0.95)
+    small = ds.SheetOptions(template=str(t), fill_ratio=0.35)
+    k_big = ds.choose_level(g, tpl.area, big, *tpl.size)
+    k_small = ds.choose_level(g, tpl.area, small, *tpl.size)
+    assert k_big <= k_small                                   # chiếm tỉ lệ càng lớn thì khung càng nhỏ
+    assert ds.list_mode(g, ds.SheetOptions()) == "left"
+    long = ds.PartGeom("x", (0, 0, 300, 17), 2, ["PHOI 2", "THR"], [])
+    assert ds.list_mode(long, ds.SheetOptions()) == "top"
+    assert ds.list_mode(long, ds.SheetOptions(layer_pos="left")) == "left"
+    ly = ds.make_layout(long, ds.SheetOptions(), 600, 420, 1.0)
+    assert ly.mode == "top" and ly.cols and ly.box[0] == 0 and ly.box[3] > long.H + long.T

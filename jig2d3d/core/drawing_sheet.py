@@ -34,8 +34,8 @@ FRAME_LAYER = "khungin"
 APP_ID = "JIG2D3D"
 CODE_RE = re.compile(r"KTD\d{6}-\d{2}", re.IGNORECASE)
 ITEM_RE = re.compile(r"KTD\d{6}", re.IGNORECASE)
-# mức scale khung (cố định); trên 8 vẫn có thêm mức để linh kiện lớn không bị tràn
-LEVELS = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0)
+# mức scale khung (cố định); có cả mức < 1 để linh kiện nhỏ không bị lọt thỏm, trên 8 để linh kiện lớn không tràn
+LEVELS = (0.25, 0.35, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0)
 SAME_LEVEL_RATIO = 1.5            # các khung chênh nhau không quá thế này thì dùng chung 1 mức
 SKIP_LAYERS = {"98", "centerline", "center", "dim", "0", "defpoints"}   # không liệt kê trong danh sách layer
 FIELDS = {                        # chữ giữ chỗ (đã normalize = chữ hoa không dấu) -> tên trường
@@ -51,12 +51,17 @@ class SheetOptions:
     dim_ratio: float = 1 / 75      # chữ kích thước = bề rộng khung × tỉ lệ này (1/100 … 1/50)
     list_ratio: float = 1 / 80     # chữ danh sách layer = chiều cao khung × tỉ lệ này
     gap_ratio: float = 0.10        # khoảng cách giữa các khung = tỉ lệ × bề rộng khung lớn nhất
+    fill_ratio: float = 0.70       # bản vẽ (cả chữ, kích thước) được chiếm tối đa tỉ lệ này của vùng vẽ
+    layer_pos: str = "auto"        # danh sách layer: 'auto' | 'left' | 'top' (auto: linh kiện dài thì để phía trên)
     auto_pdf: bool = True          # tự xuất lại PDF khi DXF đổi
 
     def clamp(self) -> "SheetOptions":
         self.dim_ratio = min(max(self.dim_ratio, 1 / 100), 1 / 50)
         self.list_ratio = min(max(self.list_ratio, 1 / 200), 1 / 20)
         self.gap_ratio = min(max(self.gap_ratio, 0.02), 1.0)
+        self.fill_ratio = min(max(self.fill_ratio, 0.30), 0.95)
+        if self.layer_pos not in ("auto", "left", "top"):
+            self.layer_pos = "auto"
         return self
 
 
@@ -138,6 +143,7 @@ class Template:
     area: tuple                  # vùng vẽ (toạ độ template)
     entities: list = field(default_factory=list)
     fields: dict = field(default_factory=dict)      # tên trường -> MTEXT giữ chỗ
+    cells: dict = field(default_factory=dict)       # tên trường -> ô chứa (xmin, ymin, xmax, ymax) nếu tìm được
 
     @property
     def size(self) -> tuple:
@@ -203,7 +209,45 @@ def read_template(path: str) -> Template:
             k = FIELDS.get(normalize(e.plain_text().strip()))
             if k and k not in fields:
                 fields[k] = e
-    return Template(doc, fb, area, ents, fields)
+    tpl = Template(doc, fb, area, ents, fields)
+    segs = _axis_segments(ents)
+    for k, e in fields.items():
+        cell = _cell_around(segs, e.dxf.insert.x + 1.0, e.dxf.insert.y - 0.5 * e.dxf.char_height)
+        if cell:
+            tpl.cells[k] = cell
+    return tpl
+
+
+def _axis_segments(ents) -> tuple:
+    """Các đoạn thẳng đứng / ngang của khung mẫu: ([(x, y0, y1)], [(y, x0, x1)])."""
+    ver, hor = [], []
+
+    def add(a, b):
+        if abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) > 1e-6:
+            ver.append((a[0], min(a[1], b[1]), max(a[1], b[1])))
+        elif abs(a[1] - b[1]) < 1e-6 and abs(a[0] - b[0]) > 1e-6:
+            hor.append((a[1], min(a[0], b[0]), max(a[0], b[0])))
+
+    for e in ents:
+        if e.dxftype() == "LINE":
+            add(e.dxf.start, e.dxf.end)
+        elif e.dxftype() == "LWPOLYLINE":
+            pts = [(p[0], p[1]) for p in e.get_points("xy")]
+            for a, b in zip(pts, pts[1:] + (pts[:1] if e.closed else [])):
+                add(a, b)
+    return ver, hor
+
+
+def _cell_around(segs: tuple, px: float, py: float, eps: float = 0.6):
+    """Ô nhỏ nhất bao điểm (px, py) bởi các nét ngang / dọc của bảng tên; không đủ 4 cạnh thì None."""
+    ver, hor = segs
+    xs_l = [x for x, y0, y1 in ver if x <= px and y0 - eps <= py <= y1 + eps]
+    xs_r = [x for x, y0, y1 in ver if x >= px and y0 - eps <= py <= y1 + eps]
+    ys_b = [y for y, x0, x1 in hor if y <= py and x0 - eps <= px <= x1 + eps]
+    ys_t = [y for y, x0, x1 in hor if y >= py and x0 - eps <= px <= x1 + eps]
+    if not (xs_l and xs_r and ys_b and ys_t):
+        return None
+    return max(xs_l), max(ys_b), min(xs_r), min(ys_t)
 
 
 def _entity_box(e):
@@ -311,25 +355,59 @@ def _text_w(text: str, h: float) -> float:
     return sum(h * (1.0 if ord(c) > 0x2E80 else 0.62) for c in text)
 
 
-def _content(g: PartGeom, th: float, lh: float) -> tuple:
-    """Hộp bao nội dung (đơn vị mm thật) khi gốc (0, 0) là góc trái-dưới hình chiếu chính:
-    (xmin, ymin, xmax, ymax). Hình chiếu đứng nằm trên hình chính."""
-    gap_v = 4.0 * th                   # chỗ cho kích thước chiều dài của hình chiếu đứng...
-    list_w = max((_text_w(n, lh) for n in g.layers), default=0.0)
-    left = -(list_w + 2.0 * lh) if g.layers else 0.0
-    list_h = 1.7 * lh * len(g.layers)
+LIST_TOP_BOOST = 1.25          # danh sách layer đặt phía trên: chữ to hơn một chút cho dễ đọc
+LONG_ASPECT = 2.5              # dài / rộng từ mức này (chế độ auto) thì danh sách layer lên phía trên
+
+
+def list_mode(g: PartGeom, opt: SheetOptions) -> str:
+    if not g.layers:
+        return "left"
+    if opt.layer_pos in ("left", "top"):
+        return opt.layer_pos
+    return "top" if g.W >= LONG_ASPECT * g.H else "left"
+
+
+@dataclass
+class Layout:
+    mode: str                  # vị trí danh sách layer: 'left' | 'top'
+    th: float                  # chữ kích thước
+    lh: float                  # chữ danh sách layer
+    box: tuple                 # (xmin, ymin, xmax, ymax) nội dung, gốc (0, 0) = góc trái-dưới hình chiếu chính
+    front_y: float             # đáy hình chiếu đứng
+    cols: list = field(default_factory=list)   # chế độ 'top': các cột tên layer
+
+
+def make_layout(g: PartGeom, opt: SheetOptions, tw: float, th_frame: float, k: float) -> Layout:
+    """Bố cục (đơn vị mm thật) của 1 khung scale k: hình chính, hình đứng phía trên, kích thước dưới / phải,
+    danh sách layer bên trái (linh kiện thường) hoặc phía trên hình đứng (linh kiện dài)."""
+    mode = list_mode(g, opt)
+    th = opt.dim_ratio * tw * k
+    lh = opt.list_ratio * th_frame * k * (LIST_TOP_BOOST if mode == "top" else 1.0)
+    front_y = g.H + 4.0 * th
     right = g.W + 5.0 * th + _text_w(f"{g.W:.1f}", th)
-    top = g.H + gap_v + g.T
-    return left, -4.0 * th, right, max(top, g.H, list_h)
+    top = front_y + g.T
+    left = 0.0
+    cols: list = []
+    if g.layers and mode == "left":
+        list_w = max(_text_w(n, lh) for n in g.layers)
+        left = -(list_w + 2.0 * lh)
+        top = max(top, g.H, 1.7 * lh * len(g.layers))
+    elif g.layers:
+        col_w = max(_text_w(n, lh) for n in g.layers) + 3.0 * lh
+        n_cols = max(1, min(len(g.layers), int(g.W // col_w)))
+        rows = -(-len(g.layers) // n_cols)
+        cols = [g.layers[i * rows:(i + 1) * rows] for i in range(n_cols) if g.layers[i * rows:(i + 1) * rows]]
+        top += 3.0 * lh + 1.7 * lh * rows
+        right = max(right, col_w * len(cols))
+    return Layout(mode, th, lh, (left, -4.0 * th, right, top), front_y, cols)
 
 
 def choose_level(g: PartGeom, area: tuple, opt: SheetOptions, tw: float, th_frame: float) -> float:
+    """Mức nhỏ nhất mà bản vẽ chiếm không quá `fill_ratio` vùng vẽ."""
     aw, ah = area[2] - area[0], area[3] - area[1]
     for k in LEVELS:
-        th = opt.dim_ratio * tw * k
-        lh = opt.list_ratio * th_frame * k
-        l, b, r, t = _content(g, th, lh)
-        if (r - l) <= 0.96 * aw * k and (t - b) <= 0.96 * ah * k:
+        l, b, r, t = make_layout(g, opt, tw, th_frame, k).box
+        if (r - l) <= opt.fill_ratio * aw * k and (t - b) <= opt.fill_ratio * ah * k:
             return k
     return LEVELS[-1]
 
@@ -352,9 +430,22 @@ def plan_frames(items: list[SheetItem], geoms: dict, tpl: Template, opt: SheetOp
     return frames
 
 
-def _mtext_value(e, value: str):
-    """Thay chữ giữ chỗ bằng giá trị (bỏ định dạng cũ: thụt đầu dòng, font) – chữ bắt đầu tại điểm chèn."""
+def _mtext_value(e, value: str, cell: tuple | None = None):
+    """Thay chữ giữ chỗ bằng giá trị (bỏ định dạng cũ: thụt đầu dòng, font). Có ô chứa thì căn GIỮA ô,
+    chữ to vừa phải theo chiều cao ô và thu nhỏ nếu dài quá bề rộng ô."""
     e.text = value.replace("\\", "\\\\")
+    if not cell:
+        return
+    x0, y0, x1, y1 = cell
+    w, h = x1 - x0, y1 - y0
+    ch = max(e.dxf.char_height, min(0.45 * h, 6.5))
+    need = _text_w(value, ch)
+    if need > 0.92 * w:
+        ch = max(0.6 * ch, ch * 0.92 * w / need)
+    e.dxf.char_height = ch
+    e.dxf.insert = (x0 + w / 2, y0 + h / 2, 0)
+    e.dxf.attachment_point = 5            # giữa ô theo cả hai chiều
+    e.dxf.width = w * 0.96
 
 
 def _ensure_linetype(doc):
@@ -407,21 +498,21 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
     fx0, fy0 = tpl.frame[0], tpl.frame[1]
     m = Matrix44.translate(-fx0, -fy0, 0) @ Matrix44.scale(k, k, 1) @ Matrix44.translate(f.x, f.y, 0)
     values = {"code": f.item.code, "item": f.item.item, "material": f.item.material, "finish": f.item.finish,
-              "qty": str(f.item.qty), "date": date}
-    texts = {id(e): v for key, e in tpl.fields.items() for v in [values.get(key, "")]}
+              "qty": f"{f.item.qty} pcs", "date": date}
+    texts = {id(e): (values.get(key, ""), tpl.cells.get(key)) for key, e in tpl.fields.items()}
     for e in tpl.entities:
         c = e.copy()
         msp.add_entity(c)
         if id(e) in texts:
-            _mtext_value(c, texts[id(e)])
+            _mtext_value(c, *texts[id(e)])
         c.transform(m)
         if c.dxftype() == "LWPOLYLINE" and c.dxf.layer.casefold() == FRAME_LAYER and c.closed:
             c.set_xdata(APP_ID, [(1000, "KHUNG"), (1000, f.item.code), (1000, f.item.item), (1000, f.item.block)])
     # --- nội dung trong vùng vẽ
     g = f.geom
-    th = opt.dim_ratio * tpl.size[0] * k
-    lh = opt.list_ratio * tpl.size[1] * k
-    l, b, r, t = _content(g, th, lh)
+    ly = make_layout(g, opt, tpl.size[0], tpl.size[1], k)
+    th, lh = ly.th, ly.lh
+    l, b, r, t = ly.box
     ax0 = (tpl.area[0] - fx0) * k + f.x
     ay0 = (tpl.area[1] - fy0) * k + f.y
     aw, ah = (tpl.area[2] - tpl.area[0]) * k, (tpl.area[3] - tpl.area[1]) * k
@@ -430,7 +521,7 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
     ref = msp.add_blockref(g.block, (ox - g.bounds[0], oy - g.bounds[1]), dxfattribs={"layer": "0"})
     ref.set_xdata(APP_ID, [(1000, "PART"), (1000, f.item.code)])
     # hình chiếu đứng
-    fy = oy + g.H + 4.0 * th
+    fy = oy + ly.front_y
     lt = {"layer": "0"}
     msp.add_lwpolyline([(ox, fy), (ox + g.W, fy), (ox + g.W, fy + g.T), (ox, fy + g.T)], close=True, dxfattribs=lt)
     dash = {"layer": "0", "linetype": "DASHED", "ltscale": max(th * 0.8, 0.1)}
@@ -453,12 +544,20 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
                        override=ov, dxfattribs=da).render()
     msp.add_linear_dim((ox + g.W + off, fy), (ox + g.W, fy), (ox + g.W, fy + g.T), angle=90, dimstyle="Standard",
                        override=ov, dxfattribs=da).render()
-    # danh sách layer (bên trái hình chiếu chính, căn phải, đỉnh ngang mép trên hình chiếu chính)
-    if g.layers:
-        mt = msp.add_mtext("\\P".join(n.replace("\\", "\\\\") for n in g.layers),
-                           dxfattribs={"layer": "0", "char_height": lh, "attachment_point": 3,
-                                       "insert": (ox - 2.0 * lh, oy + g.H, 0), "line_spacing_factor": 1.4})
-        mt.dxf.layer = "0"
+    # danh sách layer
+    def names_text(names):
+        return "\\P".join(n.replace("\\", "\\\\") for n in names)
+    if ly.mode == "left" and g.layers:        # bên trái hình chính, căn phải, đỉnh ngang mép trên hình chính
+        msp.add_mtext(names_text(g.layers), dxfattribs={
+            "layer": "0", "char_height": lh, "attachment_point": 3, "insert": (ox - 2.0 * lh, oy + g.H, 0),
+            "line_spacing_factor": 1.4})
+    elif ly.cols:                             # phía trên hình đứng, chia cột, căn trái theo hình chính
+        col_w = max(_text_w(n, lh) for n in g.layers) + 3.0 * lh
+        y_top = fy + g.T + 3.0 * lh + 1.7 * lh * max(len(c) for c in ly.cols)
+        for i, names in enumerate(ly.cols):
+            msp.add_mtext(names_text(names), dxfattribs={
+                "layer": "0", "char_height": lh, "attachment_point": 1, "insert": (ox + i * col_w, y_top, 0),
+                "line_spacing_factor": 1.4})
 
 
 # ------------------------------------------------------------------ đọc lại khung trong DXF gốc
