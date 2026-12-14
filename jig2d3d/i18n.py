@@ -344,7 +344,7 @@ ZH = {
     "Hướng Y phải vuông góc với hướng X.": "Y 方向必须与 X 方向垂直。",
     "Linh kiện 3D: bấm để chọn mặt, kéo để xoay": "3D 零件：点击选面，拖动旋转",
     "Hình 2D sẽ xuất ra DXF": "将导出到 DXF 的 2D 图形",
-    "Lấy nét:": "提取线条：", "Toàn bộ các nét": "全部线条",
+    "Lấy nét:": "提取线条：", "Toàn bộ các nét (cả nét khuất)": "全部线条（含隐藏线）",
     "Chỉ nét mặt trước (nhìn từ Z)": "仅正面线条（从 Z 向看）",
     "Chỉ nét mặt sau (vẫn theo hướng nhìn từ trên)": "仅背面线条（仍按俯视方向绘制）",
     "Chọn đủ X và Y để xem": "选好 X 和 Y 后显示",

@@ -8,7 +8,8 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.step_part import _silhouette, block_edges, orientation_code, orientation_matrix, read_step_planar
+from ..core.step_part import (_sharp_edges, _silhouette, block_curves, curve_segments, orient_shape, orientation_code,
+                              orientation_matrix, read_step_planar)
 from ..i18n import tr
 from . import theme
 from .asm_panel import make_plotter, poly_and_edges
@@ -16,7 +17,7 @@ from .viewbar import make_view_bar
 
 X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
 FACE_COLOR = (195, 200, 207)
-EDGE_MODES = (("all", "Toàn bộ các nét"), ("front", "Chỉ nét mặt trước (nhìn từ Z)"),
+EDGE_MODES = (("all", "Toàn bộ các nét (cả nét khuất)"), ("front", "Chỉ nét mặt trước (nhìn từ Z)"),
               ("back", "Chỉ nét mặt sau (vẫn theo hướng nhìn từ trên)"))
 
 
@@ -27,11 +28,11 @@ class Preview2D(QtWidgets.QWidget):
         super().__init__()
         self.edges: list = []
         self.size_text = ""
-        self.mode = "all"
+        self.mode = None
         self.setMinimumSize(320, 320)
 
-    def set_part(self, verts, tris):
-        """verts đã xoay theo hướng chọn; None = chưa chọn đủ."""
+    def set_part(self, verts, tris, shape=None):
+        """verts, shape đã xoay theo hướng chọn; None = chưa chọn đủ."""
         if verts is None:
             self.edges, self.size_text = [], ""
         else:
@@ -39,7 +40,12 @@ class Preview2D(QtWidgets.QWidget):
             v = verts - low
             outline = _silhouette(v, tris)                  # viền phôi + lỗ thủng luôn có trong DXF
             rings = [r for g in getattr(outline, "geoms", [outline]) for r in (g.exterior, *g.interiors)]
-            self.edges = block_edges(v, tris, self.mode) + [
+            if self.mode is None:       # xuất bản vẽ gia công: chỉ cần hình dáng để kiểm hướng
+                curves = [("L", p, q) for p, q in _sharp_edges(v, tris)]
+            else:                       # block 2D: các nét sẽ ghi vào DXF (chiếu nhanh, dời về cùng gốc với v)
+                curves = block_curves(shape, verts, tris, self.mode, fast=True)
+            shift = (0.0, 0.0) if self.mode is None else low[:2]
+            self.edges = [(np.subtract(p, shift), np.subtract(q, shift)) for p, q in curve_segments(curves)] + [
                 (p, q) for r in rings for p, q in zip(r.coords, r.coords[1:])]
             x, y, z = (f"{round(float(t), 2):g}" for t in v.max(axis=0))
             self.size_text = tr("{x} × {y} mm, cao {z} mm", x=x, y=y, z=z)
@@ -85,7 +91,7 @@ class OrientDialog(QtWidgets.QDialog):
                                name=os.path.basename(path)))
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1200, 750)
-        _, self.verts, self.tris, self.planar = read_step_planar(path)
+        self.shape, self.verts, self.tris, self.planar = read_step_planar(path)
         n = np.cross(self.verts[self.tris[:, 1]] - self.verts[self.tris[:, 0]],
                      self.verts[self.tris[:, 2]] - self.verts[self.tris[:, 0]])
         self.normals = n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
@@ -240,7 +246,12 @@ class OrientDialog(QtWidgets.QDialog):
                                                           reset_camera=False))
         if self.done_choosing:
             R = orientation_matrix(orientation_code(self.x, self.y))
-            self.preview.set_part(self.verts @ R.T, self.tris)
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+            try:
+                shape = None if self.preview.mode is None else orient_shape(self.shape, orientation_code(self.x, self.y))
+                self.preview.set_part(self.verts @ R.T, self.tris, shape)
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
         else:
             self.preview.set_part(None, None)
         self.step_lb.setText(tr(

@@ -134,7 +134,41 @@ def test_chon_net_mat_truoc_sau(tmp_path):
     for mode in ("all", "front", "back"):
         out = str(tmp_path / f"{mode}.dxf")
         make_block_dxf([path], out, edges=mode)
-        lines = next(b for b in ezdxf.readfile(out).blocks if b.name == "hai_mat").query("LINE")
-        xs = [(e.dxf.start.x + e.dxf.end.x) / 2 for e in lines]
+        circles = next(b for b in ezdxf.readfile(out).blocks if b.name == "hai_mat").query("CIRCLE")
+        xs = [e.dxf.center.x for e in circles]                  # miệng hốc là đường tròn thật
         seen[mode] = (any(4 < x < 16 for x in xs), any(26 < x < 34 for x in xs))
     assert seen == {"all": (True, True), "front": (True, False), "back": (False, True)}
+
+
+def test_block_lay_ca_net_goc_bo_va_duong_bao_mat_cong(tmp_path):
+    """Khối 40×30×10 bo tròn 1 cạnh đứng và 1 cạnh trên (R4), thêm trụ Ø8 nằm ngang trên đỉnh."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from jig2d3d.core.step import _fn
+
+    box = BRepPrimAPI_MakeBox(40, 30, 10).Shape()
+    fillet = BRepFilletAPI_MakeFillet(box)
+    ex = TopExp_Explorer(box, TopAbs_EDGE)
+    while ex.More():
+        fillet.Add(4, _fn(TopoDS, "Edge")(ex.Current()))      # bo mọi cạnh: toàn cạnh tiếp tuyến
+        ex.Next()
+    rod = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 15, 13), gp_Dir(1, 0, 0)), 4, 20).Shape()
+    path = str(tmp_path / "bo.step")
+    save_step(path, BRepAlgoAPI_Fuse(fillet.Shape(), rod).Shape(), "bo")
+
+    out = str(tmp_path / "khoi.dxf")
+    make_block_dxf([path], out, edges="front")
+    block = next(b for b in ezdxf.readfile(out).blocks if b.name == "bo")
+    net = [e for e in block.query("LINE") if e.dxf.layer == "STEP_NET"]
+    flat_x = {round(e.dxf.start.x, 1) for e in net if abs(e.dxf.start.x - e.dxf.end.x) < 1e-3}
+    rod_y = {round(e.dxf.start.y, 1) for e in net if abs(e.dxf.start.y - e.dxf.end.y) < 1e-3}
+    assert {4.0, 36.0} <= flat_x                     # đường ranh mặt phẳng – mặt bo
+    assert {11.0, 19.0} <= rod_y                     # đường bao 2 bên của trụ nằm ngang
+    assert any(e.dxf.layer == "STEP_NET" for e in block.query("ARC"))      # cung góc bo là cung thật
+    keys = [(tuple(np.round(e.dxf.start, 3)), tuple(np.round(e.dxf.end, 3))) for e in net]
+    assert len(keys) == len(set(keys))
