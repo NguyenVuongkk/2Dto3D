@@ -18,6 +18,7 @@ from ..core.part_colors import PART_COLORS, part_rgb
 from ..core.solid import PART_DENSITY
 from ..i18n import tr
 from . import busy, theme
+from .icons import load_icon
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
@@ -602,6 +603,18 @@ def ask_export_views(parent, asm: Assembly):
         "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.", fn=path))
 
 
+def _big_buttons(*buttons):
+    """Các nút xuất chính: icon màu, chữ to, rộng bằng nhau cho thẳng cột."""
+    for b, icon, color in buttons:
+        b.setIcon(load_icon(icon, color, 28))
+        b.setIconSize(QtCore.QSize(28, 28))
+        b.setStyleSheet("min-height: 46px; padding: 0 16px; font-size: 16px; font-weight: 600;")
+        b.setCursor(QtCore.Qt.PointingHandCursor)
+    width = max(b.sizeHint().width() for b, _, _ in buttons)
+    for b, _, _ in buttons:
+        b.setMinimumWidth(width)
+
+
 def size_text(asm: Assembly) -> str:
     x, y, z = (f"{round(v, 2):g}" for v in asm.only_shown().size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
@@ -676,6 +689,8 @@ class AssemblyView(QtWidgets.QWidget):
         row4.addWidget(b_prev)
         for b in (b_set, b_frames, b_prev):
             b.setEnabled(bool(asm.parts))
+        _big_buttons((views, "frontview", "#6ea8fe"), (pdf, "pdf", "#ff8a80"),
+                     (b_frames, "sheetframe", "#7ee2a8"), (b_prev, "printview", "#ffd479"))
         for r in (row1, row2, row3, row4):
             bar.addLayout(r)
         v.addLayout(bar)
