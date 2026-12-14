@@ -172,3 +172,50 @@ def test_block_lay_ca_net_goc_bo_va_duong_bao_mat_cong(tmp_path):
     assert any(e.dxf.layer == "STEP_NET" for e in block.query("ARC"))      # cung góc bo là cung thật
     keys = [(tuple(np.round(e.dxf.start, 3)), tuple(np.round(e.dxf.end, 3))) for e in net]
     assert len(keys) == len(set(keys))
+
+
+def test_chon_huong_oc_bang_mot_mat_dau(tmp_path, monkeypatch):
+    """Ốc đầu lục giác nằm ngang: không có 2 mặt bên vuông góc -> bấm mặt đầu rồi chọn hướng lên / xuống."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from PySide6 import QtWidgets
+    from jig2d3d.ui import orient_dialog
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Plotter(QtWidgets.QWidget):               # không mở khung VTK thật khi test
+        def __init__(self):
+            super().__init__()
+            self.interactor = QtWidgets.QWidget()
+            self.camera = self
+            self.render = self.close_all = lambda *a, **k: None
+
+        def add_mesh(self, *a, **k):
+            return object()
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    monkeypatch.setattr(orient_dialog, "make_plotter", lambda *a: (Plotter(), None))
+    monkeypatch.setattr(orient_dialog, "make_view_bar", lambda *a, **k: QtWidgets.QWidget())
+    axis = gp_Dir(1, 0, 0)                          # thân ốc nằm dọc trục X của file, đầu ốc ở phía -X
+    head = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), axis), 5, 4).Shape()
+    body = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(4, 0, 0), axis), 2.5, 20).Shape()
+    path = str(tmp_path / "oc.step")
+    save_step(path, BRepAlgoAPI_Fuse(head, body).Shape(), "oc")
+
+    dlg = orient_dialog.OrientDialog(None, path, edge_mode="front")
+    assert not dlg.up_btn.isEnabled()
+    dlg.pick_cell(int(np.flatnonzero(dlg.planar & (dlg.normals[:, 0] < -0.99))[0]))     # mặt đầu ốc
+    assert dlg.up_btn.isEnabled()
+    for up, z in ((True, (-1, 0, 0)), (False, (1, 0, 0))):
+        dlg.set_vertical(up)
+        assert np.allclose(np.cross(dlg.x, dlg.y), z)
+        dlg.rotate_90()
+        assert np.allclose(np.cross(dlg.x, dlg.y), z)          # xoay quanh Z, không lật
+    dlg.set_vertical(True)
+    dlg.accept()
+    assert np.isclose(load_step_part(path, dlg.code).height, 24, atol=0.05)
+    app.processEvents()

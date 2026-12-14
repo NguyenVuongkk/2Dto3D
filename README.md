@@ -84,7 +84,9 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
 
 1. Bấm **Nhập 3D → block 2D**, chọn một hoặc nhiều file `.step`/`.stp`.
    Với từng file, cửa sổ **chọn hướng** hiện ra: bấm vào mặt quay sang phải (hướng **X**), rồi mặt quay ra sau (hướng
-   **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y và **Giữ hướng gốc**.
+   **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y, **Xoay 90°** và **Giữ hướng gốc**.
+   Linh kiện tròn (ốc, chốt, bạc…) không có hai mặt bên vuông góc: bấm một mặt phẳng ở đầu (vd mặt trên đầu ốc) rồi bấm
+   **⬆ Mặt đó hướng LÊN** hoặc **⬇ Mặt đó hướng XUỐNG** – X, Y tự tính, muốn xoay hình chiếu thì dùng **Xoay 90°**.
    Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
    `..._khoi.dxf`.
    Ô **Lấy nét** dưới hình 2D: **Toàn bộ các nét (cả nét khuất)** (mặc định), **Chỉ nét mặt trước** (những nét nhìn thấy từ phía Z) hoặc

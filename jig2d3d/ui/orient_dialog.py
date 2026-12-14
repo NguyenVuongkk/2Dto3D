@@ -1,4 +1,6 @@
-"""Chọn hướng linh kiện 3D trước khi xuất block 2D: bấm mặt hướng X, bấm mặt hướng Y, Z tự tính."""
+"""Chọn hướng linh kiện 3D trước khi xuất block 2D: bấm mặt hướng X, bấm mặt hướng Y, Z tự tính.
+
+Linh kiện tròn (ốc, chốt) không có 2 mặt bên vuông góc: bấm 1 mặt đầu rồi chọn mặt đó hướng lên / xuống."""
 from __future__ import annotations
 
 import json
@@ -16,6 +18,7 @@ from .asm_panel import make_plotter, poly_and_edges
 from .viewbar import make_view_bar
 
 X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
+PICK_COLOR = "#e8b64c"
 FACE_COLOR = (195, 200, 207)
 EDGE_MODES = (("all", "Toàn bộ các nét (cả nét khuất)"), ("front", "Chỉ nét mặt trước (nhìn từ Z)"),
               ("back", "Chỉ nét mặt sau (vẫn theo hướng nhìn từ trên)"))
@@ -96,7 +99,8 @@ class OrientDialog(QtWidgets.QDialog):
                      self.verts[self.tris[:, 2]] - self.verts[self.tris[:, 0]])
         self.normals = n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
         self.x = self.y = None              # hướng đã chọn (vector đơn vị trong toạ độ file)
-        self.x_cells = self.y_cells = None  # các tam giác của mặt đã bấm
+        self.x_cells = self.y_cells = self.z_cells = None  # các tam giác của mặt đã chọn làm X / Y / Z
+        self.picked = None                  # (pháp tuyến, tam giác) của mặt phẳng bấm gần nhất
         self.code = ""
         self.center = (self.verts.min(axis=0) + self.verts.max(axis=0)) / 2
         self.reach = float(np.linalg.norm(np.ptp(self.verts, axis=0))) * 0.6
@@ -115,6 +119,16 @@ class OrientDialog(QtWidgets.QDialog):
         left.addWidget(make_view_bar(self.plotter, zoom=0.75))
         left.addWidget(self.plotter.interactor, 1)
         left.addWidget(QtWidgets.QLabel(tr("Linh kiện 3D: bấm để chọn mặt, kéo để xoay")))
+        vertical = QtWidgets.QHBoxLayout()
+        vertical.addWidget(QtWidgets.QLabel(tr("Ốc, chốt, trụ tròn: bấm mặt đầu rồi chọn")))
+        self.up_btn = QtWidgets.QPushButton(tr("⬆ Mặt đó hướng LÊN"))
+        self.down_btn = QtWidgets.QPushButton(tr("⬇ Mặt đó hướng XUỐNG"))
+        for b, up in ((self.up_btn, True), (self.down_btn, False)):
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, up=up: self.set_vertical(up))
+            vertical.addWidget(b)
+        vertical.addStretch(1)
+        left.addLayout(vertical)
         views.addLayout(left, 3)
         right = QtWidgets.QVBoxLayout()
         self.preview = Preview2D()
@@ -150,7 +164,7 @@ class OrientDialog(QtWidgets.QDialog):
 
         row = QtWidgets.QHBoxLayout()
         for text, slot in (("Đảo chiều X", self.flip_x), ("Đảo chiều Y", self.flip_y),
-                           ("Chọn lại", self.clear), ("Giữ hướng gốc của file", self.keep_file_axes)):
+                           ("Xoay 90°", self.rotate_90), ("Chọn lại", self.clear), ("Giữ hướng gốc của file", self.keep_file_axes)):
             b = QtWidgets.QPushButton(tr(text))
             b.setAutoDefault(False)
             b.clicked.connect(slot)
@@ -188,17 +202,40 @@ class OrientDialog(QtWidgets.QDialog):
         n = self.normals[cell]
         offset = (self.verts[self.tris[:, 0]] - self.verts[self.tris[cell, 0]]) @ n
         face = self.planar & (self.normals @ n > 0.9999) & (np.abs(offset) < 0.02)
+        self.picked = (n, face)
         if self.x is None:
             self.x, self.x_cells = n, face
         elif self.y is None:
             if abs(float(self.x @ n)) > 0.1:             # lệch quá ~6° so với vuông góc
                 self.err_lb.setText(tr("Mặt Y phải vuông góc với mặt X. Chọn mặt khác."))
-                return
-            y = n - self.x * float(self.x @ n)
-            self.y, self.y_cells = y / np.linalg.norm(y), face
-        else:
-            return
+            else:
+                y = n - self.x * float(self.x @ n)
+                self.y, self.y_cells = y / np.linalg.norm(y), face
         self.refresh()
+
+    def set_vertical(self, up: bool):
+        """Mặt vừa bấm quay lên (+Z) hoặc xuống (−Z); X lấy theo trục X của file (không được thì trục Y)."""
+        if self.picked is None:
+            return
+        n, face = self.picked
+        z = n if up else -n
+        for axis in np.eye(3)[:2]:
+            x = axis - z * float(axis @ z)
+            if np.linalg.norm(x) > 0.5:
+                break
+        self.x = x / np.linalg.norm(x)
+        self.y = np.cross(z, self.x)
+        self.x_cells = self.y_cells = None
+        self.z_cells = face
+        self.err_lb.clear()
+        self.refresh()
+
+    def rotate_90(self):
+        """Xoay hình chiếu 90° ngược kim đồng hồ quanh trục đứng Z."""
+        if self.done_choosing:
+            self.x, self.y = -self.y, self.x
+            self.x_cells = self.y_cells = None
+            self.refresh()
 
     def flip_x(self):
         if self.x is not None:
@@ -211,13 +248,13 @@ class OrientDialog(QtWidgets.QDialog):
             self.refresh()
 
     def clear(self):
-        self.x = self.y = self.x_cells = self.y_cells = None
+        self.x = self.y = self.x_cells = self.y_cells = self.z_cells = self.picked = None
         self.err_lb.clear()
         self.refresh()
 
     def keep_file_axes(self):
         self.x, self.y = np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
-        self.x_cells = self.y_cells = None
+        self.x_cells = self.y_cells = self.z_cells = self.picked = None
         self.err_lb.clear()
         self.refresh()
 
@@ -228,7 +265,9 @@ class OrientDialog(QtWidgets.QDialog):
     def refresh(self):
         import pyvista as pv
         rgb = np.tile(np.array(FACE_COLOR, np.uint8), (len(self.tris), 1))
-        for cells, color in ((self.x_cells, X_COLOR), (self.y_cells, Y_COLOR)):
+        picked = None if self.picked is None else self.picked[1]
+        for cells, color in ((picked, PICK_COLOR), (self.x_cells, X_COLOR), (self.y_cells, Y_COLOR),
+                             (self.z_cells, Z_COLOR)):
             if cells is not None:
                 rgb[cells] = QtGui.QColor(color).getRgb()[:3]
         self.mesh.cell_data["rgb"] = rgb
@@ -259,6 +298,8 @@ class OrientDialog(QtWidgets.QDialog):
             "Bước 2/2: bấm vào mặt quay ra SAU, tức phía trên bản vẽ (hướng Y)." if self.y is None else
             "Xong. Mặt trên (Z) đã tự tính. Nhấn Enter để dùng hướng này."))
         self.ok.setEnabled(self.done_choosing)
+        self.up_btn.setEnabled(self.picked is not None)
+        self.down_btn.setEnabled(self.picked is not None)
         self.plotter.render()
 
     # --- chuột / phím trên khung 3D

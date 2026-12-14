@@ -284,7 +284,7 @@ def _project(shape, mode: str, fast: bool = False) -> list:
         algo.Hide()
         result = HLRBRep_HLRToShape(algo)
 
-    kinds = ["VCompound", "Rg1LineVCompound", "RgNLineVCompound", "OutLineVCompound"]
+    kinds = ["VCompound", "Rg1LineVCompound", "OutLineVCompound"]       # không lấy RgN: đường nối (seam) mặt tròn
     if mode == "all":                      # thêm cả nét khuất
         kinds += [k.replace("VCompound", "HCompound") for k in kinds]
     out = []
