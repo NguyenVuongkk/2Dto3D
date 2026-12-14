@@ -169,7 +169,8 @@ def test_block_lay_ca_net_goc_bo_va_duong_bao_mat_cong(tmp_path):
     rod_y = {round(e.dxf.start.y, 1) for e in net if abs(e.dxf.start.y - e.dxf.end.y) < 1e-3}
     assert {4.0, 36.0} <= flat_x                     # đường ranh mặt phẳng – mặt bo
     assert {11.0, 19.0} <= rod_y                     # đường bao 2 bên của trụ nằm ngang
-    assert any(e.dxf.layer == "STEP_NET" for e in block.query("ARC"))      # cung góc bo là cung thật
+    (outline,) = block.query("LWPOLYLINE[layer!='STEP_NET']")
+    assert any(b for _, _, b in outline.get_points("xyb"))                 # cung góc bo trên viền là cung thật
     keys = [(tuple(np.round(e.dxf.start, 3)), tuple(np.round(e.dxf.end, 3))) for e in net]
     assert len(keys) == len(set(keys))
 
@@ -219,3 +220,66 @@ def test_chon_huong_oc_bang_mot_mat_dau(tmp_path, monkeypatch):
     dlg.accept()
     assert np.isclose(load_step_part(path, dlg.code).height, 24, atol=0.05)
     app.processEvents()
+
+
+def test_vien_va_lo_la_cung_tron_that(tmp_path):
+    """Tấm 40×30×10 bo 4 góc đứng R5, lỗ thông Ø8; thêm trụ Ø20: viền / lỗ là cung thật, không có nét đè lên."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from jig2d3d.core.step import _fn
+    from OCP.BRep import BRep_Tool
+    from OCP.TopExp import TopExp
+
+    def axis(x, y):
+        return gp_Ax2(gp_Pnt(x, y, 0), gp_Dir(0, 0, 1))
+
+    box = BRepPrimAPI_MakeBox(40, 30, 10).Shape()
+    fillet = BRepFilletAPI_MakeFillet(box)
+    ex = TopExp_Explorer(box, TopAbs_EDGE)
+    while ex.More():
+        edge = _fn(TopoDS, "Edge")(ex.Current())
+        a, b = (_fn(BRep_Tool, "Pnt")(_fn(TopExp, f)(edge)) for f in ("FirstVertex", "LastVertex"))
+        if abs(a.Z() - b.Z()) > 1:                      # chỉ cạnh đứng
+            fillet.Add(5, edge)
+        ex.Next()
+    plate = BRepAlgoAPI_Cut(fillet.Shape(), BRepPrimAPI_MakeCylinder(axis(12, 15), 4, 10).Shape()).Shape()
+    paths = [str(tmp_path / "tam.step"), str(tmp_path / "tru.step")]
+    save_step(paths[0], plate, "tam")
+    save_step(paths[1], BRepPrimAPI_MakeCylinder(axis(0, 0), 10, 6).Shape(), "tru")
+    out = str(tmp_path / "khoi.dxf")
+    make_block_dxf(paths, out)
+    blocks = ezdxf.readfile(out).blocks
+
+    tam = list(blocks.get("tam"))
+    hole = [e for e in tam if e.dxftype() == "CIRCLE"]
+    assert [(e.dxf.layer, round(e.dxf.radius, 3)) for e in hole] == [("THR", 4.0)]
+    assert np.allclose(hole[0].dxf.center, (12, 15, 0), atol=1e-3)
+    (outline,) = [e for e in tam if e.dxftype() == "LWPOLYLINE"]
+    bulges = [b for _, _, b in outline.get_points("xyb") if abs(b) > 1e-9]
+    assert len(outline) == 8 and np.allclose(np.abs(bulges), math.tan(math.pi / 8), atol=1e-3)
+    assert not [e for e in tam if e.dxf.layer == "STEP_NET"]        # khối đùn thẳng: mọi nét đều trùng viền / lỗ
+
+    (tru,) = list(blocks.get("tru"))
+    assert tru.dxftype() == "CIRCLE" and math.isclose(tru.dxf.radius, 10, abs_tol=1e-3)
+    assert tru.has_xdata("JIG2D3D")
+
+    a = build_assembly_of(tmp_path, out, "tam")
+    assert np.allclose(a.plate.bounds, (50, 60, 90, 90), atol=0.05)
+
+
+def build_assembly_of(tmp_path, block_dxf, name):
+    doc = ezdxf.readfile(block_dxf)
+    msp = doc.modelspace()
+    msp.delete_all_entities()
+    msp.add_lwpolyline([(-50, -50), (250, -50), (250, 250), (-50, 250)], close=True,
+                       dxfattribs={"layer": "lapghep"})
+    msp.add_blockref(name, (50, 60))
+    path = tmp_path / "lap2.dxf"
+    doc.saveas(path)
+    asm = build_assembly(JigModel(str(path)))
+    return {p.block: p for p in asm.parts}[name]

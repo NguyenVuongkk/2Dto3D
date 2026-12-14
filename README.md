@@ -93,7 +93,8 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
    **Chỉ nét mặt sau** (nét nhìn thấy từ phía đáy, vẫn vẽ theo hướng nhìn từ trên, không lật, để khớp vị trí). Viền
    ngoài và lỗ thủng luôn có. Phần mềm nhớ lựa chọn lần trước.
    Nét được chiếu từ chính mặt và cạnh của khối (như lệnh tạo hình chiếu trong CAD): gồm cả đường ranh ở góc bo / mặt
-   lượn, đường bao mặt cong; cung tròn giữ là cung thật. File lớn (hàng nghìn mặt) xuất mất vài chục giây.
+   lượn, đường bao mặt cong; cung tròn giữ là cung thật (cả viền ngoài và lỗ thủng, nên bắt được tâm lỗ; không có nét
+   trong vẽ đè lên viền). File lớn (hàng nghìn mặt) xuất mất vài chục giây.
 2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
    tên (vd thêm `_Duoi1_-5`) hoặc chọn vị trí lắp ngay trong phần mềm.
 3. Dời / xoay / lật block trong CAD thì linh kiện 3D dời theo. Khối 3D lấy **đúng từ file STEP gốc**; hình 2D chỉ để

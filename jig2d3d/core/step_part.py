@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import ezdxf
 import numpy as np
+import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -198,8 +199,6 @@ def block_edges(verts, tris, mode: str = "all") -> list[tuple]:
     'back' = chỉ nét thấy từ mặt sau. Nét mặt sau vẫn vẽ theo hướng nhìn từ trên (không lật) để khớp vị trí."""
     if mode == "all":
         return _sharp_edges(verts, tris)
-    import shapely
-
     v = verts * (1.0, 1.0, -1.0 if mode == "back" else 1.0)      # mặt đang xét luôn là phía +Z
     ends = v[np.array(_sharp_pairs(verts, tris))]                 # (cạnh, 2 đầu, xyz)
     length = np.linalg.norm(ends[:, 1, :2] - ends[:, 0, :2], axis=1)
@@ -420,6 +419,93 @@ def curve_segments(curves: list) -> list[tuple]:
     return out
 
 
+def _arc_ring(coords, circles: list):
+    """Vòng viền (đa giác chia từ lưới) -> nét thật: ('C', tâm, r) nếu trọn 1 đường tròn, không thì ('R', [(x, y,
+    bulge)]) – đa tuyến kín có cung. circles: các (tâm, r) lấy từ nét chiếu của khối."""
+    pts = np.array(coords, float)[:-1, :2]
+    n = len(pts)
+
+    def fit(p, q):
+        """Đường tròn mà đoạn p-q là 1 dây cung chia lưới của nó; không có -> None."""
+        best, err = None, math.inf
+        for k, (c, r) in enumerate(circles):
+            u, v = p - c, q - c
+            off = [float(np.linalg.norm(w)) - r for w in (u, v)]     # điểm trên dây cung nằm hơi trong đường tròn
+            turn = abs(math.atan2(u[0] * v[1] - u[1] * v[0], u @ v))
+            if (min(off) >= -MESH_TOL - 0.01 and max(off) <= 0.01 and turn <= 0.75
+                    and r * (1 - math.cos(turn / 2)) <= MESH_TOL + 0.02 and max(map(abs, off)) < err):
+                best, err = k, max(map(abs, off))
+        return best
+
+    ids = [fit(pts[i], pts[(i + 1) % n]) for i in range(n)]          # đường tròn của từng cạnh
+    start = next((i for i in range(n) if ids[i] != ids[i - 1]), None)
+    if start is None:
+        if ids[0] is not None:
+            return ("C", *circles[ids[0]])
+        start = 0
+
+    def onto(p, k):
+        c, r = circles[k]
+        return c + (p - c) * (r / np.linalg.norm(p - c))
+
+    out, i = [], 0
+    while i < n:
+        a = (start + i) % n
+        k = ids[a]
+        if k is None:
+            prev = ids[a - 1]
+            p = pts[a] if prev is None else onto(pts[a], prev)         # đầu đoạn thẳng = cuối cung trước
+            out.append((float(p[0]), float(p[1]), 0.0))
+            i += 1
+            continue
+        c, sweep = circles[k][0], 0.0
+        while i < n and ids[(start + i) % n] == k:
+            u, v = pts[(start + i) % n] - c, pts[(start + i + 1) % n] - c
+            sweep += math.atan2(u[0] * v[1] - u[1] * v[0], u @ v)
+            i += 1
+        p = onto(pts[a], k)
+        out.append((float(p[0]), float(p[1]), math.tan(sweep / 4)))
+    return ("R", out)
+
+
+def _ring_line(ring):
+    """Đường gấp khúc bám sát vòng viền (cung chia mịn) để so nét trùng."""
+    if ring[0] == "C":
+        return shapely.LinearRing(_curve_points(ring))
+    out, verts = [], ring[1]
+    for (x, y, bulge), (x2, y2, _) in zip(verts, verts[1:] + verts[:1]):
+        p, q = np.array((x, y)), np.array((x2, y2))
+        out.append(p)
+        if abs(bulge) > 1e-9:
+            d = q - p
+            c = (p + q) / 2 + np.array((-d[1], d[0])) * (1 - bulge * bulge) / (4 * bulge)
+            a0, sweep = math.atan2(p[1] - c[1], p[0] - c[0]), 4 * math.atan(bulge)
+            r = np.linalg.norm(p - c)
+            out += [c + r * np.array((math.cos(a), math.sin(a)))
+                    for a in a0 + sweep * np.arange(1, 90) / 90]
+    return shapely.LinearRing(out)
+
+
+def _curve_points(cur) -> np.ndarray:
+    """Các điểm nằm đúng trên 1 nét của block_curves."""
+    if cur[0] in "CA":
+        a0, sweep = (0.0, 2 * math.pi) if cur[0] == "C" else (cur[3], cur[4])
+        a = a0 + sweep * np.linspace(0, 1, max(9, int(sweep / math.radians(2)) + 1))
+        return np.asarray(cur[1]) + cur[2] * np.column_stack((np.cos(a), np.sin(a)))
+    pts = np.array(cur[1:] if cur[0] == "L" else cur[1], float)
+    t = np.linspace(0, 1, 9)[:, None]
+    return np.vstack([p + (q - p) * t for p, q in zip(pts, pts[1:])])
+
+
+def _add_outline(blk, ring, layer: str):
+    """Ghi vòng viền của _arc_ring vào block."""
+    if ring[0] == "C":
+        return blk.add_circle(tuple(round(float(v), 4) for v in ring[1]), round(float(ring[2]), 4),
+                              dxfattribs={"layer": layer})
+    return blk.add_lwpolyline([(round(x, 4), round(y, 4), round(b, 6)) for x, y, b in ring[1]], format="xyb",
+                              close=True, dxfattribs={"layer": layer})
+
+
 def _add_curve(blk, cur):
     attr = {"layer": EDGE_LAYER}
     R = lambda p: tuple(round(float(v), 4) for v in p)  # noqa: E731
@@ -454,15 +540,26 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
             doc.layers.new(layer, dxfattribs={"color": 7})
         blk = doc.blocks.new(name)
         polys = sorted(getattr(part.outline, "geoms", [part.outline]), key=lambda g: -g.area)
+        curves = block_curves(part.shape, part.verts, part.tris, mode)
+        circles = list({(round(float(c[1][0]), 3), round(float(c[1][1]), 3), round(float(c[2]), 3)):
+                        (np.array(c[1], float), float(c[2])) for c in curves if c[0] in "CA"}.values())
+        drawn = []
         for k, poly in enumerate(polys):
-            line = blk.add_lwpolyline(list(poly.exterior.coords)[:-1], close=True,
-                                      dxfattribs={"layer": layer if k == 0 else EDGE_LAYER})
+            ring = _arc_ring(poly.exterior.coords, circles)
+            line = _add_outline(blk, ring, layer if k == 0 else EDGE_LAYER)
+            drawn.append(_ring_line(ring))
             if k == 0:
                 line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, code)])
                 for hole in poly.interiors:
-                    blk.add_lwpolyline(list(hole.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
-        for cur in block_curves(part.shape, part.verts, part.tris, mode):
-            _add_curve(blk, cur)
+                    ring = _arc_ring(hole.coords, circles)
+                    _add_outline(blk, ring, "THR")
+                    drawn.append(_ring_line(ring))
+        outlines = shapely.MultiLineString(drawn)
+        shapely.prepare(outlines)
+        for cur in curves:                         # nét đè đúng lên viền / lỗ thì không ghi lần nữa
+            tol = MESH_TOL + 0.01 if cur[0] == "P" else 0.02
+            if not shapely.dwithin(outlines, shapely.points(_curve_points(cur)), tol).all():
+                _add_curve(blk, cur)
         doc.modelspace().add_blockref(name, (x, 0))
         x += float(part.verts[:, 0].max()) + 20
     doc.saveas(out_path)
