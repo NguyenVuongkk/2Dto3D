@@ -879,6 +879,7 @@ class JigModel:
             bcum.append((d, acc))
         thr_u = unary_union(thr) if thr else None
         found = []   # [(bề rộng, polygon)]
+        seen: set[bytes] = set()     # nhiều độ cao cho ra đúng mảnh thành cũ: xét 1 lần (đo bề rộng rất tốn)
         for h0, h1 in zip(hs, hs[1:]):
             if h1 - h0 < 1e-3:
                 continue
@@ -894,6 +895,13 @@ class JigModel:
             for p in _polys(mat.difference(opened.buffer(1e-4))):
                 if p.area < 0.5 * w * w:
                     continue
+                # đường tròn nội tiếp lớn nhất có bán kính >= diện tích / chu vi: mảnh chắc chắn đủ dày thì bỏ
+                if 2 * p.area / p.length >= w + 0.05:
+                    continue
+                key = p.wkb
+                if key in seen:
+                    continue
+                seen.add(key)
                 try:
                     from shapely import maximum_inscribed_circle
                     width = 2 * maximum_inscribed_circle(p, 0.02).length

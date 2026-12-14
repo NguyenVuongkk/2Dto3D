@@ -14,7 +14,7 @@ from ..i18n import LANGS, Bind, tr
 from ..core.materials import COLOR_MAP as MATERIALS
 from ..core.naming_config import get_load_warning
 from ..core.rules import KINDS, LayerRule, fmt, is_gerber_layer
-from . import lazy, theme
+from . import busy, lazy, theme
 from .contrast import aci_rgb
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .icons import load_icon
@@ -155,6 +155,8 @@ COPYRIGHT = "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lư
 KIND_KEYS = list(KINDS)
 EDIT_KINDS = [k for k in KIND_KEYS if k not in ("LAPGHEP", "XUAT")]
 MAX_RECENT = 10
+HOVER_DELAY_MS = 60        # lướt chuột qua bảng layer không tô sáng từng dòng đi qua
+WALL_DELAY_MS = 400        # đợi người dùng gõ / bấm xong ngưỡng rồi mới kiểm tra lại
 COL_ON, COL_COLOR, COL_NAME, COL_KIND, COL_VAL, COL_INFO, COL_N = range(7)
 HEAD = ["Hiện", "Màu", "Layer", "Loại", "Giá trị", "Ý nghĩa", "Nét"]
 LOG = logging.getLogger("jig2d3d")
@@ -284,6 +286,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solid = None
         self._status3d = None
         self._filling = False
+        self._working = 0                # đang đọc / phân tích bản vẽ ở luồng nền
+        self._wall_timer = QtCore.QTimer(self)
+        self._wall_timer.setSingleShot(True)
+        self._wall_timer.setInterval(WALL_DELAY_MS)
+        self._wall_timer.timeout.connect(self._apply_walls)
 
         # ---------------- thanh công cụ (2 hàng gọn để không tràn màn hình 1366px)
         i18n.set_lang(self.settings.value("lang", "vi"))
@@ -448,7 +455,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # rê chuột / chọn dòng layer -> nét layer đó dày + sáng trên bản vẽ 2D, layer khác mờ
         self.table.setMouseTracking(True)
         self.table.viewport().setMouseTracking(True)
-        self.table.cellEntered.connect(lambda r, _c: self.view2d.set_highlight(self._layer_of_row(r)))
+        self._hover_row = -1
+        self._hover_timer = QtCore.QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(HOVER_DELAY_MS)
+        self._hover_timer.timeout.connect(lambda: self.view2d.set_highlight(self._layer_of_row(self._hover_row)))
+        self.table.cellEntered.connect(self._hover)
         self.table.itemSelectionChanged.connect(self._sync_highlight)
         self.table.viewport().installEventFilter(self)
         QtGui.QShortcut(QtGui.QKeySequence("Esc"), self.table, self.table.clearSelection,
@@ -550,8 +562,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._view3d is not None:       # chưa tạo khung 3D thì không có gì để xoá
             self._view3d.clear()
 
+    def _hover(self, row: int, _col: int = 0):
+        self._hover_row = row
+        self._hover_timer.start()
+
     def _sync_highlight(self):
         """Nét nổi bật theo dòng đang chọn (không chọn dòng nào -> bình thường)."""
+        self._hover_timer.stop()
         sm = self.table.selectionModel()
         rows = sm.selectedRows() if sm else []
         self.view2d.set_highlight(self._layer_of_row(rows[0].row()) if rows else None)
@@ -593,7 +610,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 n = self._layer_of_row(r)
                 if n is not None:
                     vis[n] = self.table.item(r, COL_ON).checkState()
-            self.model.reparse_rules()
+            self._run_busy(tr("Đang kiểm tra lại bản vẽ..."), self.model.reparse_rules)
             self.solid = None
             self._status3d = None
             self._clear_3d()
@@ -712,6 +729,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh()
         else:
             self.statusBar().showMessage(tr("Mở file DXF để bắt đầu (Ctrl+O hoặc kéo thả)."))
+        if self.model is not None and self.solid is None:
+            self.statusBar().showMessage(tr("Đã mở bản vẽ. Bấm XUẤT 3D (F6) để dựng mô hình."))
         if self.model is not None and self.solid is not None and getattr(self, "_status3d", None) is not None:
             self.statusBar().showMessage(          # dòng "Đã dựng 3D" đổi ngôn ngữ theo
                 tr("Đã dựng 3D: {n} tam giác. Click lên mô hình để xem độ sâu.", n=self._status3d))
@@ -806,7 +825,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def dropEvent(self, ev):
         for u in ev.mimeData().urls():
             if u.toLocalFile().lower().endswith(".dxf"):
-                self.open_file(u.toLocalFile())
+                # trả lời phần mềm kéo thả trước rồi mới đọc file, kẻo cửa sổ nguồn bị treo theo
+                QtCore.QTimer.singleShot(0, lambda fn=u.toLocalFile(): self.open_file(fn))
                 break
 
     def open_dialog(self):
@@ -830,12 +850,33 @@ class MainWindow(QtWidgets.QMainWindow):
             self.make_3d(confirm=False)      # lỗi bản vẽ đã hiện ở danh sách, không hỏi thêm
 
     def _busy(self) -> bool:
-        """Đang dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
+        """Đang đọc bản vẽ / dựng 3D / xuất STEP ở luồng nền -> không cho đổi file."""
+        if self._working:
+            return True
         if (self._step_job is not None or getattr(self, "_solid_job", None) is not None
                 or getattr(self, "_batch_busy", False)):
             self.statusBar().showMessage(tr("Đang dựng 3D / xuất STEP, chờ xong rồi thử lại."))
             return True
         return False
+
+    def _run_busy(self, text, fn):
+        """Chạy `fn` (không đụng tới giao diện) ở luồng nền, xem ui/busy.py."""
+        self._working += 1
+        try:
+            return busy.run(self, text, fn)
+        finally:
+            self._working -= 1
+
+    def _read_drawing(self, fn, overrides=None):
+        """Đọc + phân tích DXF ở luồng nền với ngưỡng đang đặt. -> (model, select_parts)."""
+        opts = dict(min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
+                    min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
+                    overrides=overrides)
+
+        def read():
+            m = JigModel(fn, **opts)
+            return m, select_parts(m)
+        return self._run_busy(tr("Đang đọc bản vẽ..."), read)
 
     def reset(self):
         """Nút Làm mới: về trạng thái như khi vừa mở phần mềm."""
@@ -849,6 +890,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clear_state(self):
         """Xoá sạch file đang mở (bảng layer, cảnh báo, 2D, 3D) -> như lúc vừa khởi động."""
         self._watch_file(None)
+        self._wall_timer.stop()
         self._revealed = set()
         self.model = None
         self.solid = None
@@ -880,17 +922,15 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         multi = None
         try:
-            with lazy.no_gc():
-                m = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
-                             min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
-                             overrides=overrides)
+            m, sel = self._read_drawing(fn, overrides)
             self._add_recent(fn)
-            sel = select_parts(m)
             if m.export_marked or len(sel.parts) > 1 or m.asm_inserts:
                 multi = (m, sel)      # nhiều linh kiện / có khung xuất: hỏi xuất hàng loạt, không nạp bản vẽ 2D
                 raise _MultiPart
             self.model = m
             self.solid = None
+            self.statusBar().showMessage(tr("Đang vẽ bản vẽ..."))
+            self.statusBar().repaint()
             with lazy.no_gc():
                 self.view2d.load(m.doc)
             self._clear_3d()
@@ -901,6 +941,7 @@ class MainWindow(QtWidgets.QMainWindow):
             for a in (self.act_reload, self.act_3d, self.act_step):
                 a.setEnabled(True)
             self.setWindowTitle(f"{APP} — {os.path.basename(fn)}")
+            self.statusBar().showMessage(get_load_warning() or tr("Đã mở bản vẽ. Bấm XUẤT 3D (F6) để dựng mô hình."))
         except _MultiPart:
             pass
         except Exception as e:
@@ -1029,10 +1070,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._clear_state()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            base = JigModel(fn, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
-                            min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value())
+            base, sel = self._read_drawing(fn)
             self._add_recent(fn)
-            sel = select_parts(base)
         except Exception as e:
             LOG.exception("Lỗi mở file hàng loạt: %s", fn)
             traceback.print_exc()
@@ -1057,11 +1096,7 @@ class MainWindow(QtWidgets.QMainWindow):
         job.wait()
 
     def _progress(self, text, n):
-        dlg = QtWidgets.QProgressDialog(text, None, 0, n, self)
-        dlg.setWindowTitle(APP)
-        dlg.setWindowModality(QtCore.Qt.WindowModal)
-        dlg.setMinimumDuration(0)
-        dlg.setValue(0)
+        dlg = busy.WaitDialog(self, text, n)
         dlg.show()
         QtWidgets.QApplication.processEvents()
         return dlg
@@ -1084,36 +1119,39 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _reread_batch(self, base):
         """Đọc lại DXF đang xem trước (CAD vừa lưu) với cùng ngưỡng và chỉnh sửa layer. -> (model, select_parts)."""
-        m = JigModel(base.path, min_wall=self.sp_wall.value(), min_floor=self.sp_floor.value(),
-                     min_step_chamfer=self.sp_vat.value(), min_corner_r=self.sp_corner.value(),
-                     overrides=base.overrides)
-        return m, select_parts(m)
+        return self._read_drawing(base.path, base.overrides)
 
     def _build_batch(self, base, parts):
         """Dựng 3D từng linh kiện + từng bộ lắp ghép + ảnh xem trước. -> (items, sets, asms)."""
         n = len(parts)
         dlg = self._progress(tr("Đang dựng 3D từng linh kiện..."), n)
-        job = BuildJob(base, parts)
-        job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
-            tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
-        self._wait(job)
-        items = job.result
-        sets = asm_sets(base)
-        asms = []                            # mỗi khung 'lapghep' 1 bộ
-        for k in range(len(sets)):
-            dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {sets[k].name}" if sets[k].name else ""))
+        try:
+            job = BuildJob(base, parts)
+            job.progress.connect(lambda i, name: (dlg.setValue(i), dlg.setLabelText(
+                tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
+            self._wait(job)
+            items = job.result
+            sets = asm_sets(base)
+            asms = []                            # mỗi khung 'lapghep' 1 bộ
+            for k in range(len(sets)):
+                dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {sets[k].name}" if sets[k].name else ""))
+                dlg.setRange(0, 0)
+                aj = AsmJob(use_set(base, sets, k))
+                self._wait(aj)
+                if aj.error:
+                    raise RuntimeError(aj.error)
+                asms.append(aj.result)
+            dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
             dlg.setRange(0, 0)
-            aj = AsmJob(use_set(base, sets, k))
-            self._wait(aj)
-            if aj.error:
-                raise RuntimeError(aj.error)
-            asms.append(aj.result)
-        dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
-        dlg.setRange(0, 0)
-        QtWidgets.QApplication.processEvents()
-        material = self.view3d.cb_mat.currentData()
-        render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0)
-        dlg.close()
+            QtWidgets.QApplication.processEvents()
+
+            def drawn(i, total):            # ảnh vẽ ở luồng giao diện: chỉ vẽ lại riêng hộp tiến trình
+                dlg.setLabelText(tr("Đang vẽ hình xem trước...") + f"  {i}/{total}")
+                dlg.repaint()               # KHÔNG processEvents: khung 3D khác vẽ chen giữa làm sập (access violation)
+            material = self.view3d.cb_mat.currentData()
+            render_thumbs(items, material, self.view3d.cb_color.currentIndex() == 0, drawn)
+        finally:
+            dlg.close()
         return items, sets, asms
 
     def _run_batch_inner(self, base, parts, note=""):
@@ -1429,7 +1467,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._after_edit(n)
 
     def _after_edit(self, layer):
-        self.model.analyze()
+        self._run_busy(tr("Đang kiểm tra lại bản vẽ..."), self.model.analyze)
         r = self._row_of(layer)
         if r >= 0:
             self._update_row(r)
@@ -1476,11 +1514,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings.setValue("min_step_chamfer", self.sp_vat.value())
         self.settings.setValue("min_corner_r", self.sp_corner.value())
         if self.model:
+            self._wall_timer.start()          # gõ "0.75" hay giữ nút mũi tên chỉ kiểm tra lại 1 lần
+
+    def _flush_walls(self):
+        """Ngưỡng vừa đổi mà chưa kiểm tra lại -> làm ngay, trước khi dùng kết quả kiểm tra."""
+        if self._wall_timer.isActive():
+            self._apply_walls()
+
+    def _apply_walls(self):
+        self._wall_timer.stop()
+        if self._working or self._step_job is not None or getattr(self, "_solid_job", None) is not None:
+            self._wall_timer.start()          # không phân tích lại khi luồng khác đang đọc model
+            return
+        if self.model:
             self.model.min_wall = self.sp_wall.value()
             self.model.min_floor = self.sp_floor.value()
             self.model.min_step_chamfer = self.sp_vat.value()
             self.model.min_corner_r = self.sp_corner.value()
-            self.model.analyze()
+            self._run_busy(tr("Đang kiểm tra lại bản vẽ..."), self.model.analyze)
             self._refresh()
 
     # ============================================================== lỗi
@@ -1580,6 +1631,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ================================================================ 3D
     def make_3d(self, confirm=True):
+        self._flush_walls()
         m = self.model
         if not m:
             return
@@ -1596,10 +1648,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
         if getattr(self, "_solid_job", None) is not None:
             return
-        dlg = QtWidgets.QProgressDialog(tr("Đang dựng mô hình 3D..."), None, 0, 0, self)
-        dlg.setWindowTitle(APP)
-        dlg.setWindowModality(QtCore.Qt.WindowModal)
+        dlg = busy.WaitDialog(self, tr("Đang dựng mô hình 3D..."))
         dlg.setMinimumDuration(300)
+        # khối phức tạp (dao V quét, nhiều biên dạng): thư viện dựng khối giữ luôn luồng giao diện vài giây,
+        # hộp tiến trình phải được vẽ xong TRƯỚC khi bắt đầu
+        if m.layers_of("VTOOL") or sum(map(len, m.polys.values())) > 200:
+            dlg.show()
+            dlg.repaint()
+            QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
         job = _Job(lambda: (build_solid(m), laser_lines(m)))
         self._solid_job = (job, dlg, m)
         job.done.connect(self._solid_done)
@@ -1645,6 +1701,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return "exact" if box.clickedButton() is b_exact else None
 
     def export_step(self):
+        self._flush_walls()
         m = self.model
         if not m or m.plate is None or self._step_job is not None:
             return

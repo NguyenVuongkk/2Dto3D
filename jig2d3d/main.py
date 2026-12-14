@@ -97,7 +97,7 @@ def main():
     for nm in ("stdout", "stderr"):
         if getattr(sys, nm) is None:
             setattr(sys, nm, open(os.devnull, "w"))
-    from PySide6 import QtGui, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     from jig2d3d.ui import lazy
     from jig2d3d.ui.main_window import MainWindow
     from jig2d3d.ui.theme import apply_theme
@@ -119,7 +119,8 @@ def main():
     w.warm_up()
     for a in sys.argv[1:]:
         if a.lower().endswith(".dxf") and os.path.exists(a):
-            w.open_file(a)
+            # mở sau khi luồng nạp trước đã khởi động: file đọc ở luồng nền, không được import chen ngang
+            QtCore.QTimer.singleShot(0, lambda fn=a: w.open_file(fn))
             break
     rc = app.exec()
     lazy.wait()                # đóng ngay khi vừa mở: đợi luồng nạp trước xong rồi mới thoát

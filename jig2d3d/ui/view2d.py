@@ -30,6 +30,9 @@ class View2D(QtWidgets.QGraphicsView):
         self.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setMouseTracking(True)
+        # mặc định Qt gộp vùng bẩn theo từng đối tượng: đổi màu cả layer vài chục nghìn nét thì riêng việc gộp
+        # đã đứng hình vài giây, vẽ lại cả khung chỉ mất phần mười giây
+        self.setViewportUpdateMode(QtWidgets.QGraphicsView.FullViewportUpdate)
         self.scale(1, -1)
         self._layer_items: dict[str, list[QtWidgets.QGraphicsItem]] = {}
         self._base: dict = {}              # item -> (pen, brush) gốc từ DXF
@@ -38,6 +41,7 @@ class View2D(QtWidgets.QGraphicsView):
         self._press_scroll = None
         self._bg_rgb = hex_to_rgb(BG)
         self._color_cache: dict = {}
+        self._pen_cache: dict = {}         # (màu, độ dày, nét) gốc + kiểu nổi bật -> QPen dùng chung
         self._has_doc = False
         self._empty_hint()
 
@@ -61,6 +65,7 @@ class View2D(QtWidgets.QGraphicsView):
         self._has_doc = False
         self._layer_items.clear()
         self._base.clear()
+        self._pen_cache.clear()
         self._hl = None
         self._user_view = False
         self.resetTransform()
@@ -79,6 +84,8 @@ class View2D(QtWidgets.QGraphicsView):
         sc.clear()
         self._has_doc = True
         self._layer_items.clear()
+        self._base.clear()
+        self._pen_cache.clear()
         ctx = RenderContext(doc)
         cfg = Configuration(background_policy=BackgroundPolicy.CUSTOM, custom_bg_color=BG)
         Frontend(ctx, PyQtBackend(sc), config=cfg).draw_layout(doc.modelspace(), finalize=True)
@@ -118,19 +125,29 @@ class View2D(QtWidgets.QGraphicsView):
             layer = None
         if not force and layer == self._hl:
             return
-        self._hl = layer
+        prev, self._hl = self._hl, layer
+        # rê chuột trên bảng layer: chỉ đổi màu 2 layer liên quan (đặt lại nét cho vài chục nghìn đối tượng
+        # mỗi lần sẽ giật); độ mờ của layer khác chỉ đổi khi bật / tắt chế độ nổi bật
+        fade_all = force or (prev is None) != (layer is None)
         for lay, items in self._layer_items.items():
+            recolor = force or lay in (prev, layer)
+            if not recolor and not fade_all:
+                continue
             on = layer is not None and lay == layer
             ratio = HL_RATIO if on else MIN_RATIO
             k = HL_WIDTH if on else 1.0
             opacity = DIM_OPACITY if (layer is not None and not on) else 1.0
             for it in items:
-                pen0, brush0 = self._base.get(it, (None, None))
+                pen0, brush0 = self._base.get(it, (None, None)) if recolor else (None, None)
                 if pen0 is not None:
-                    p = QtGui.QPen(pen0)
-                    p.setColor(self._map_color(pen0.color(), ratio))
-                    if k != 1.0:
-                        p.setWidthF(max(pen0.widthF(), 1.0) * k)
+                    key = (pen0.color().rgba(), pen0.widthF(), pen0.style().value, pen0.isCosmetic(), ratio, k)
+                    p = self._pen_cache.get(key)
+                    if p is None:          # bản vẽ vài chục nghìn nét chỉ có vài kiểu bút
+                        p = QtGui.QPen(pen0)
+                        p.setColor(self._map_color(pen0.color(), ratio))
+                        if k != 1.0:
+                            p.setWidthF(max(pen0.widthF(), 1.0) * k)
+                        self._pen_cache[key] = p
                     it.setPen(p)
                 if brush0 is not None and brush0.style() != QtCore.Qt.NoBrush:
                     b = QtGui.QBrush(brush0)

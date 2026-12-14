@@ -125,8 +125,9 @@ class AsmJob(QtCore.QThread):
             self.error = str(e)
 
 
-def render_thumbs(items: list[Built], material: str, by_depth: bool):
-    """Vẽ ảnh nhỏ xem trước (offscreen, có nét cạnh) cho từng linh kiện; lỗi thì để image=None."""
+def render_thumbs(items: list[Built], material: str, by_depth: bool, progress=None):
+    """Vẽ ảnh nhỏ xem trước (offscreen, có nét cạnh) cho từng linh kiện; lỗi thì để image=None.
+    progress(i, n): gọi trước khi vẽ ảnh thứ i."""
     import pyvista as pv
     try:
         pl = pv.Plotter(off_screen=True, window_size=list(THUMB))
@@ -136,9 +137,11 @@ def render_thumbs(items: list[Built], material: str, by_depth: bool):
     try:
         apply_bg(pl)
         set_perspective(pl.renderer.GetActiveCamera(), False)
-        for b in items:
+        for i, b in enumerate(items, 1):
             if b.verts is None:
                 continue
+            if progress is not None:
+                progress(i, len(items))
             try:
                 pl.clear()
                 mesh, edges = poly_and_edges(b.verts, b.tris)
@@ -236,7 +239,9 @@ class PartCard(QtWidgets.QFrame):
         self.repaint_thumb()
 
     def repaint_thumb(self):
-        render_thumbs([self.b], *self.thumb_style)
+        repaint_cards([self])
+
+    def show_image(self):
         if self.b.image is not None:
             self.img.setPixmap(QtGui.QPixmap.fromImage(self.b.image).scaled(
                 *CARD, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
@@ -264,6 +269,17 @@ class PartCard(QtWidgets.QFrame):
         if e.button() == QtCore.Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             if not self.chk.geometry().contains(e.position().toPoint()):
                 self.clicked.emit()
+
+
+def repaint_cards(cards: list["PartCard"]):
+    """Vẽ lại ảnh nhiều thẻ 1 lượt: tạo khung vẽ offscreen rất tốn, tạo 1 lần cho cả nhóm cùng kiểu."""
+    groups: dict[tuple, list] = {}
+    for card in cards:
+        groups.setdefault(card.thumb_style, []).append(card)
+    for style, group in groups.items():
+        render_thumbs([c.b for c in group], *style)
+        for card in group:
+            card.show_image()
 
 
 class PartDialog(MinimizableDialog):
@@ -435,13 +451,15 @@ class BatchDialog(MinimizableDialog):
             if linked:
                 b.material = linked[0].material
         self.cards = [PartCard(b) for b in items]
+        recolored = []
         for card, linked in zip(self.cards, self.links):
             card.clicked.connect(lambda c=card: self._enlarge(c))
             card.color.changed.connect(lambda _, c=card: self._push(c, "color"))
             if linked and linked[0].color != card.b.color:
                 card.b.color = linked[0].color
                 card.color.set_color(card.b.color)
-                card.repaint_thumb()
+                recolored.append(card)
+        repaint_cards(recolored)
         if asm is not None and asm.parts:
             split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
             self.view = AssemblyView(asm, asm_name)
@@ -565,8 +583,7 @@ class BatchDialog(MinimizableDialog):
         self.renames.append(renames)
 
     def _repaint_thumbs(self):
-        for card in self.cards:
-            card.repaint_thumb()
+        repaint_cards(self.cards)
 
     def _push(self, card: PartCard, attr: str):
         """Vật liệu / màu đổi ở thẻ -> áp cho linh kiện tương ứng trong bộ lắp ghép (bảng, 3D, PDF)."""
@@ -577,6 +594,7 @@ class BatchDialog(MinimizableDialog):
 
     def _pull(self):
         """Vật liệu / màu đổi ở bảng lắp ghép -> thẻ linh kiện tương ứng đổi theo."""
+        recolored = []
         for card, linked in zip(self.cards, self.links):
             if not linked:
                 continue
@@ -587,8 +605,9 @@ class BatchDialog(MinimizableDialog):
                 setattr(card.b, attr, values.pop())
                 if attr == "color":
                     card.color.set_color(card.b.color)
-                    card.repaint_thumb()
+                    recolored.append(card)
                 card.refresh()
+        repaint_cards(recolored)
 
     def _enlarge(self, card: PartCard):
         before, material, bg = card.b.color, card.b.material, view_bg()
