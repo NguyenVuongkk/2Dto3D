@@ -25,10 +25,35 @@ def _safe(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("_") or "khung"
 
 
+WRAP_SLACK = 1.15
+_PARAGRAPH = re.compile(r"\\p([^;\\{}]*);")
+
+
+def _paragraph_units(text: str, height: float) -> str:
+    """CAD ghi thụt dòng / điểm dừng tab (mã \\p…;) theo đơn vị bản vẽ, ezdxf lại hiểu là số lần chiều cao chữ."""
+    def scale(m):
+        body = re.sub(r"-?\d+(?:\.\d+)?", lambda n: f"{float(n.group()) / height:.5f}", m.group(1))
+        return f"\\p{body};"
+    return _PARAGRAPH.sub(scale, text)
+
+
+def _widen(mtext) -> None:
+    """Phông dựng PDF rộng hơn phông CAD đôi chút: nới khung chữ để nhãn vừa khít ô không bị rớt dòng."""
+    cols = getattr(mtext, "_columns", None)        # thuộc tính .columns chỉ trả bản sao
+    if cols is not None and cols.count == 1:
+        cols.width = cols.total_width = cols.width * WRAP_SLACK
+    if mtext.dxf.hasattr("width"):
+        mtext.dxf.width *= WRAP_SLACK
+
+
 def _scene(doc) -> QtWidgets.QGraphicsScene:
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
     from ezdxf.addons.drawing.pyqt import PyQtBackend
+    for e in doc.modelspace().query("MTEXT"):          # chỉ sửa bản đọc trong bộ nhớ, không ghi lại DXF
+        if e.dxf.char_height > 0:
+            e.text = _paragraph_units(e.text, e.dxf.char_height)
+        _widen(e)
     scene = QtWidgets.QGraphicsScene()
     cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
     Frontend(RenderContext(doc), PyQtBackend(scene), config=cfg).draw_layout(doc.modelspace())

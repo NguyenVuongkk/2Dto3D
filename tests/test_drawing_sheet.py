@@ -198,3 +198,10 @@ def test_layer_names_and_title_values(tmp_path):
     assert ys == sorted(ys, reverse=True) and len(set(ys)) == 5
     value = next(e for e in texts if e.plain_text() == "KTD123456-01")
     assert value.text == "KTD123456-01" and value.dxf.attachment_point == 5 and not value.has_xdata("ACAD")
+
+
+def test_pdf_paragraph_indent_in_drawing_units():
+    """Thụt dòng / tab của CAD theo đơn vị bản vẽ -> đổi sang bội số chiều cao chữ cho ezdxf."""
+    from jig2d3d.ui.sheet_pdf import _paragraph_units
+    assert _paragraph_units(r"\pi-16,l20,t20;1.^Ia\P\pxqc;b", 4) == r"\pi-4.00000,l5.00000,t5.00000;1.^Ia\P\pxqc;b"
+    assert _paragraph_units(r"{\fSimSun|p2;DATE}", 4) == r"{\fSimSun|p2;DATE}"
