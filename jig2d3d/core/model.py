@@ -15,7 +15,7 @@ from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
-from .bigfont import find_bigfont
+from .bigfont import find_bigfont, find_unifont
 from .cad_text import cjk_text_paths, has_cjk
 from . import ignored
 from .naming_config import is_frame_block
@@ -1065,14 +1065,14 @@ class JigModel:
         walk(self.doc.modelspace(), None, 0)
         return out
 
-    def _bigfont(self, entity):
-        """Font chữ Trung (bigfont) của kiểu chữ, None nếu kiểu chữ không dùng hoặc không tìm thấy."""
+    def _shx_font(self, entity, attr, find):
+        """Font SHX của kiểu chữ (`bigfont` = chữ Trung, `font` = chữ Latin), None nếu không cần / không thấy."""
         try:
-            name = self.doc.styles.get(entity.dxf.get("style", "Standard")).dxf.get("bigfont", "")
+            name = self.doc.styles.get(entity.dxf.get("style", "Standard")).dxf.get(attr, "")
         except Exception:
             return None
         folder = os.path.dirname(self.doc.filename or "")
-        return find_bigfont(name, [folder] if folder else [])
+        return find(name, [folder] if folder else [])
 
     def _laser_texts(self, layer: str) -> tuple[list[list[np.ndarray]], list[np.ndarray], set]:
         """(đường bao chữ theo nhóm – để biết nét nào là lỗ của chữ 'O', 'A'…, nét đơn, chữ thiếu font)."""
@@ -1089,8 +1089,9 @@ class JigModel:
             try:
                 for idx, e in enumerate(self._text_entities(layer)):
                     plain = e.plain_text()
-                    if has_cjk(plain):
-                        o, s, m = cjk_text_paths(self.doc, e, self._bigfont(e))
+                    shx = self._shx_font(e, "font", find_unifont)
+                    if shx or has_cjk(plain):
+                        o, s, m = cjk_text_paths(self.doc, e, self._shx_font(e, "bigfont", find_bigfont), shx)
                         out += [g for g in o if g]
                         strokes += s
                         missing |= m

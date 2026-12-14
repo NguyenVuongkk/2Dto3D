@@ -1,4 +1,4 @@
-"""Đổi TEXT/MTEXT có chữ Trung thành nét khắc.
+"""Đổi TEXT/MTEXT có chữ Trung (hoặc dùng font SHX tự chế có chữ Việt) thành nét khắc.
 
 Chữ Latin giữ cách vẽ của ezdxf; chữ Trung lấy nét từ font bigfont của bản vẽ (không có thì dùng font TTF).
 Cỡ từng loại chữ giữ đúng như trên CAD (kể cả mã \\H), cả dòng nằm chung một đường đáy.
@@ -12,7 +12,7 @@ from ezdxf.addons import MTextExplode, text2path
 from ezdxf.fonts import fonts
 from ezdxf.math import Matrix44, Vec3
 
-from .bigfont import BigFont
+from .bigfont import BigFont, UniFont
 
 _CJK = re.compile(r"([⺀-鿿豈-﫿＀-￯]+)")
 _FALLBACK_TTF = ("simfang.ttf", "simsun.ttc", "msyh.ttc", "ARIALUNI.TTF")
@@ -51,13 +51,25 @@ def _ttf_glyph(char: str, size: float, style_face) -> tuple[list[np.ndarray], fl
     return None
 
 
-def _line(text: str, latin_face, cap: float, cjk_height: float, big: BigFont | None, missing: set):
+def _line(text: str, latin_face, cap: float, cjk_height: float, big: BigFont | None, missing: set,
+          shx: UniFont | None = None):
     """1 dòng chữ, gốc (0, 0) ở mép dưới bên trái -> (đường bao, nét đơn, bề rộng)."""
     outlines, strokes, x = [], [], 0.0
     latin = fonts.make_font(latin_face.filename, cap)
     space = latin.text_width("x x") - latin.text_width("xx")   # bề rộng dấu cách đứng riêng bị tính 0
     for part in _CJK.split(text):
         if not part:
+            continue
+        if not has_cjk(part) and shx:
+            k = cap / shx.height
+            for char in part:
+                glyph = shx.strokes(char)
+                if glyph is None:
+                    missing.add(char)
+                    x += cap
+                    continue
+                strokes += [np.array([(px * k + x, py * k) for px, py in s]) for s in glyph]
+                x += shx.advance(char) * k
             continue
         if not has_cjk(part):
             word = part.strip(" ")
@@ -109,8 +121,9 @@ def _mtext_heights(doc, e) -> tuple[float, float]:
     return min(latin, default=h), max(cjk, default=h)
 
 
-def cjk_text_paths(doc, e, big: BigFont | None) -> tuple[list[list[np.ndarray]], list[np.ndarray], set]:
-    """TEXT/MTEXT có chữ Trung -> (các nhóm đường bao, các nét đơn, chữ không vẽ được)."""
+def cjk_text_paths(doc, e, big: BigFont | None,
+                   shx: UniFont | None = None) -> tuple[list[list[np.ndarray]], list[np.ndarray], set]:
+    """TEXT/MTEXT có chữ Trung hoặc dùng font `shx` -> (các nhóm đường bao, các nét đơn, chữ không vẽ được)."""
     try:
         font = doc.styles.get(e.dxf.get("style", "Standard")).dxf.font
     except Exception:
@@ -121,7 +134,7 @@ def cjk_text_paths(doc, e, big: BigFont | None) -> tuple[list[list[np.ndarray]],
 
     if e.dxftype() == "TEXT":
         h = e.dxf.height
-        o, s, width = _line(e.plain_text(), face, h, h, big, missing)
+        o, s, width = _line(e.plain_text(), face, h, h, big, missing, shx)
         halign, valign = e.dxf.get("halign", 0), e.dxf.get("valign", 0)
         dx = {1: -width / 2, 2: -width, 4: -width / 2}.get(halign, 0.0)
         dy = -h / 2 if halign == 4 else {2: -h / 2, 3: -h}.get(valign, 0.0)
@@ -140,7 +153,7 @@ def cjk_text_paths(doc, e, big: BigFont | None) -> tuple[list[list[np.ndarray]],
     insert = Vec3(e.dxf.insert)
     m = Matrix44.z_rotate(np.radians(e.get_rotation())) @ Matrix44.translate(insert.x, insert.y, 0)
     for i, text in enumerate(lines):
-        o, s, width = _line(text, face, cap, cjk_h, big, missing)
+        o, s, width = _line(text, face, cap, cjk_h, big, missing, shx)
         offset = (-width * (ap % 3) / 2, first - pitch * i)
         outlines += [_place([v + offset for v in g], m) for g in o]
         strokes += _place([v + offset for v in s], m)

@@ -1,6 +1,7 @@
 """Đọc font SHX "bigfont" của AutoCAD (chữ Trung: fangsongII.shx, gbcbig.shx…) thành nét đơn.
 
 ezdxf không đọc được loại font này nên chữ Trung trong TEXT/MTEXT bị mất khi khắc.
+Đọc cả font SHX "unifont" tự chế (vd romans_vn.shx có thêm chữ Việt) mà ezdxf không có font TTF tương ứng.
 Toạ độ trả về theo đơn vị của font; `BigFont.ref` cho biết mép dưới / mép trên của một chữ Hán
 điển hình để căn ngang với chữ Latin.
 """
@@ -12,7 +13,10 @@ import os
 import struct
 from functools import lru_cache
 
+from ezdxf.fonts import fonts
+
 HEADER = b"AutoCAD-86 bigfont"
+UNI_HEADER = b"AutoCAD-86 unifont 1.0\r\n\x1a"
 ENCODING = ("gbk", "big5")      # mã chữ trong font tiếng Trung
 _REF_CHARS = "国圆团园固图"       # chữ có khung bao trọn ô chữ
 _DIRS = [(1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (-.5, 1), (-1, 1), (-1, .5),
@@ -24,6 +28,8 @@ def _s8(v: int) -> int:
 
 
 class BigFont:
+    wide = False        # unifont: số hiệu shape con dài 2 byte
+
     def __init__(self, data: bytes):
         if not data.startswith(HEADER):
             raise ValueError("không phải font bigfont")
@@ -54,6 +60,13 @@ class BigFont:
         found = self._glyph(char)
         return found[1] if found and found[1] > 0 else float(self.width)
 
+    def _cached(self, code: int) -> tuple[list, float]:
+        if code not in self._cache:
+            out: list = []
+            end_x, _ = self._run(code, 0.0, 0.0, 1.0, 1.0, out, 0)
+            self._cache[code] = ([s for s in out if len(s) > 1], end_x)
+        return self._cache[code]
+
     def _glyph(self, char: str) -> tuple[list, float] | None:
         for enc in ENCODING:
             try:
@@ -64,11 +77,7 @@ class BigFont:
                 continue
             for code in (raw[0] << 8 | raw[1], raw[1] << 8 | raw[0]):
                 if code in self._shapes:
-                    if code not in self._cache:
-                        out: list = []
-                        end_x, _ = self._run(code, 0.0, 0.0, 1.0, 1.0, out, 0)
-                        self._cache[code] = ([s for s in out if len(s) > 1], end_x)
-                    return self._cache[code]
+                    return self._cached(code)
         return None
 
     def _run(self, code, x, y, sx, sy, out, depth):
@@ -158,6 +167,8 @@ class BigFont:
                     cur = None
             elif op == 7:
                 num = byte()
+                if self.wide:
+                    num |= byte() << 8
                 if num:
                     if run and depth < 6:
                         x, y = self._run(num, x, y, sx * scale, sy * scale, out, depth + 1)
@@ -207,6 +218,30 @@ class BigFont:
         return x, y
 
 
+class UniFont(BigFont):
+    """Font SHX chữ Latin (unifont): mã shape là mã Unicode, `height` là chiều cao chữ hoa."""
+    wide = True
+
+    def __init__(self, data: bytes):
+        if not data.startswith(UNI_HEADER):
+            raise ValueError("không phải font unifont")
+        i = len(UNI_HEADER)
+        _, _, size = struct.unpack_from("<HHH", data, i)
+        info = data[i + 6:i + 6 + size]
+        self.height = self.width = info[info.index(0) + 1] or 1
+        i += 6 + size
+        self._shapes: dict[int, bytes] = {}
+        while i + 4 <= len(data):
+            code, size = struct.unpack_from("<HH", data, i)
+            rec = data[i + 4:i + 4 + size]
+            self._shapes[code] = rec[rec.find(b"\0") + 1:]
+            i += 4 + size
+        self._cache: dict[int, tuple] = {}
+
+    def _glyph(self, char: str) -> tuple[list, float] | None:
+        return self._cached(ord(char)) if ord(char) in self._shapes else None
+
+
 def _font_dirs(extra: list[str]) -> list[str]:
     home = os.path.expanduser("~")
     dirs = list(extra) + [os.path.join(home, ".jig2d3d", "fonts"), os.path.join(home, "Documents", "FontCAD")]
@@ -219,13 +254,30 @@ def _font_dirs(extra: list[str]) -> list[str]:
 def _load(path: str, mtime: float) -> BigFont | None:
     try:
         with open(path, "rb") as f:
-            return BigFont(f.read())
+            data = f.read()
+        return UniFont(data) if data.startswith(UNI_HEADER) else BigFont(data)
     except (OSError, ValueError, IndexError, struct.error):
         return None
 
 
 def find_bigfont(name: str, extra_dirs: list[str] = ()) -> BigFont | None:
     """Tìm và đọc font `name` (vd 'fangsongii.shx') cạnh bản vẽ, trong FontCAD hoặc thư mục Fonts của CAD."""
+    font = _find(name, extra_dirs)
+    return None if isinstance(font, UniFont) else font
+
+
+def find_unifont(name: str, extra_dirs: list[str] = ()) -> UniFont | None:
+    """Font chữ Latin SHX cần đọc trực tiếp: chỉ khi ezdxf không có font TTF cùng tên để thay."""
+    stem = os.path.splitext(os.path.basename(name.strip()))[0].lower()
+    if not stem or not name.strip().lower().endswith(".shx"):
+        return None
+    if os.path.basename(fonts.get_font_face(name).filename).lower().startswith(stem):
+        return None             # romans.shx -> romans__.ttf: giữ cách vẽ cũ
+    font = _find(name, extra_dirs)
+    return font if isinstance(font, UniFont) else None
+
+
+def _find(name: str, extra_dirs) -> BigFont | None:
     name = os.path.basename(name.strip())
     if not name:
         return None
