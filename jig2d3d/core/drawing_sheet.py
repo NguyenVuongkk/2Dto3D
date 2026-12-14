@@ -357,6 +357,11 @@ def _text_w(text: str, h: float) -> float:
     return sum(h * (1.0 if ord(c) > 0x2E80 else 0.62) for c in text)
 
 
+def _list_w(text: str, h: float) -> float:
+    """Bề rộng tên layer: chữ Times in hoa cao h rộng tới ~0.85h, ước hẹp hơn thì chữ đè lên hình."""
+    return sum(h * (1.35 if ord(c) > 0x2E80 else 0.85) for c in text)
+
+
 LIST_TOP_BOOST = 1.25          # danh sách layer đặt phía trên: chữ to hơn một chút cho dễ đọc
 LONG_ASPECT = 2.5              # dài / rộng từ mức này (chế độ auto) thì danh sách layer lên phía trên
 
@@ -391,11 +396,11 @@ def make_layout(g: PartGeom, opt: SheetOptions, tw: float, th_frame: float, k: f
     left = 0.0
     cols: list = []
     if g.layers and mode == "left":
-        list_w = max(_text_w(n, lh) for n in g.layers)
+        list_w = max(_list_w(n, lh) for n in g.layers)
         left = -(list_w + 2.0 * lh)
         top = max(top, g.H, 1.7 * lh * len(g.layers))
     elif g.layers:
-        col_w = max(_text_w(n, lh) for n in g.layers) + 3.0 * lh
+        col_w = max(_list_w(n, lh) for n in g.layers) + 3.0 * lh
         n_cols = max(1, min(len(g.layers), int(g.W // col_w)))
         rows = -(-len(g.layers) // n_cols)
         cols = [g.layers[i * rows:(i + 1) * rows] for i in range(n_cols) if g.layers[i * rows:(i + 1) * rows]]
@@ -554,11 +559,11 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
             at.update(layer="0", color=out.layers.get(name).color)
         msp.add_mtext(name.replace("\\", "\\\\"), dxfattribs=at)
     step = 1.7 * lh
-    if ly.mode == "left" and g.layers:        # bên trái hình chính, căn phải, đỉnh ngang mép trên hình chính
+    if ly.mode == "left" and g.layers:        # bên trái hình chính, căn trái, đỉnh ngang mép trên hình chính
         for i, name in enumerate(g.layers):
-            add_name(name, ox - 2.0 * lh, oy + g.H - i * step, 3)
+            add_name(name, ox + l, oy + g.H - i * step, 1)        # l: mép trái của bố cục
     elif ly.cols:                             # phía trên hình đứng, chia cột, căn trái theo hình chính
-        col_w = max(_text_w(n, lh) for n in g.layers) + 3.0 * lh
+        col_w = max(_list_w(n, lh) for n in g.layers) + 3.0 * lh
         y_top = fy + g.T + 3.0 * lh + step * max(len(c) for c in ly.cols)
         for i, names in enumerate(ly.cols):
             for j, name in enumerate(names):

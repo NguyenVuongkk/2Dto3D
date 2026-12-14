@@ -224,7 +224,7 @@ Trong cửa sổ xem trước bộ lắp ghép:
    cột Xử lý bề mặt, hiển thị `vật liệu / xử lý bề mặt`), ngày = ngày xuất. Hình 2D giữ tỉ lệ 1:1, chỉ scale khung
    theo các mức cách nhau 4% (0.25×–32×): chọn mức nhỏ nhất để bản vẽ chiếm không quá "Tỉ lệ bản vẽ so với khung" (mặc định 70%) của vùng vẽ; chênh nhau ít thì dùng chung 1 mức. Linh kiện dài (dài ≥ 2,5 × rộng) thì danh sách layer xếp cột phía trên hình chiếu đứng, chữ to hơn (đổi được trong Cài đặt khung). Mỗi dòng của danh sách layer là 1 chữ nằm trên chính layer đó (cùng màu; layer khắc laser thì để layer `0`). Giá trị điền chính giữa ô, số lượng ghi kèm `pcs`. Trong khung: hình chiếu chính,
    hình chiếu đứng phía trên (nét đứt cho hốc / lỗ), kích thước dài (dưới) và rộng (phải), chiều dày, danh sách layer
-   bên trái (PHOI, phay trước, vát trước, phay sau, vát sau, còn lại; bỏ `98`, `centerline`, `center`, `DIM`, `0`).
+   bên trái, căn lề trái (PHOI, phay trước, vát trước, phay sau, vát sau, còn lại; bỏ `98`, `centerline`, `center`, `DIM`, `0`).
    Chép nội dung file xuất về DXF gốc rồi sửa tiếp ở đó.
 4. **Xem trước bản vẽ in**: xuất PDF cho từng khung trong **DXF gốc** đã có bản vẽ linh kiện bên trong (khung trống bị
    bỏ qua), vào thư mục `<tên DXF>_banve_pdf`; có nút In tất cả. Lưu lại DXF thì PDF tự cập nhật.

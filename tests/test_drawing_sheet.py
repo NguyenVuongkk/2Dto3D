@@ -196,6 +196,7 @@ def test_layer_names_and_title_values(tmp_path):
     assert [e.plain_text() for e in names] == [e.dxf.layer for e in names] and len(names) == 5
     ys = [e.dxf.insert.y for e in names]
     assert ys == sorted(ys, reverse=True) and len(set(ys)) == 5
+    assert {e.dxf.attachment_point for e in names} == {1} and len({round(e.dxf.insert.x, 6) for e in names}) == 1  # căn lề trái
     value = next(e for e in texts if e.plain_text() == "KTD123456-01")
     assert value.text == "KTD123456-01" and value.dxf.attachment_point == 5 and not value.has_xdata("ACAD")
 
