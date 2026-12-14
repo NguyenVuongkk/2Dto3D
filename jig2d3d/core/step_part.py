@@ -169,28 +169,86 @@ def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     return StepPart(shape, verts, tris, _silhouette(verts, tris))
 
 
-def _sharp_edges(verts, tris) -> list[tuple]:
-    """Các đoạn cạnh gấp từ 30° trở lên, chiếu lên XY (bỏ đoạn thẳng đứng và đoạn trùng)."""
+def _sharp_pairs(verts, tris) -> list[tuple]:
+    """Các cạnh lưới gấp từ 30° trở lên: cặp chỉ số đỉnh."""
     n = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
     owner: dict[tuple, list] = {}
     for k, t in enumerate(tris):
         for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
             owner.setdefault((min(a, b), max(a, b)), []).append(k)
+    return [ab for ab, ks in owner.items()
+            if len(ks) != 2 or float(n[ks[0]] @ n[ks[1]]) <= math.cos(math.radians(30))]
+
+
+def _sharp_edges(verts, tris) -> list[tuple]:
+    """Các đoạn cạnh gấp, chiếu lên XY (bỏ đoạn thẳng đứng và đoạn trùng)."""
     out = {}
-    for (a, b), ks in owner.items():
-        if len(ks) == 2 and float(n[ks[0]] @ n[ks[1]]) > math.cos(math.radians(30)):
-            continue
+    for a, b in _sharp_pairs(verts, tris):
         p, q = tuple(np.round(verts[a, :2], 3)), tuple(np.round(verts[b, :2], 3))
         if p != q:
             out[(min(p, q), max(p, q))] = None
     return list(out)
 
 
-def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str] = "Z+") -> list[str]:
+def block_edges(verts, tris, mode: str = "all") -> list[tuple]:
+    """Nét trong block (đoạn XY). mode: 'all' = mọi cạnh, 'front' = chỉ nét thấy khi nhìn từ mặt trước (Z+),
+    'back' = chỉ nét thấy từ mặt sau. Nét mặt sau vẫn vẽ theo hướng nhìn từ trên (không lật) để khớp vị trí."""
+    if mode == "all":
+        return _sharp_edges(verts, tris)
+    import shapely
+
+    v = verts * (1.0, 1.0, -1.0 if mode == "back" else 1.0)      # mặt đang xét luôn là phía +Z
+    ends = v[np.array(_sharp_pairs(verts, tris))]                 # (cạnh, 2 đầu, xyz)
+    length = np.linalg.norm(ends[:, 1, :2] - ends[:, 0, :2], axis=1)
+    ends, length = ends[length > 1e-3], length[length > 1e-3]     # bỏ cạnh thẳng đứng
+    if not len(ends):
+        return []
+    # chia mỗi cạnh thành đoạn ≤ 0.5 mm, đoạn nào có mặt nằm cao hơn điểm giữa của nó thì bị che
+    count = np.clip(np.ceil(length / 0.5), 1, 400).astype(int)
+    edge = np.repeat(np.arange(len(ends)), count)
+    k = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count)
+    t = (k + 0.5) / count[edge]
+    mid = ends[edge, 0] + (ends[edge, 1] - ends[edge, 0]) * t[:, None]
+
+    f = v[tris]
+    u, w = f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]
+    det = u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]
+    flat = np.abs(det) > 0.01 * np.maximum(np.linalg.norm(np.cross(u, w), axis=1), 1e-12)   # bỏ mặt đứng
+    f, u, w, det = f[flat], u[flat], w[flat], det[flat]
+    lo, hi = f[:, :, :2].min(axis=1), f[:, :, :2].max(axis=1)
+    tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
+    hidden = np.zeros(len(mid), bool)
+    for start in range(0, len(mid), 20000):
+        part = mid[start:start + 20000]
+        i, j = tree.query(shapely.points(part[:, :2]))
+        d = part[i] - f[j, 0]
+        a = (d[:, 0] * w[j, 1] - d[:, 1] * w[j, 0]) / det[j]
+        b = (u[j, 0] * d[:, 1] - u[j, 1] * d[:, 0]) / det[j]
+        over = (a >= -1e-6) & (b >= -1e-6) & (a + b <= 1 + 1e-6) & (a * u[j, 2] + b * w[j, 2] - d[:, 2] > 0.02)
+        hidden[start + i[over]] = True
+
+    out = {}
+    first = 0
+    for e, n in enumerate(count):                                 # nối các đoạn thấy liên tiếp
+        seen = np.concatenate(([False], ~hidden[first:first + n], [False]))
+        first += n
+        turns = np.flatnonzero(seen[1:] != seen[:-1])
+        for s, stop in zip(turns[::2], turns[1::2]):
+            p, q = (tuple(np.round(ends[e, 0, :2] + (ends[e, 1, :2] - ends[e, 0, :2]) * x / n, 3))
+                    for x in (s, stop))
+            if p != q:
+                out[(min(p, q), max(p, q))] = None
+    return list(out)
+
+
+def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str] = "Z+",
+                   edges: str | list[str] = "all") -> list[str]:
     """Ghi DXF chứa 1 block cho mỗi file STEP (xếp thành hàng). Trả về tên các block.
-    orient: 1 mã hướng chung, hoặc danh sách mã theo từng file."""
+    orient: 1 mã hướng chung, hoặc danh sách mã theo từng file.
+    edges: 'all' / 'front' / 'back' (xem block_edges), chung hoặc theo từng file."""
     orients = [orient] * len(step_paths) if isinstance(orient, str) else list(orient)
+    modes = [edges] * len(step_paths) if isinstance(edges, str) else list(edges)
     names = unique_names([safe_name(os.path.splitext(os.path.basename(p))[0]).replace(";", " ")
                           .replace("=", "-").replace(",", " ").replace("`", "'") or "linhkien"
                           for p in step_paths])
@@ -199,7 +257,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
     doc.appids.new(APPID)
     doc.layers.new(EDGE_LAYER, dxfattribs={"color": 8})
     x = 0.0
-    for path, name, part, code in zip(step_paths, names, parts, orients):
+    for path, name, part, code, mode in zip(step_paths, names, parts, orients, modes):
         layer = f"PHOI {round(part.height, 2):g}"
         if layer not in doc.layers:
             doc.layers.new(layer, dxfattribs={"color": 7})
@@ -212,7 +270,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
                 line.set_xdata(APPID, [(1000, "STEP"), (1000, os.path.abspath(path)), (1000, code)])
                 for hole in poly.interiors:
                     blk.add_lwpolyline(list(hole.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
-        for p, q in _sharp_edges(part.verts, part.tris):
+        for p, q in block_edges(part.verts, part.tris, mode):
             blk.add_line(p, q, dxfattribs={"layer": EDGE_LAYER})
         doc.modelspace().add_blockref(name, (x, 0))
         x += float(part.verts[:, 0].max()) + 20

@@ -112,3 +112,29 @@ def test_missing_step_file_is_reported(tmp_path, step_file):
     a = _assembly(tmp_path, tmp_path / "khoi.dxf")
     assert any("không tìm thấy file 3D" in i.message for i in a.errors)
     assert len(a.parts) == 2                          # vẫn dựng tạm theo hình 2D
+
+
+def test_chon_net_mat_truoc_sau(tmp_path):
+    """Khối 40×30×10: hốc tròn R5 mặt trên, hốc tròn R3 mặt đáy."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    shape = BRepPrimAPI_MakeBox(40, 30, 10).Shape()
+    for x, z, r in ((10, 7, 5), (30, 0, 3)):
+        axis = gp_Ax2(gp_Pnt(x, 15, z), gp_Dir(0, 0, 1))
+        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(axis, r, 3).Shape()).Shape()
+    path = str(tmp_path / "hai_mat.step")
+    w = STEPControl_Writer()
+    w.Transfer(shape, STEPControl_AsIs)
+    w.Write(path)
+
+    seen = {}
+    for mode in ("all", "front", "back"):
+        out = str(tmp_path / f"{mode}.dxf")
+        make_block_dxf([path], out, edges=mode)
+        lines = next(b for b in ezdxf.readfile(out).blocks if b.name == "hai_mat").query("LINE")
+        xs = [(e.dxf.start.x + e.dxf.end.x) / 2 for e in lines]
+        seen[mode] = (any(4 < x < 16 for x in xs), any(26 < x < 34 for x in xs))
+    assert seen == {"all": (True, True), "front": (True, False), "back": (False, True)}

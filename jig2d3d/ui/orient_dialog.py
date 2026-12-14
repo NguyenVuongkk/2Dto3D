@@ -8,7 +8,7 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.step_part import _sharp_edges, orientation_code, orientation_matrix, read_step_planar
+from ..core.step_part import _silhouette, block_edges, orientation_code, orientation_matrix, read_step_planar
 from ..i18n import tr
 from . import theme
 from .asm_panel import make_plotter, poly_and_edges
@@ -16,6 +16,8 @@ from .viewbar import make_view_bar
 
 X_COLOR, Y_COLOR, Z_COLOR = "#e0603a", "#1d9e75", "#378add"
 FACE_COLOR = (195, 200, 207)
+EDGE_MODES = (("all", "Toàn bộ các nét"), ("front", "Chỉ nét mặt trước (nhìn từ Z)"),
+              ("back", "Chỉ nét mặt sau (vẫn theo hướng nhìn từ trên)"))
 
 
 class Preview2D(QtWidgets.QWidget):
@@ -25,6 +27,7 @@ class Preview2D(QtWidgets.QWidget):
         super().__init__()
         self.edges: list = []
         self.size_text = ""
+        self.mode = "all"
         self.setMinimumSize(320, 320)
 
     def set_part(self, verts, tris):
@@ -34,7 +37,10 @@ class Preview2D(QtWidgets.QWidget):
         else:
             low = verts.min(axis=0)
             v = verts - low
-            self.edges = _sharp_edges(v, tris)
+            outline = _silhouette(v, tris)                  # viền phôi + lỗ thủng luôn có trong DXF
+            rings = [r for g in getattr(outline, "geoms", [outline]) for r in (g.exterior, *g.interiors)]
+            self.edges = block_edges(v, tris, self.mode) + [
+                (p, q) for r in rings for p, q in zip(r.coords, r.coords[1:])]
             x, y, z = (f"{round(float(t), 2):g}" for t in v.max(axis=0))
             self.size_text = tr("{x} × {y} mm, cao {z} mm", x=x, y=y, z=z)
         self.update()
@@ -71,7 +77,9 @@ class Preview2D(QtWidgets.QWidget):
 class OrientDialog(QtWidgets.QDialog):
     """Chọn hướng cho 1 file 3D. Sau khi OK, self.code là mã hướng."""
 
-    def __init__(self, parent, path: str, index: int = 1, total: int = 1, saved: str | None = None):
+    def __init__(self, parent, path: str, index: int = 1, total: int = 1, saved: str | None = None,
+                 edge_mode: str | None = None):
+        """edge_mode != None: cho chọn lấy nét mặt nào (chỉ dùng khi xuất block 2D)."""
         super().__init__(parent)
         self.setWindowTitle(tr("Chọn hướng linh kiện ({i}/{n}) – {name}", i=index, n=total,
                                name=os.path.basename(path)))
@@ -105,6 +113,18 @@ class OrientDialog(QtWidgets.QDialog):
         right = QtWidgets.QVBoxLayout()
         self.preview = Preview2D()
         right.addWidget(self.preview, 1)
+        self.cb_edges = None
+        if edge_mode is not None:
+            self.cb_edges = QtWidgets.QComboBox()
+            for key, text in EDGE_MODES:
+                self.cb_edges.addItem(tr(text), key)
+            self.cb_edges.setCurrentIndex(max(self.cb_edges.findData(edge_mode), 0))
+            self.preview.mode = self.cb_edges.currentData()
+            self.cb_edges.currentIndexChanged.connect(self._edges_changed)
+            pick = QtWidgets.QHBoxLayout()
+            pick.addWidget(QtWidgets.QLabel(tr("Lấy nét:")))
+            pick.addWidget(self.cb_edges, 1)
+            right.addLayout(pick)
         right.addWidget(QtWidgets.QLabel(tr("Hình 2D sẽ xuất ra DXF")))
         views.addLayout(right, 2)
         v.addLayout(views, 1)
@@ -146,6 +166,10 @@ class OrientDialog(QtWidgets.QDialog):
                 self.x, self.y = R[0], R[1]
             except ValueError:
                 traceback.print_exc()
+        self.refresh()
+
+    def _edges_changed(self, _=None):
+        self.preview.mode = self.cb_edges.currentData()
         self.refresh()
 
     # --- chọn hướng
@@ -277,8 +301,9 @@ class OrientDialog(QtWidgets.QDialog):
         super().done(r)
 
 
-def ask_orientations(parent, files: list[str]) -> list[str] | None:
-    """Hỏi hướng từng file (đặt sẵn hướng đã chọn lần trước). Huỷ -> None."""
+def ask_orientations(parent, files: list[str], edge_modes: list | None = None) -> list[str] | None:
+    """Hỏi hướng từng file (đặt sẵn hướng đã chọn lần trước). Huỷ -> None.
+    edge_modes là danh sách rỗng thì hỏi thêm lấy nét nào và điền lựa chọn từng file vào đó."""
     settings = QtCore.QSettings("jig2d3d", "jig2d3d")
     try:
         saved = json.loads(str(settings.value("step_orient", "{}")))
@@ -289,7 +314,8 @@ def ask_orientations(parent, files: list[str]) -> list[str] | None:
         key = os.path.normcase(os.path.abspath(path))
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            dlg = OrientDialog(parent, path, i, len(files), saved.get(key))
+            mode = None if edge_modes is None else str(settings.value("step_edges", "all"))
+            dlg = OrientDialog(parent, path, i, len(files), saved.get(key), mode)
         except Exception as e:
             traceback.print_exc()
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -301,4 +327,7 @@ def ask_orientations(parent, files: list[str]) -> list[str] | None:
         saved[key] = dlg.code
         settings.setValue("step_orient", json.dumps(saved, ensure_ascii=False))
         out.append(dlg.code)
+        if edge_modes is not None:
+            edge_modes.append(dlg.cb_edges.currentData())
+            settings.setValue("step_edges", edge_modes[-1])
     return out

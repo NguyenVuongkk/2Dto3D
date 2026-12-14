@@ -87,6 +87,9 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
    **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y và **Giữ hướng gốc**.
    Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
    `..._khoi.dxf`.
+   Ô **Lấy nét** dưới hình 2D: **Toàn bộ các nét** (mặc định), **Chỉ nét mặt trước** (những nét nhìn thấy từ phía Z) hoặc
+   **Chỉ nét mặt sau** (nét nhìn thấy từ phía đáy, vẫn vẽ theo hướng nhìn từ trên, không lật, để khớp vị trí). Viền
+   ngoài và lỗ thủng luôn có. Phần mềm nhớ lựa chọn lần trước.
 2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
    tên (vd thêm `_Duoi1_-5`) hoặc chọn vị trí lắp ngay trong phần mềm.
 3. Dời / xoay / lật block trong CAD thì linh kiện 3D dời theo. Khối 3D lấy **đúng từ file STEP gốc**; hình 2D chỉ để

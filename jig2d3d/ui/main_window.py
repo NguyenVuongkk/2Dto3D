@@ -799,7 +799,8 @@ class MainWindow(QtWidgets.QMainWindow):
         folder = os.path.dirname(files[0])
         self.settings.setValue("step_dir", folder)
         from .orient_dialog import ask_orientations
-        orients = ask_orientations(self, files)
+        edges: list[str] = []
+        orients = ask_orientations(self, files, edges)
         if orients is None:
             return
         stem = os.path.splitext(os.path.basename(files[0]))[0] if len(files) == 1 else "linhkien3d"
@@ -810,7 +811,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg = self._progress(tr("Đang chuyển đổi file 3D sang block 2D..."), 0)
         res = []
         job = _Job(lambda: __import__("jig2d3d.core.step_part", fromlist=["make_block_dxf"]).make_block_dxf(
-            files, out, orients))
+            files, out, orients, edges))
         job.done.connect(lambda ok, val: res.append((ok, val)))
         self._wait(job)
         dlg.close()
