@@ -22,7 +22,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui
 
 from ..core.assembly import Assembly, explode_offsets
-from ..core.bom import machined_parts, row_parts, standard_parts, strip_standard
+from ..core.bom import machined_parts, part_code_of, row_parts, standard_parts
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from .view3d import fmt_mass
@@ -173,7 +173,7 @@ def layout_labels(anchors, top: float, bottom: float, row_h: float):
 
 def drawing_code(p) -> str:
     """Mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và khoảng cách."""
-    return (p.named or p.bn).code or strip_standard(p.block)
+    return part_code_of(p)
 
 
 def natural(text: str) -> list:
@@ -200,9 +200,14 @@ def _mm(v: float) -> str:
 
 
 def group_key(p) -> tuple:
-    """Khoá gộp linh kiện giống nhau (cùng mã, tên, kích thước, vật liệu, khối lượng)."""
+    """Khoá gộp linh kiện giống nhau (cùng mã, tên, hình, vật liệu), không kể chiều cao lắp hay góc xoay."""
+    return (drawing_code(p).casefold(), p.alias, _mm(p.T), p.material, round(p.plate.area), round(p.mass_g))
+
+
+def part_cells(p) -> tuple:
+    """(mã, tên, dài, rộng, dày, vật liệu) ghi vào bảng BOM."""
     x0, y0, x1, y1 = p.plate.bounds
-    return (drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material, round(p.mass_g, 1))
+    return drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material
 
 
 def label_groups(asm: Assembly, hidden: dict) -> list[tuple[int, int]]:
@@ -305,7 +310,8 @@ def bom_rows(asm: Assembly, parts: list | None = None) -> list[list[str]]:
     for p in sorted(sorted(parts, key=default_key), key=lambda p: rank.get(id(p), len(rank))):
         groups.setdefault(group_key(p), []).append(p)
     rows = []
-    for n, ((code, name, x, y, z, material, _), same) in enumerate(groups.items(), start=1):
+    for n, same in enumerate(groups.values(), start=1):
+        code, name, x, y, z, material = part_cells(same[0])
         rows.append([str(n), code, name, x, y, z, material_finish_label(material), str(len(same)),
                      str(len(same) * asm.sets), fmt_mass(sum(p.mass_g for p in same))])
     return rows
@@ -322,7 +328,7 @@ def extra_rows(asm: Assembly) -> list[list[str]]:
         n = str(len(rows) + 1)
         if parts:
             p = parts[0]
-            code, name, x, y, z, material, _ = group_key(p)
+            code, name, x, y, z, material = part_cells(p)
             rows.append([n, code, name, x, y, z, material_finish_label(material), "", str(row.qty),
                          fmt_mass(p.mass_g * row.qty)])
         else:

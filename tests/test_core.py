@@ -712,18 +712,117 @@ def test_assembly_material_per_part_and_size(tmp_path):
     assert np.allclose(a.size, (100, 80, 24), atol=1e-3)
 
 
-def test_assembly_explode_separates_levels(tmp_path):
-    """Chế độ nổ: BASE đứng yên, Tren đi lên, Duoi đi xuống, cấp N xa gấp N lần cấp 1, chốt trên cùng."""
-    from jig2d3d.core.assembly import build_assembly, explode_offsets
-    a = build_assembly(_asm(tmp_path, _asm_doc()))
-    assert not any(explode_offsets(a, 0))
-    dz = {p.block: d for p, d in zip(a.parts, explode_offsets(a, 1.0))}
-    step = dz["A02_Tren1_5"]
-    assert dz["A01_BASE"] == 0 and step > a.size[2]
-    assert dz["A03_Tren1_7"] == step and np.isclose(dz["A04_Tren2_8"], 2 * step)
-    assert np.isclose(dz["A05_Duoi1_-10"], -step) and np.isclose(dz["A06_Duoi2_-14"], -2 * step)
-    assert np.isclose(dz["P1_CHOT_5"], 3 * step)
-    assert np.isclose(explode_offsets(a, 0.5)[1], step / 2)
+def _stack(tmp_path, names):
+    """Tấm nền 100×80×10 có hốc phay sâu 4 và 1 lỗ thủng; `names`: (tên block, dày, rộng, cao, x, y)."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    b = doc.blocks.new("N_BASE")
+    b.add_lwpolyline([(0, 0), (100, 0), (100, 80), (0, 80)], close=True, dxfattribs={"layer": "PHOI 10"})
+    b.add_lwpolyline([(5, 5), (25, 5), (25, 25), (5, 25)], close=True, dxfattribs={"layer": "F4"})
+    b.add_lwpolyline([(70, 50), (90, 50), (90, 70), (70, 70)], close=True, dxfattribs={"layer": "THR"})
+    msp.add_lwpolyline([(0, 500), (400, 500), (400, 700), (0, 700)], close=True, dxfattribs={"layer": "lapghep"})
+    msp.add_blockref("N_BASE", (10, 510))
+    for name, T, w, h, x, y in names:
+        if name not in doc.blocks:
+            p = doc.blocks.new(name)
+            p.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True, dxfattribs={"layer": f"PHOI {T}"})
+        msp.add_blockref(name, (10 + x, 510 + y))
+    return _asm(tmp_path, doc)
+
+
+def test_assembly_explode_follows_stack_order(tmp_path):
+    """Nấc tách theo thứ tự xếp chồng (không theo khoảng cách), hướng tự xác định; chốt trên cùng."""
+    from jig2d3d.core.assembly import build_assembly, explode_offsets, set_side
+    a = build_assembly(_stack(tmp_path, [
+        ("A_Z2", 2, 30, 30, 30, 20),           # đặt trên tấm nền
+        ("B_Z2.5", 0.5, 20, 20, 35, 25),       # chỉ cao hơn A 0,5 mm vẫn tách hẳn 1 nấc
+        ("C_Z2", 2, 20, 20, 30, 55),           # nằm cạnh A: cùng nấc
+        ("D_Z0", 4, 20, 20, 5, 5),             # chìm ngang mặt trong hốc phay mặt trên: rút lên
+        ("E_Z-10", 3, 30, 30, 30, 20),         # dưới đáy tấm nền: đi xuống
+        ("F_Z-13", 2, 30, 30, 30, 20),
+        ("G_CHOT_20", 10, 3, 3, 50, 35),
+    ]))
+    lift = {p.block: p.lift for p in a.parts}
+    assert lift == {"N_BASE": 0, "A_Z2": 1, "B_Z2.5": 2, "C_Z2": 1, "D_Z0": 1,
+                    "E_Z-10": -1, "F_Z-13": -2, "G_CHOT_20": 3}
+    dz = [d / explode_offsets(a, 1.0)[1] for d in explode_offsets(a, 1.0)]
+    assert np.allclose(dz, [0, 1, 2, 1, 1, -1, -2, 3])
+    assert a.parts[1].name == "A" and a.parts[-1].name == "G_CHOT"
+    # người dùng đổi hướng tay: nấc tính lại, "" trả về tự động
+    set_side(a, [a.parts[1]], "down")
+    assert a.parts[1].lift == -1 and a.parts[2].lift == 1
+    set_side(a, [a.parts[1]], "")
+    assert a.parts[1].lift == 1 and a.parts[2].lift == 2
+
+
+def test_assembly_insert_between_levels(tmp_path):
+    """Thêm 1 tấm vào giữa: các nấc trên tự đẩy lên, không phải đổi tên tấm nào."""
+    from jig2d3d.core.assembly import build_assembly
+    two = [("A_Z2", 2, 30, 30, 30, 20), ("T_Z8", 2, 30, 30, 30, 20)]
+    a = build_assembly(_stack(tmp_path, two))
+    assert [p.lift for p in a.parts] == [0, 1, 2]
+    assert any("T_Z8" in i.message and "lơ lửng" in i.message for i in a.issues)
+    b = build_assembly(_stack(tmp_path, two + [("M_Z6", 4, 30, 30, 30, 20)]))
+    assert {p.block: p.lift for p in b.parts} == {"N_BASE": 0, "A_Z2": 1, "M_Z6": 2, "T_Z8": 3}
+    assert not any("lơ lửng" in i.message or "chạm nhau" in i.message for i in b.issues)
+
+
+def test_assembly_side_is_remembered(tmp_path):
+    from jig2d3d.core.assembly import build_assembly, save_positions, set_side
+    m = _stack(tmp_path, [("A_Z2", 2, 30, 30, 30, 20)])
+    a = build_assembly(m)
+    set_side(a, [a.parts[1]], "down")
+    save_positions(a)
+    again = build_assembly(m).parts[1]
+    assert again.side == "down" and again.lift == -1
+
+
+def test_assembly_alias_remembered_by_part_name(tmp_path):
+    """Tên phụ nhớ theo tên linh kiện: chiều cao khác, bản vẽ khác vẫn tự điền; xoá thì không điền lại."""
+    from jig2d3d.core import alias_memory
+    from jig2d3d.core.assembly import build_assembly, save_positions
+
+    def build(name, z):
+        d = tmp_path / name
+        d.mkdir()
+        return build_assembly(_stack(d, [(f"GA-01_Z{z}", 2, 30, 30, 30, 20)]))
+
+    first = build("a", 2)
+    first.parts[1].alias = "Gá trái"          # tên đã điền sẵn trong file lưu của bản vẽ từ trước
+    save_positions(first)
+    again = build_assembly(_asm_reload(tmp_path / "a"))
+    assert again.parts[1].alias == "Gá trái"
+    assert build("b", 5).parts[1].alias == "Gá trái"            # bản vẽ khác, chiều cao khác
+    alias_memory.remember({"ga-01"}, "")
+    assert build_assembly(_asm_reload(tmp_path / "a")).parts[1].alias == ""
+    assert build("c", 2).parts[1].alias == ""
+
+
+def _asm_reload(folder):
+    return JigModel(str(folder / "asm.dxf"))
+
+
+def test_assembly_bom_merges_parts_differing_only_in_height(tmp_path):
+    """GA_Z2 và GA_Z5 là cùng 1 linh kiện: BOM 1 dòng, số lượng cộng lại, chuyển bảng phụ cùng nhau."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.bom import machined_parts, move_to_extra
+    from jig2d3d.ui.asm_pdf import bom_rows, extra_rows
+    a = build_assembly(_stack(tmp_path, [("GA_Z2", 2, 30, 30, 30, 20), ("GA_Z5", 2, 30, 30, 62, 20),
+                                         ("KHAC_Z2", 2, 30, 30, 30, 52)]))
+    rows = {r[1]: r[7] for r in bom_rows(a)}
+    assert rows == {"N": "1", "GA": "2", "KHAC": "1"}
+    row = move_to_extra(a, "GA_Z2")
+    assert row.qty == 2 and {p.block for p in machined_parts(a)} == {"N_BASE", "KHAC_Z2"}
+    assert move_to_extra(a, "GA_Z5") is None
+    assert [r[8] for r in extra_rows(a)] == ["2"]
+
+
+def test_parse_height_block_name():
+    from jig2d3d.core.assembly import parse_block_name as pb
+    r = pb("KTD-01_A_Z-0,5")
+    assert (r.code, r.pos, r.gap) == ("KTD-01_A", "LAP", -0.5)
+    assert (pb("lktc_OC_z3").code, pb("P1_CHOT_Z5").pos) == ("OC", "CHOT")
+    assert pb("GA_2") is None and pb("Z5") is None
 
 
 def test_assembly_height_is_top_above_base(tmp_path):
@@ -783,7 +882,7 @@ def test_assembly_rotation_reuse_and_errors(tmp_path):
     msgs = [i.message for i in a.issues]
     assert any("Ten_sai" in x and "không ghi vị trí" in x for x in msgs)
     bad = next(p for p in a.parts if p.block == "Ten_sai")
-    assert bad.bn.pos == "TREN" and (bad.z0, bad.z1) == (10, 12)     # tạm đặt đáy trên mặt BASE
+    assert bad.bn.pos == "LAP" and (bad.z0, bad.z1) == (10, 12)     # tạm đặt đáy trên mặt BASE
     assert any("không phải block" in x for x in msgs)
 
 

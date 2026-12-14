@@ -118,18 +118,21 @@ BLOCK_RULES: list[BlockRuleDoc] = [
                  ("Tấm nền, đáy ở z = 0; không cần ghi khoảng cách. Mỗi bộ có đúng 1 BASE.",
                   "底板，底面在 z = 0；无需写高度。每套只能有 1 个 BASE。"),
                  "A01_BASE", (("A01_BASE", "BASE", 0, 0.0),)),
+    BlockRuleDoc("CAO", ("<Mã>_Z<cao>", "<图号>_Z<高度>"),
+                 ("Linh kiện lắp", "装配零件"),
+                 ("Cách đặt tên nên dùng: <cao> = mặt trên linh kiện so với mặt trên tấm nền (mm). Khi mô phỏng tách, "
+                  "hướng và nấc tự tính theo thứ tự xếp chồng.",
+                  "推荐命名：<高度> = 零件顶面相对底板顶面的高度 (mm)。模拟分离时方向和层级按叠放顺序自动计算。"),
+                 "A02_Z5 · A05_Z-10", (("A02_Z5", "LAP", 0, 5.0), ("A05_Z-10", "LAP", 0, -10.0))),
     BlockRuleDoc("TREN", ("<Mã>_Tren<cấp>_<cao>", "<图号>_Tren<级>_<高度>"),
                  ("Tách lên trên", "向上分离"),
-                 ("<cao> = mặt trên linh kiện so với mặt trên tấm nền (mm). Tren chỉ quyết định hướng tách khi mô "
-                  "phỏng (đi lên); cấp N đi xa gấp N lần cấp 1.",
-                  "<高度> = 零件顶面相对底板顶面的高度 (mm)。Tren 仅决定模拟分离时的方向（向上）；"
-                  "N 级的分离距离是 1 级的 N 倍。"),
+                 ("Cách đặt tên cũ, vẫn đọc được: chỉ lấy <cao>; hướng và nấc tách tự tính.",
+                  "旧命名方式，仍可读取：只使用 <高度>；分离方向和层级自动计算。"),
                  "A02_Tren1_5 · A03_Tren1_7 · A04_Tren2_8",
                  (("A02_Tren1_5", "TREN", 1, 5.0), ("A03_Tren1_7", "TREN", 1, 7.0), ("A04_Tren2_8", "TREN", 2, 8.0))),
     BlockRuleDoc("DUOI", ("<Mã>_Duoi<cấp>_<cao>", "<图号>_Duoi<级>_<高度>"),
                  ("Tách xuống dưới", "向下分离"),
-                 ("Giống Tren về <cao>, nhưng khi mô phỏng tách thì đi xuống; cấp N đi xa gấp N lần cấp 1.",
-                  "<高度> 含义与 Tren 相同，模拟分离时向下移动；N 级的分离距离是 1 级的 N 倍。"),
+                 ("Cách đặt tên cũ, giống Tren.", "旧命名方式，与 Tren 相同。"),
                  "A05_Duoi1_-10 · A06_Duoi2_-14",
                  (("A05_Duoi1_-10", "DUOI", 1, -10.0), ("A06_Duoi2_-14", "DUOI", 2, -14.0))),
     BlockRuleDoc("CHOT", ("<Mã>_CHOT_<cao>", "<图号>_CHOT_<高度>"),
@@ -440,10 +443,10 @@ def suggest_block(name: str) -> str:
     n = normalize(name).replace(" ", "")
     toks = [t for t in n.split("_") if t]
     if len(toks) >= 2 and (toks[-1].startswith("TREN") or toks[-1].startswith("DUOI") or toks[-1] == "CHOT"):
-        return "Thiếu chiều cao ở cuối? Viết _Tren1_5, _Duoi1_-10 hoặc _CHOT_5"
+        return "Thiếu chiều cao ở cuối? Viết _Z5, _Z-10 hoặc _CHOT_5"
     if any(t in ("TREN0", "DUOI0") for t in toks):
         return "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)"
-    return "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> / _CHOT_<cao>"
+    return "Viết <Mã>_BASE hoặc <Mã>_Z<cao> / <Mã>_CHOT_<cao>"
 
 
 def check_layers(layers) -> list[LayerCheck]:
@@ -481,7 +484,7 @@ def check_blocks(counts: dict[str, int], has_asm: bool, step_blocks=()) -> list[
             out.append(BlockCheck(name, cnt, True, "Khung lắp ghép"))
         elif bn is not None:
             lab = bn.label
-            gap = "" if bn.pos == "BASE" else f", khe {bn.gap:g}"
+            gap = "" if bn.pos == "BASE" else f", cao {bn.gap:g}"
             out.append(BlockCheck(name, cnt, True, lab + gap + (" · 3D" if name in step_blocks else "")))
         elif has_asm:
             out.append(BlockCheck(name, cnt, False, UNREADABLE, suggest_block(name)))

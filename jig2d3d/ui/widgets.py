@@ -1,7 +1,7 @@
 """Ô điều khiển nhỏ dùng chung, không kéo theo thư viện nặng."""
 from __future__ import annotations
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 
 class NoWheelCombo(QtWidgets.QComboBox):
@@ -9,3 +9,25 @@ class NoWheelCombo(QtWidgets.QComboBox):
 
     def wheelEvent(self, e):
         e.ignore()
+
+
+class MinimizableDialog(QtWidgets.QDialog):
+    """Cửa sổ xem trước có đủ nút thu nhỏ / phóng to / đóng. Hộp thoại con không có ô riêng trên taskbar nên bấm
+    thu nhỏ thì thu cả phần mềm xuống; mở lại từ taskbar là về đúng cửa sổ đang xem."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(QtCore.Qt.Window | QtCore.Qt.WindowMinMaxButtonsHint | QtCore.Qt.WindowCloseButtonHint)
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QtCore.QEvent.WindowStateChange and self.isMinimized() and self.parentWidget():
+            before = e.oldState() & ~QtCore.Qt.WindowMinimized
+            QtCore.QTimer.singleShot(0, lambda: self._minimize_app(before))
+
+    def _minimize_app(self, state):
+        self.setWindowState(state)
+        top = self.parentWidget()
+        while top.parentWidget() is not None:
+            top = top.parentWidget()
+        top.window().showMinimized()

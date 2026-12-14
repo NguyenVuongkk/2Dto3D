@@ -84,7 +84,7 @@ def test_check_blocks_only_strict_when_assembly():
     names = {c.name: c for c in asm}
     assert "*U1" not in names
     assert not names["BAD"].ok and names["BAD"].reading == hd.UNREADABLE
-    assert not names["A09_Tren1"].ok and "_Tren1_5" in names["A09_Tren1"].hint
+    assert not names["A09_Tren1"].ok and "_Z5" in names["A09_Tren1"].hint
     assert not names["A09_Tren0_0"].ok and "1" in names["A09_Tren0_0"].hint
     assert names["A02_Tren1_0"].ok and names["lapghep"].ok
     assert [c.ok for c in asm] == sorted(c.ok for c in asm)              # bất thường lên đầu

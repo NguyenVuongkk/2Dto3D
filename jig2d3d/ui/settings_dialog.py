@@ -551,10 +551,12 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         if r.kind != "IGNORE":
             return (tr("Block → Không đọc được vị trí lắp  |  Nếu là Layer → {k} ({desc})",
                        k=tr(KINDS[r.kind]), desc=r.describe()), "warning")
-        return tr("Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<chiều cao>)"), "warning"
+        return tr("Block → Không đọc được (cần dạng <Mã>_BASE, <Mã>_Z<chiều cao> hoặc <Mã>_CHOT_<chiều cao>)"), "warning"
 
     @staticmethod
     def _describe_block(bn) -> str:
+        if bn.pos == "LAP":
+            return tr("Mã: {c} · Cao so với mặt tấm nền: {g} mm", c=bn.code, g=fmt(bn.gap))
         role_txt = tr(BLOCK_ROLES[bn.pos])
         if bn.pos == "BASE":
             return tr("Mã: {c} · Vị trí: {r}", c=bn.code, r=role_txt)

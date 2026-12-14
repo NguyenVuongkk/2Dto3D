@@ -5,8 +5,8 @@
   3. Bảng phụ             : dòng chuyển từ bảng 1, 2 sang (không còn ở bảng cũ) hoặc gõ thêm; chỉ có tổng
                             số lượng do người dùng điền, không nhân theo số bộ
 
-Chuyển bảng theo TÊN BLOCK (mọi lần chèn cùng tên đi cùng nhau). Số lượng cần gia công của một linh kiện là
-tổng số lượng của nó, dù nằm ở bảng nào.
+Block khác tên chỉ vì chiều cao (GA_Z2, GA_Z5) là CÙNG 1 linh kiện (shape_key): gộp 1 dòng và chuyển bảng cùng
+nhau. Số lượng cần gia công của một linh kiện là tổng số lượng của nó, dù nằm ở bảng nào.
 """
 from __future__ import annotations
 
@@ -34,8 +34,19 @@ class ExtraRow:
     material: str = ""
 
 
+def part_code_of(p) -> str:
+    """Mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và chiều cao."""
+    return (p.named or p.bn).code or strip_standard(p.block)
+
+
+def shape_key(p) -> tuple:
+    """Nhận ra cùng 1 linh kiện đặt ở nhiều chiều cao: cùng mã, loại, chiều dày, diện tích viền và thể tích."""
+    return (part_code_of(p).casefold(), is_standard(p.block), round(p.T, 2), round(p.plate.area),
+            round(p.volume / 100))
+
+
 def moved_blocks(asm) -> set[str]:
-    return {r.block for r in asm.extra if r.block}
+    return {p.block for r in asm.extra for p in row_parts(asm, r)}
 
 
 def machined_parts(asm) -> list:
@@ -51,15 +62,19 @@ def standard_parts(asm) -> list:
 
 
 def row_parts(asm, row: ExtraRow) -> list:
-    return [p for p in asm.parts if p.block == row.block] if row.block else []
+    if not row.block:
+        return []
+    keys = {shape_key(p) for p in asm.parts if p.block == row.block}
+    return [p for p in asm.parts if shape_key(p) in keys]
 
 
 def move_to_extra(asm, block: str) -> ExtraRow | None:
     """Chuyển linh kiện sang bảng phụ; số lượng điền sẵn bằng SL tổng lúc chuyển (sau đó người dùng tự sửa)."""
-    count = sum(1 for p in asm.parts if p.block == block)
+    row = ExtraRow(block=block)
+    count = len(row_parts(asm, row))
     if not count or block in moved_blocks(asm):
         return None
-    row = ExtraRow(qty=count * asm.sets, block=block)
+    row.qty = count * asm.sets
     asm.extra.append(row)
     return row
 

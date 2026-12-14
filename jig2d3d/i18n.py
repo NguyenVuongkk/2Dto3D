@@ -57,10 +57,11 @@ ZH = {
     "Giống vát? Viết VAT C<cỡ> hoặc V<góc> sau <sâu>": "像倒角？写成 VAT C<尺寸> 或 V<角度> sau <深度>",
     "Không khớp quy tắc nào → bị bỏ qua. Đổi tên theo bảng quy tắc nếu là nét gia công":
         "不符合任何规则 → 被忽略。若是加工线条，请按规则表改名",
-    "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> / _CHOT_<cao>":
-        "写成 <图号>_BASE 或 <图号>_Tren<级>_<高度> / _Duoi<级>_<高度> / _CHOT_<高度>",
-    "Thiếu chiều cao ở cuối? Viết _Tren1_5, _Duoi1_-10 hoặc _CHOT_5":
-        "末尾缺少高度？写成 _Tren1_5、_Duoi1_-10 或 _CHOT_5",
+    "Viết <Mã>_BASE hoặc <Mã>_Z<cao> / <Mã>_CHOT_<cao>": "写成 <图号>_BASE 或 <图号>_Z<高度> / <图号>_CHOT_<高度>",
+    "Thiếu chiều cao ở cuối? Viết _Z5, _Z-10 hoặc _CHOT_5": "末尾缺少高度？写成 _Z5、_Z-10 或 _CHOT_5",
+    "Hướng tách": "分离方向", "Lên trên": "向上", "Xuống dưới": "向下",
+    "Chuột phải để đổi hướng tách (lên / xuống)": "右键更改分离方向（上 / 下）",
+    "Mã: {c} · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 相对底板顶面高度：{g} mm",
     "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)":
         "安装层级必须从 1 开始（Tren1、Duoi1…）",
     "Mở file bản vẽ DXF (Ctrl+O)": "打开 DXF 图纸文件 (Ctrl+O)",
@@ -475,8 +476,8 @@ ZH = {
     "Block → {b}": "块 → {b}",
     "Block → Không đọc được vị trí lắp  |  Nếu là Layer → {k} ({desc})":
         "块 → 无法读取安装位置  |  若为图层名 → {k}（{desc}）",
-    "Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<chiều cao>)":
-        "块 → 无法读取（需写成 <图号>_BASE 或 <图号>_<位置>[<级>]_<高度>）",
+    "Block → Không đọc được (cần dạng <Mã>_BASE, <Mã>_Z<chiều cao> hoặc <Mã>_CHOT_<chiều cao>)":
+        "块 → 无法读取（需写成 <图号>_BASE、<图号>_Z<高度> 或 <图号>_CHOT_<高度>）",
     "Mã: {c} · Vị trí: {r}": "图号：{c} · 位置：{r}",
     "Mã: {c} · Vị trí: {r} · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 位置：{r} · 相对底板顶面高度：{g} mm",
     "Mã: {c} · Vị trí: {r} (cấp {lv}) · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 位置：{r}（{lv} 级）· 相对底板顶面高度：{g} mm",
@@ -599,6 +600,8 @@ PATTERNS = [
      "块 '{b}'：图纸仍有 {n} 个错误（可在批量导出零件时查看），有错误的线条已忽略。"),
     ("Thiếu tấm BASE trong khung lắp ghép.", "装配框内缺少 BASE 底板。"),
     ("Có {n} block BASE, chỉ cần đúng 1 (lấy '{b}').", "有 {n} 个 BASE 块，只需 1 个（取 '{b}'）。"),
+    ("'{b}' lơ lửng: không chạm chi tiết nào (kiểm tra số chiều cao trong tên block).",
+     "'{b}' 悬空：未接触任何零件（请检查块名称中的高度数值）。"),
     ("'{a}' và '{b}' chạm nhau (thể tích chồng {v} mm³).", "'{a}' 与 '{b}' 相互干涉（重叠体积 {v} mm³）。"),
     ("Đơn vị bản vẽ không phải mm ($INSUNITS={u}). Phần mềm vẫn hiểu là mm.",
      "图纸单位不是毫米 ($INSUNITS={u})。软件仍按毫米处理。"),

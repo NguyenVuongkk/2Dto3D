@@ -7,9 +7,10 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core.assembly import Assembly, explode_offsets, save_positions
+from ..core import alias_memory
+from ..core.assembly import Assembly, explode_offsets, save_positions, set_side
 from ..core.asm_views import export_front_view
-from ..core.bom import (ExtraRow, machined_parts, move_to_extra, remove_row, row_parts, standard_parts,
+from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
 from ..core.drawing_sheet import part_code as sheet_code
 from ..core.materials import material_label
@@ -43,8 +44,10 @@ def part_color(p) -> str:
 
 
 def role_color(p) -> str:
-    c = ROLE_COLORS[p.bn.pos]
-    return c if isinstance(c, str) else c[(p.bn.level - 1) % len(c)]
+    if p.bn.pos in ("BASE", "CHOT"):
+        return ROLE_COLORS[p.bn.pos]
+    c = ROLE_COLORS["DUOI" if p.lift < 0 else "TREN"]
+    return c[(max(abs(p.lift), 1) - 1) % len(c)]
 
 
 def poly_and_edges(verts, tris):
@@ -120,6 +123,11 @@ HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", 
 C_ALIAS, C_QTY, C_TOTAL, C_MAT, C_COLOR, C_MASS, C_PRINT = 1, 2, 3, 4, 5, 6, 7
 
 
+def _row_name(parts) -> str:
+    """Tên ở cột đầu: tên block; dòng gộp nhiều block (khác chiều cao) thì ghi mã bản vẽ."""
+    return strip_standard(parts[0].block) if len({q.block for q in parts}) == 1 else part_code_of(parts[0])
+
+
 class PartTable(QtWidgets.QTableWidget):
     """Bảng linh kiện trong bộ lắp ghép: tên thay thế, số lượng, vật liệu, màu từng dòng."""
     changed = QtCore.Signal()      # đổi vật liệu
@@ -129,6 +137,7 @@ class PartTable(QtWidgets.QTableWidget):
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
     resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
     print_changed = QtCore.Signal()  # tích / bỏ tích cột 'In' (khung bản vẽ)
+    side_changed = QtCore.Signal()   # đổi hướng tách lên / xuống
 
     def __init__(self, asm: Assembly, parts: list | None = None):
         super().__init__(0, len(HEADERS))
@@ -155,14 +164,32 @@ class PartTable(QtWidgets.QTableWidget):
         hh.sectionClicked.connect(self.sort_by)
         self.itemSelectionChanged.connect(self._selected)
         self.itemChanged.connect(self._check_changed)
+        self.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._side_menu)
+
+    def _side_menu(self, at):
+        """Chuột phải: hướng tách tự tính chưa đúng ý thì chọn tay."""
+        row = self.rowAt(at.y())
+        if row < 0 or self.parts[row].bn.pos in ("BASE", "CHOT"):
+            return
+        menu = QtWidgets.QMenu(self)
+        menu.addSection(tr("Hướng tách"))
+        for side, text in (("", "Tự động"), ("up", "Lên trên"), ("down", "Xuống dưới")):
+            act = menu.addAction(tr(text))
+            act.setCheckable(True)
+            act.setChecked(self.parts[row].side == side)
+            act.setData(side)
+        chosen = menu.exec(self.viewport().mapToGlobal(at))
+        if chosen is not None:
+            set_side(self.asm, self.groups[row], chosen.data())
+            self.side_changed.emit()
 
     @staticmethod
     def _group(parts) -> list[list]:
-        """Linh kiện giống nhau (cùng tên block, vị trí theo tên, vật liệu) gộp thành 1 dòng, ghi số lượng."""
+        """Linh kiện giống nhau (kể cả khác chiều cao lắp) gộp thành 1 dòng, ghi số lượng."""
         groups: dict[tuple, list] = {}
         for q in parts:
-            groups.setdefault((q.block, q.bn.pos, q.bn.level, round(q.bn.gap, 4), q.material, q.color,
-                               q.alias), []).append(q)
+            groups.setdefault((*shape_key(q), q.material, q.color, q.alias), []).append(q)
         return list(groups.values())
 
     def set_parts(self, parts: list):
@@ -201,8 +228,9 @@ class PartTable(QtWidgets.QTableWidget):
         self.colors: list[PaletteButton] = []
         self.aliases: list[QtWidgets.QLineEdit] = []
         for row, p in enumerate(self.parts):
-            name_item = QtWidgets.QTableWidgetItem(strip_standard(p.block))
+            name_item = QtWidgets.QTableWidgetItem(_row_name(self.groups[row]))
             name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
+            name_item.setToolTip(tr("Chuột phải để đổi hướng tách (lên / xuống)"))
             name_item.setCheckState(QtCore.Qt.Checked if p.shown else QtCore.Qt.Unchecked)
             self.setItem(row, 0, name_item)
             qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
@@ -358,8 +386,17 @@ class PartTable(QtWidgets.QTableWidget):
         self.painted.emit()
 
     def _alias(self, row: int):
-        for q in self.groups[row]:
-            q.alias = self.aliases[row].text().strip()
+        alias = self.aliases[row].text().strip()
+        codes = {q.bn.code.casefold() for q in self.groups[row]}
+        for q in self.asm.parts:                        # cùng tên linh kiện (khác chiều cao) dùng chung tên phụ
+            if q.bn.code.casefold() in codes:
+                q.alias = alias
+        for other, edit in enumerate(self.aliases):
+            if other != row and self.parts[other].bn.code.casefold() in codes:
+                edit.blockSignals(True)
+                edit.setText(alias)
+                edit.blockSignals(False)
+        alias_memory.remember(codes, alias)
         self.renamed.emit()
 
     def reload_materials(self):
@@ -429,7 +466,8 @@ class ExtraTable(QtWidgets.QTableWidget):
             parts = row_parts(self.asm, row)
             w: dict = {}
             if row.block:
-                self.setItem(r, X_NAME, QtWidgets.QTableWidgetItem(strip_standard(row.block)))
+                name = _row_name(parts) if parts else strip_standard(row.block)
+                self.setItem(r, X_NAME, QtWidgets.QTableWidgetItem(name))
             else:
                 w["code"] = QtWidgets.QLineEdit(row.code)
                 w["code"].setPlaceholderText(tr("Tên / mã linh kiện"))
@@ -488,8 +526,10 @@ class ExtraTable(QtWidgets.QTableWidget):
         if parts:
             for p in parts:
                 p.alias = text
+            alias_memory.remember({p.bn.code for p in parts}, text.strip())
             self.restyled.emit()
         else:
+            alias_memory.remember({row.code}, text.strip())
             self._set(row, "alias", text)
 
     def _material(self, row: ExtraRow, name: str):
@@ -794,6 +834,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.shown_changed.connect(self._shown_changed)
             t.resorted.connect(self._material_changed)
             t.print_changed.connect(self._material_changed)
+            t.side_changed.connect(self._side_changed)
 
         row = QtWidgets.QHBoxLayout()
         self.btn_move = QtWidgets.QPushButton(tr("Chuyển sang bảng phụ"))
@@ -936,6 +977,10 @@ class AssemblyEditor(QtWidgets.QWidget):
     def _issues_changed(self):
         self.refresh()
         self.issues_changed.emit()
+
+    def _side_changed(self):
+        self._material_changed()
+        self.view.place(refit=True)
 
     def _material_changed(self):
         try:

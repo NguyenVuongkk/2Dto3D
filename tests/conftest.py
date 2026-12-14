@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from jig2d3d.core import alias_memory
 from jig2d3d.core import materials as mt
 
 
@@ -13,6 +14,15 @@ def _isolated_materials(tmp_path_factory):
         yield
     finally:
         mt.set_materials_path(None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_alias_memory(tmp_path_factory):
+    alias_memory.set_memory_path(str(tmp_path_factory.mktemp("tenphu") / "ten_phu.json"))
+    try:
+        yield
+    finally:
+        alias_memory.set_memory_path(None)
 
 
 @pytest.fixture(autouse=True)

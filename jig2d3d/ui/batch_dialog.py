@@ -22,6 +22,7 @@ from .palette import PaletteButton
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
 from .viewbar import apply_bg, make_view_bar, view_bg
+from .widgets import MinimizableDialog
 
 THUMB = (320, 240)      # ảnh dựng cho mỗi linh kiện
 CARD = (150, 112)       # ảnh nhỏ trên thẻ
@@ -265,14 +266,13 @@ class PartCard(QtWidgets.QFrame):
                 self.clicked.emit()
 
 
-class PartDialog(QtWidgets.QDialog):
+class PartDialog(MinimizableDialog):
     """Phóng to 1 linh kiện: hình 3D xoay được, đổi tên file, vật liệu, xem lỗi."""
 
     def __init__(self, parent, b: Built):
         super().__init__(parent)
         self.b = b
         self.setWindowTitle(b.name or b.part.name)
-        self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1100, 750)
         v = QtWidgets.QVBoxLayout(self)
         self.plotter = None
@@ -363,7 +363,7 @@ class CardGrid(QtWidgets.QScrollArea):
         self._arrange()
 
 
-class BatchDialog(QtWidgets.QDialog):
+class BatchDialog(MinimizableDialog):
     """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' theo phạm vi đã chọn:
     chỉ bản lắp ráp (mặc định), chỉ linh kiện đã tích chọn, hoặc toàn bộ."""
 
@@ -381,7 +381,6 @@ class BatchDialog(QtWidgets.QDialog):
         self.view = None
         self.renames: list[dict] = []        # đổi tên vật liệu trong lúc xem, cửa sổ chính cập nhật theo
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
-        self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1500, 900)
         self.setWindowState(QtCore.Qt.WindowMaximized)
         lay = QtWidgets.QVBoxLayout(self)

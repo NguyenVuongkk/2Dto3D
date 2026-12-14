@@ -1,11 +1,11 @@
 """Lắp ghép: các block nằm trong khung chữ nhật layer 'lapghep' của file DXF.
 
-Tên block:  <Mã bản vẽ>_<Vị trí>_<Chiều cao>
-  Vị trí : BASE (tấm nền, không cần chiều cao) | Tren1, Tren2… | Duoi1, Duoi2… | CHOT (linh kiện dạng trục)
+Tên block:  <Mã bản vẽ>_Z<Chiều cao>  |  <Mã>_BASE (tấm nền)  |  <Mã>_CHOT_<Chiều cao> (linh kiện dạng trục)
   Chiều cao (mm): mặt trên của linh kiện so với mặt trên của tấm BASE (điểm cao nhất mặt trước, hốc đã phay
-  không tính). 0 = ngang mặt; dương = nhô lên; âm = chìm xuống. Áp dụng như nhau cho Tren, Duoi, CHOT.
-  Tren / Duoi và số cấp N KHÔNG đổi vị trí lắp, chỉ dùng khi tách (nổ) trên mô phỏng: Tren đi lên, Duoi đi
-  xuống, cấp N đi xa gấp N lần cấp 1. CHOT rút lên trên cấp Tren cao nhất.
+  không tính). 0 = ngang mặt; dương = nhô lên; âm = chìm xuống.
+  Tách (nổ) trên mô phỏng được tự tính (_assign_layers): hướng lên / xuống theo phía không vướng tấm nền
+  (người dùng đổi được), nấc theo THỨ TỰ XẾP CHỒNG chứ không theo khoảng cách; CHOT rút lên trên cùng.
+  Tên cũ <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> vẫn đọc được, số cấp không còn dùng.
 Nội dung block là bản vẽ linh kiện (úp/ngửa đã chỉnh sẵn trong block); layer PHOI <dày> là chiều dày
 (với chốt là chiều dài). Vị trí XY và góc xoay lấy thẳng từ hình học đặt trong khung.
 
@@ -26,7 +26,7 @@ import numpy as np
 from shapely import affinity
 from shapely.geometry import Polygon
 
-from . import ignored
+from . import alias_memory, ignored
 from .groups import expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
@@ -40,21 +40,24 @@ from .solid import PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
 MIN_INTERFERE = 2.0       # mm³ – thể tích chạm nhau tối thiểu mới báo (bỏ sai số tạo lưới)
+MIN_STACK = 0.5           # mm² – che nhau nhìn từ trên xuống tối thiểu mới coi là xếp chồng / vướng
+TOUCH_GAP = 0.3           # mm – hở quá mức này với mọi chi tiết khác thì báo lơ lửng
 
 _POS = re.compile(r"(BASE|CHOT|TREN(\d+)|DUOI(\d+))")
 _NUMBER = re.compile(r"-?(?:\d+(?:\.\d+)?|\.\d+)")
+_HEIGHT = re.compile(rf"[Zz]\s*({_NUMBER.pattern})")
 
 
 @dataclass
 class BlockName:
     code: str
-    pos: str          # BASE | TREN | DUOI | CHOT
+    pos: str          # BASE | LAP (tên _Z<cao>) | TREN | DUOI | CHOT
     level: int
     gap: float        # mặt trên linh kiện so với mặt trên tấm BASE (mm)
 
     @property
     def label(self) -> str:
-        return {"BASE": "BASE", "CHOT": "CHOT"}.get(self.pos, f"{self.pos.title()}{self.level}")
+        return {"BASE": "BASE", "CHOT": "CHOT", "LAP": "Lắp"}.get(self.pos, f"{self.pos.title()}{self.level}")
 
 
 def parse_block_name(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> BlockName | None:
@@ -80,6 +83,10 @@ def parse_block_name(name: str, cfg: CompiledNaming | NamingConfig | None = None
         r = pos_of(toks[-2])
         if r and r[0] != "BASE" and (r[0] == "CHOT" or r[1] >= 1):
             return BlockName("_".join(toks[:-2]), r[0], r[1], float(toks[-1].strip().replace(",", ".")))
+    if len(toks) >= 2 and (m := _HEIGHT.fullmatch(toks[-1].strip().replace(",", "."))):
+        rest = toks[:-1]
+        pin = len(rest) >= 2 and (r := pos_of(rest[-1])) and r[0] == "CHOT"
+        return BlockName("_".join(rest[:-1] if pin else rest), "CHOT" if pin else "LAP", 0, float(m.group(1)))
     return None
 
 
@@ -106,6 +113,8 @@ class AsmPart:
     handle: str = ""                     # handle của block chèn trong bản vẽ
     view_z: float | None = None          # đáy linh kiện theo hình chiếu đứng (so với đáy BASE), None = theo tên
     sheet: bool = False                  # tích 'In': xuất khung bản vẽ (chỉ linh kiện mã KTDxxxxxx-xx)
+    side: str = ""                       # hướng tách người dùng chọn: "up" | "down", rỗng = tự xác định
+    lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
 
     @property
     def mass_g(self) -> float:
@@ -113,7 +122,7 @@ class AsmPart:
 
     @property
     def name(self) -> str:
-        return f"{self.bn.code}_{self.bn.label}" if self.bn.pos != "BASE" else self.bn.code
+        return self.bn.code if self.bn.pos in ("BASE", "LAP") else f"{self.bn.code}_{self.bn.label}"
 
     @property
     def volume(self) -> float:
@@ -171,16 +180,12 @@ class Assembly:
 
 
 def explode_layers(asm: Assembly) -> list[int]:
-    """Lớp tách của từng linh kiện theo tên block: 0 = BASE, TrenN = N, DuoiN = -N.
-    Chốt được rút lên trên cấp Tren cao nhất."""
-    layers = [p.bn.level if p.bn.pos == "TREN" else -p.bn.level if p.bn.pos == "DUOI" else 0
-              for p in asm.parts]
-    top = max(layers, default=0)
-    return [max(top, 0) + 1 if p.bn.pos == "CHOT" else k for p, k in zip(asm.parts, layers)]
+    """Nấc tách của từng linh kiện (xem _assign_layers)."""
+    return [p.lift for p in asm.parts]
 
 
 def explode_offsets(asm: Assembly, amount: float) -> list[float]:
-    """Độ dời Z của từng linh kiện ở chế độ nổ (amount 0..1). BASE đứng yên, lớp N dời xa đúng N lần lớp 1."""
+    """Độ dời Z của từng linh kiện ở chế độ nổ (amount 0..1). BASE đứng yên, nấc N dời xa đúng N lần nấc 1."""
     x, y, z = asm.size
     step = max(0.0, amount) * max(z + 20, 0.45 * max(x, y))      # tấm rộng mà mỏng vẫn tách rõ
     return [k * step for k in explode_layers(asm)]
@@ -238,7 +243,7 @@ def build_assembly(base: JigModel) -> Assembly:
         if unnamed:
             add(Issue("warning", f"Block '{name}': tên không ghi vị trí lắp, tạm đặt lên trên tấm nền "
                                  "(chỉnh trên hình chiếu đứng hoặc sửa tên block)."))
-            bn = BlockName(strip_standard(name), "TREN", 1, 0.0)
+            bn = BlockName(strip_standard(name), "LAP", 0, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
             linked.handle = handle
@@ -275,6 +280,7 @@ def build_assembly(base: JigModel) -> Assembly:
     asm.source = base.path
     asm.tag = getattr(base, "asm_set", "")
     load_positions(asm)
+    alias_memory.recall(asm)
     read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
@@ -324,7 +330,7 @@ def restack(asm: Assembly):
     asm.issues = list(asm.read_issues)
     add = asm.issues.append
     for p in asm.parts:
-        p.z0, p.z1 = 0.0, p.T
+        p.z0, p.z1, p.lift = 0.0, p.T, 0
 
     bases = [p for p in asm.parts if p.bn.pos == "BASE"]
     if not bases:
@@ -344,7 +350,102 @@ def restack(asm: Assembly):
         else:
             p.z1 = base_part.z1 + p.bn.gap
             p.z0 = p.z1 - p.T
-    _check_interference(asm)
+    solids: dict[int, object] = {}                  # khối Manifold theo vị trí đã xếp, dùng chung 3 bước dưới
+    _assign_layers(asm, solids)
+    _check_floating(asm, solids)
+    _check_interference(asm, solids)
+
+
+def _solid(asm: Assembly, solids: dict, i: int):
+    if i not in solids:
+        solids[i] = _manifold(asm.parts[i])
+    return solids[i]
+
+
+def _assign_layers(asm: Assembly, solids: dict | None = None):
+    """Nấc tách theo THỨ TỰ XẾP CHỒNG, không theo khoảng cách.
+    Hướng: rút thẳng lên / xuống được mà không vướng tấm BASE thì đi hướng đó; cả 2 hoặc không hướng nào
+    thì theo tâm chi tiết nằm trên hay dưới giữa tấm nền. Nấc: chi tiết che lên nhau (nhìn từ trên) thì cái
+    ở xa tấm nền hơn đi xa hơn 1 nấc, nằm cạnh nhau thì cùng nấc. Chốt đi trên cùng."""
+    solids = {} if solids is None else solids
+    for p in asm.parts:
+        p.lift = 0
+    base_i = next((i for i, p in enumerate(asm.parts) if p.bn.pos == "BASE"), None)
+    if base_i is None:
+        return
+    base = asm.parts[base_i]
+    moving = [i for i, p in enumerate(asm.parts) if p.bn.pos not in ("BASE", "CHOT")]
+    foot, sign = {}, {}
+    for i in moving:
+        p = asm.parts[i]
+        try:
+            foot[i] = _solid(asm, solids, i).project().offset(-0.05)    # co nhẹ: kề vách không tính là che
+        except Exception:
+            foot[i] = None
+        if p.side:
+            sign[i] = 1 if p.side == "up" else -1
+            continue
+        up = down = False
+        if foot[i] is not None:
+            try:
+                plate = _solid(asm, solids, base_i)
+                up = (plate.trim_by_plane((0, 0, 1), p.z0 + 0.01).project() ^ foot[i]).area() > MIN_STACK
+                down = (plate.trim_by_plane((0, 0, -1), 0.01 - p.z1).project() ^ foot[i]).area() > MIN_STACK
+            except Exception:
+                up = down = False
+        if up != down:
+            sign[i] = -1 if up else 1
+        else:
+            sign[i] = 1 if p.z0 + p.z1 >= base.z0 + base.z1 else -1
+
+    def stacked(i, j):
+        if foot[i] is None or foot[j] is None:
+            return asm.parts[i].plate.intersection(asm.parts[j].plate).area > MIN_STACK
+        return (foot[i] ^ foot[j]).area() > MIN_STACK
+
+    def center(i):
+        return (asm.parts[i].z0 + asm.parts[i].z1) / 2
+
+    for s in (1, -1):
+        done: list[int] = []
+        for i in sorted((i for i in moving if sign[i] == s), key=lambda i: s * center(i)):
+            under = [abs(asm.parts[j].lift) for j in done if s * (center(i) - center(j)) > 0.01 and stacked(i, j)]
+            asm.parts[i].lift = s * (1 + max(under, default=0))
+            done.append(i)
+    top = max((p.lift for p in asm.parts), default=0)
+    for p in asm.parts:
+        if p.bn.pos == "CHOT":
+            p.lift = max(top, 0) + 1
+
+
+def _check_floating(asm: Assembly, solids: dict):
+    """Chi tiết không chạm chi tiết nào: thường là gõ sai số chiều cao trong tên block."""
+    if len(asm.parts) < 2:
+        return
+    boxes = []
+    for p in asm.parts:
+        x0, y0, x1, y1 = p.plate.bounds
+        boxes.append((x0, y0, p.z0, x1, y1, p.z1))
+    for i, p in enumerate(asm.parts):
+        if p.bn.pos in ("BASE", "CHOT"):
+            continue
+        A = boxes[i]
+        near = [j for j, B in enumerate(boxes) if j != i
+                and all(A[k] <= B[k + 3] + TOUCH_GAP and B[k] <= A[k + 3] + TOUCH_GAP for k in range(3))]
+        try:
+            held = any(_solid(asm, solids, i).min_gap(_solid(asm, solids, j), 1.0) <= TOUCH_GAP for j in near)
+        except Exception:
+            continue
+        if not held:
+            asm.issues.append(Issue("warning", f"'{p.block}' lơ lửng: không chạm chi tiết nào "
+                                               "(kiểm tra số chiều cao trong tên block)."))
+
+
+def set_side(asm: Assembly, parts, side: str):
+    """Đổi hướng tách ("up" | "down" | "" = tự động) rồi tính lại nấc."""
+    for p in parts:
+        p.side = side
+    _assign_layers(asm)
 
 
 def set_position(asm: Assembly, part: AsmPart, pos: str, level: int = 1, gap: float = 0.0):
@@ -398,6 +499,8 @@ def save_positions(asm: Assembly):
             entry["alias"] = p.alias
         if p.sheet:
             entry["sheet"] = True
+        if p.side:
+            entry["side"] = p.side
         if entry:
             data[key] = entry
     if asm.sort:
@@ -460,6 +563,8 @@ def load_positions(asm: Assembly):
                     p.color = d["color"]
                 p.alias = str(d.get("alias", ""))
                 p.sheet = bool(d.get("sheet", False))
+                if d.get("side") in ("up", "down"):
+                    p.side = d["side"]
                 if "material" in d:
                     if d["material"] in PART_DENSITY or d["material"] == "":
                         p.material = d["material"]
@@ -481,13 +586,13 @@ def _manifold(p: AsmPart):
                          tri_verts=np.asarray(p.tris, dtype=np.uint32)))
 
 
-def _check_interference(asm: Assembly):
+def _check_interference(asm: Assembly, man: dict | None = None):
     asm.interferences = []
     boxes = []
     for p in asm.parts:
         x0, y0, x1, y1 = p.plate.bounds
         boxes.append((x0, y0, p.z0, x1, y1, p.z1))
-    man: dict[int, object] = {}
+    man = {} if man is None else man
     for i, a in enumerate(asm.parts):
         for j in range(i + 1, len(asm.parts)):
             b = asm.parts[j]
