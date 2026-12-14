@@ -481,16 +481,28 @@ def _components(verts, faces, facet, surfs, centers, owner):
                 bad.add(id(c))
         if not bad:
             # vòng tròn đủ: mặt bên kia phải dùng đúng nguyên vòng đó
-            ring_of = {frozenset(r) for c in comps for r in c.rings}
+            rings_of = {id(c): {frozenset(r) for r in c.rings} for c in comps}
+            face_loops: dict[int, set] = {}
+            ring_of = set().union(*rings_of.values())
             for c in comps:
                 for ring in c.rings:
+                    key = frozenset(ring)
+                    seen = set()                        # mỗi mặt / mảng bên kia chỉ xét 1 lần
                     for a, b in zip(ring, ring[1:] + ring[:1]):
                         j = owner["edge"].get((b, a))
                         o = of.get(j)
+                        other = id(o) if o is not None else j
+                        if other in seen:
+                            continue
+                        seen.add(other)
                         if o is not None:
-                            ok = any(frozenset(r) == frozenset(ring) for r in o.rings)
+                            ok = key in rings_of[id(o)]
+                        elif j is not None:
+                            if j not in face_loops:
+                                face_loops[j] = {frozenset(lp) for lp in faces[j]}
+                            ok = key in face_loops[j]
                         else:
-                            ok = j is not None and any(frozenset(lp) == frozenset(ring) for lp in faces[j])
+                            ok = False
                         if not ok:
                             bad.add(id(c))
             pairs = {r for r in ring_of if len(r) == 2}
