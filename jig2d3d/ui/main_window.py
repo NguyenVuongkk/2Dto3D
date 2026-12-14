@@ -1118,8 +1118,9 @@ class MainWindow(QtWidgets.QMainWindow):
         order = {k: i for i, k in enumerate(["PHOI", "THR", "F", "B", "DAO", "VAT", "VTOOL", "LASER", "IGNORE"])}
         order.update({k: len(order) for k in KIND_KEYS if k not in order})
         names = sorted(m.layers, key=lambda n: (order[m.rule(n).kind], m.rule(n).depth or 0, n))
+        hidden = self._hidden_layers()
         for n in names:
-            if self._hidden_layer(n):
+            if n in hidden:
                 continue
             info = m.layers[n]
             r = t.rowCount()
@@ -1150,9 +1151,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self._update_row(r)
         self._filling = False
 
-    def _hidden_layer(self, n):
-        """Layer Gerber không dùng để gia công: không đưa vào bảng (đã gán loại thì vẫn hiện)."""
-        return self.model.rule(n).kind == "IGNORE" and n not in self.model.overrides and is_gerber_layer(n)
+    def _hidden_layers(self) -> set[str]:
+        """Layer không đưa vào bảng: không có nét / chữ nào trong phôi, và layer Gerber không dùng để
+        gia công (đã gán loại thì vẫn hiện)."""
+        m = self.model
+        inside = m.layers_in_plate()
+        return {n for n in m.layers
+                if n not in inside or (m.rule(n).kind == "IGNORE" and n not in m.overrides and is_gerber_layer(n))}
+
+    def _refill_table(self):
+        """Lập lại bảng layer, giữ ô Hiện đang tích."""
+        vis = {self._layer_of_row(r): self.table.item(r, COL_ON).checkState() for r in range(self.table.rowCount())}
+        self._fill_table()
+        self._filling = True
+        for r in range(self.table.rowCount()):
+            n = self._layer_of_row(r)
+            if n in vis:
+                self.table.item(r, COL_ON).setCheckState(vis[n])
+        self._filling = False
 
     def _row_of(self, layer):
         for r in range(self.table.rowCount()):
@@ -1270,8 +1286,15 @@ class MainWindow(QtWidgets.QMainWindow):
         r = self._row_of(layer)
         if r >= 0:
             self._update_row(r)
+        shown = {self._layer_of_row(i) for i in range(self.table.rowCount())}
+        if shown != set(self.model.layers) - self._hidden_layers():     # đổi layer phôi -> đổi danh sách
+            QtCore.QTimer.singleShot(0, self._refill_table_if_open)     # sau khi ô vừa sửa xử lý xong
         self._refresh()
         self.statusBar().showMessage(tr("Đã cập nhật layer '{n}'. Bấm XUẤT 3D để dựng lại.", n=layer))
+
+    def _refill_table_if_open(self):
+        if self.model:
+            self._refill_table()
 
     def _show_layers(self, mode):
         if not self.model:
@@ -1280,9 +1303,8 @@ class MainWindow(QtWidgets.QMainWindow):
             n = self.table.item(r, COL_ON).data(QtCore.Qt.UserRole)
             on = mode is None or self.model.rule(n).kind not in ("IGNORE",)
             self.table.item(r, COL_ON).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
-        for n in self.model.layers:          # layer không có dòng trong bảng vẫn ẩn/hiện theo nút
-            if self._hidden_layer(n):
-                self.view2d.set_layer_visible(n, mode is None)
+        for n in self._hidden_layers():      # layer không có dòng trong bảng vẫn ẩn/hiện theo nút
+            self.view2d.set_layer_visible(n, mode is None or self.model.rule(n).kind != "IGNORE")
         self.view2d.fit()
 
     def _spin(self, tb, label, tip, value, hi: float = 5.0):

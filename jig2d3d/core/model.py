@@ -1046,7 +1046,10 @@ class JigModel:
         src = getattr(self, "_laser_entities", None)
         if src is not None:
             return [e for e in src if e.dxf.layer == layer]
-        out = []
+        return [e for name, e in self._all_texts() if name == layer]
+
+    def _all_texts(self):
+        """(layer, TEXT/MTEXT) của cả bản vẽ; chữ layer '0' trong block theo layer của block."""
         asm = {id(e) for e in getattr(self, "asm_inserts", [])}
 
         def walk(entities, inherit, depth):
@@ -1054,15 +1057,24 @@ class JigModel:
                 kind = e.dxftype()
                 name = inherit if inherit and e.dxf.layer == "0" else e.dxf.layer
                 if kind in ("TEXT", "MTEXT"):
-                    if name == layer:
-                        out.append(e)
+                    yield name, e
                 elif kind == "INSERT" and depth < 8 and id(e) not in asm:
                     try:
-                        walk(e.virtual_entities(), name, depth + 1)
+                        yield from walk(e.virtual_entities(), name, depth + 1)
                     except Exception:
                         pass
 
-        walk(self.doc.modelspace(), None, 0)
+        return walk(self.doc.modelspace(), None, 0)
+
+    def layers_in_plate(self) -> set[str]:
+        """Layer phôi + layer có nét hoặc chữ nằm trong phạm vi phôi. Chưa có phôi: mọi layer."""
+        if self.plate is None:
+            return set(self.layers)
+        zone = self.plate.buffer(0.01)
+        out = {n for n, info in self.layers.items() if info.count or self.rule(n).kind == "PHOI"}
+        for name, e in self._all_texts():
+            if name in self.layers and name not in out and zone.intersects(Point(e.dxf.insert.x, e.dxf.insert.y)):
+                out.add(name)
         return out
 
     def _shx_font(self, entity, attr, find):
