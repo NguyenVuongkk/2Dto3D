@@ -48,18 +48,18 @@ def test_dismissed_drawing_issue_stays_hidden_until_restored(tmp_path):
 def test_dismissed_assembly_issue_hides_every_identical_line(tmp_path):
     doc = ezdxf.new()
     _part(doc, "A01_BASE", 40, 40)
-    _part(doc, "A02_Duoi1_1", 10, 10)               # nằm ngoài tấm nền -> "lơ lửng"
+    _part(doc, "A02_Duoi1_0", 10, 10)               # mặt trên ngang mặt tấm nền -> chạm nhau
     msp = doc.modelspace()
     _rect(msp, "lapghep", -20, -20, 300, 200)
     msp.add_blockref("A01_BASE", (0, 0))
-    msp.add_blockref("A02_Duoi1_1", (100, 0))
-    msp.add_blockref("A02_Duoi1_1", (130, 0))
+    msp.add_blockref("A02_Duoi1_0", (5, 5))
+    msp.add_blockref("A02_Duoi1_0", (25, 5))
     path = _save(tmp_path, doc)
 
     a = build_assembly(JigModel(path))
-    floating = [i for i in a.issues if "lơ lửng" in i.message]
-    assert len(floating) == 2
-    ignored.dismiss(a, a.source, floating[:1])
+    hits = [i for i in a.issues if "chạm nhau" in i.message]
+    assert len(hits) == 2 and hits[0].message == hits[1].message
+    ignored.dismiss(a, a.source, hits[:1])
     assert not a.errors and len(a.ignored) == 2
 
     restack(a)

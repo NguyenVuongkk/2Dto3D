@@ -68,13 +68,13 @@ def selftest() -> int:
     # lắp ghép: 2 block trong khung 'lapghep'
     from jig2d3d.core.assembly import build_assembly, save_assembly_step
     d2 = ezdxf.new()
-    for nm, th in (("T_BASE", 10), ("T_Tren1_0", 5)):
+    for nm, th in (("T_BASE", 10), ("T_Tren1_5", 5)):
         b = d2.blocks.new(nm)
         b.add_lwpolyline([(0, 0), (50, 0), (50, 50), (0, 50)], close=True, dxfattribs={"layer": f"PHOI {th}"})
     m2 = d2.modelspace()
     m2.add_lwpolyline([(0, 0), (200, 0), (200, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
     m2.add_blockref("T_BASE", (10, 10))
-    m2.add_blockref("T_Tren1_0", (20, 20))
+    m2.add_blockref("T_Tren1_5", (20, 20))
     fn3 = os.path.join(os.path.dirname(fn), "asm.dxf")
     d2.saveas(fn3)
     asm = build_assembly(JigModel(fn3))

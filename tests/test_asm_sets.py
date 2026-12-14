@@ -16,10 +16,10 @@ def _two(tmp_path, names=("JIG_TRAI",), name="hai.dxf", edit=None):
     msp = doc.modelspace()
     _rect(msp, "lapghep", 600, -100, 500, 300)
     msp.add_blockref("A01_BASE", (0, 0))
-    msp.add_blockref("A02_Tren1_0", (10, 10))
+    msp.add_blockref("A02_Tren1_3", (10, 10))
     msp.add_blockref("A01_BASE", (700, 0))
-    msp.add_blockref("A02_Tren1_0", (710, 10))
-    msp.add_blockref("A02_Tren1_0", (750, 30))
+    msp.add_blockref("A02_Tren1_3", (710, 10))
+    msp.add_blockref("A02_Tren1_3", (750, 30))
     for k, text in enumerate(names):
         msp.add_text(text, height=10).set_placement((100 + 700 * k, -130))
     if edit:

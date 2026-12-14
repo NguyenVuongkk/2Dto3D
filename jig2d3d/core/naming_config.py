@@ -43,6 +43,15 @@ BLOCK_ROLES: dict[str, str] = {
 }
 
 _NUM = r"\d+(?:\.\d+)?|\.\d+"
+# ghi chú mặc định của bản cũ còn nằm trong file quy tắc đã lưu -> đổi sang ghi chú hiện hành
+_OLD_NOTES = {
+    "Tấm nền, đáy ở z = 0, không ghi khe hở (vd: A01_BASE)":
+        "Tấm nền, đáy ở z = 0, không ghi chiều cao (vd: A01_BASE)",
+    "Lắp lên trên theo cấp 1, 2… và khe hở mm (vd: A02_Tren1_0)":
+        "Tách lên trên, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A02_Tren1_5)",
+    "Lắp xuống dưới theo cấp 1, 2… và khe hở mm (vd: A05_Duoi1_0)":
+        "Tách xuống dưới, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A05_Duoi1_-10)",
+}
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _ALLOWED_KW_RE = re.compile(r"^[\w\s\-]+$")
 
@@ -118,7 +127,7 @@ class NamingConfig:
             note = item.get("note", "")
             if not isinstance(kw, str) or not isinstance(role, str) or not isinstance(note, str):
                 raise ValueError("Trường quy tắc block phải là chuỗi.")
-            blocks.append(BlockKeyword(kw, role, note))
+            blocks.append(BlockKeyword(kw, role, _OLD_NOTES.get(note, note)))
         return cls(version=ver, layer_rules=layers, block_rules=blocks)
 
 
@@ -153,9 +162,9 @@ def default_config() -> NamingConfig:
             LayerKeyword("Defpoints", "IGNORE", "Layer điểm kích thước của CAD (bỏ qua, không cảnh báo)"),
         ],
         block_rules=[
-            BlockKeyword("BASE", "BASE", "Tấm nền, đáy ở z = 0, không ghi khe hở (vd: A01_BASE)"),
-            BlockKeyword("Tren", "TREN", "Lắp lên trên theo cấp 1, 2… và khe hở mm (vd: A02_Tren1_0)"),
-            BlockKeyword("Duoi", "DUOI", "Lắp xuống dưới theo cấp 1, 2… và khe hở mm (vd: A05_Duoi1_0)"),
+            BlockKeyword("BASE", "BASE", "Tấm nền, đáy ở z = 0, không ghi chiều cao (vd: A01_BASE)"),
+            BlockKeyword("Tren", "TREN", "Tách lên trên, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A02_Tren1_5)"),
+            BlockKeyword("Duoi", "DUOI", "Tách xuống dưới, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A05_Duoi1_-10)"),
             BlockKeyword("CHOT", "CHOT", "Chốt trục đứng, ghi kèm độ nhô so với mặt BASE (vd: P1_CHOT_5)"),
             BlockKeyword("lapghep", "LAPGHEP", "Tên block dùng làm khung bao bộ lắp ghép"),
         ],

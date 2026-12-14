@@ -178,12 +178,12 @@ def test_lapghep_lines_negative_gap_material_and_laser_isolation(tmp_path):
     b1 = doc.blocks.new("A_BASE")
     _rect(b1, "PHOI 10", 0, 0, 80, 80)
     _rect(b1, "F2", 10, 10, 30, 30)
-    b2 = doc.blocks.new("B_Tren1_-2")
+    b2 = doc.blocks.new("B_Tren1_3")
     _rect(b2, "PHOI 5", 0, 0, 30, 30)
     p = doc.blocks.new("P_CHOT_3")
     p.add_circle((0, 0), 2, dxfattribs={"layer": "PHOI 8"})
     msp.add_blockref("A_BASE", (10, 10))
-    msp.add_blockref("B_Tren1_-2", (45, 45))   # lún 2 mm vào phần không có hốc -> chạm nhau
+    msp.add_blockref("B_Tren1_3", (45, 45))   # lún 2 mm vào phần không có hốc -> chạm nhau
     msp.add_blockref("P_CHOT_3", (15, 15))
     msp.add_blockref("P_CHOT_3", (75, 75))
     fn = str(tmp_path / "asm_ext.dxf")
@@ -196,9 +196,9 @@ def test_lapghep_lines_negative_gap_material_and_laser_isolation(tmp_path):
     # không bị báo nhầm chữ LASER ở modelspace ngoài block
     assert not any("laser" in i.message.lower() for i in base_part.model.issues)
     # khe âm & lưới chạm nhau được trích xuất
-    top_part = next(x for x in asm.parts if x.block == "B_Tren1_-2")
+    top_part = next(x for x in asm.parts if x.block == "B_Tren1_3")
     assert (top_part.z0, top_part.z1) == (8.0, 13.0)
-    assert any(ba == "A_BASE" and bb == "B_Tren1_-2" and len(it) > 0 for ba, bb, _, _, it in asm.interferences)
+    assert any(ba == "A_BASE" and bb == "B_Tren1_3" and len(it) > 0 for ba, bb, _, _, it in asm.interferences)
     # lưu và nạp lại vật liệu từ .lapghep.json
     base_part.material = "SUS304"
     save_positions(asm)

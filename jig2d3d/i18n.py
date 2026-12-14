@@ -43,7 +43,7 @@ ZH = {
     "Block của bản vẽ": "图纸的块",
     "Layer mẫu": "图层示例", "Block mẫu": "块示例", "Ví dụ": "示例",
     "Nhận dạng": "识别结果", "Số nét": "线条数", "Gợi ý": "提示",
-    "Block": "块", "Đọc được": "读取结果", "Số lần": "次数", "khe": "间隙",
+    "Block": "块", "Đọc được": "读取结果", "Số lần": "次数", "khe": "间隙", "cao": "高度",
     "KHÔNG NHẬN DẠNG": "无法识别", "KHÔNG ĐỌC ĐƯỢC": "无法读取",
     "(không dùng để lắp ghép)": "（不用于装配）",
     "Thiếu số (chiều dày / độ sâu) ngay sau tên": "名称后缺少数字（厚度 / 深度）",
@@ -57,10 +57,10 @@ ZH = {
     "Giống vát? Viết VAT C<cỡ> hoặc V<góc> sau <sâu>": "像倒角？写成 VAT C<尺寸> 或 V<角度> sau <深度>",
     "Không khớp quy tắc nào → bị bỏ qua. Đổi tên theo bảng quy tắc nếu là nét gia công":
         "不符合任何规则 → 被忽略。若是加工线条，请按规则表改名",
-    "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<khe> / _Duoi<cấp>_<khe> / _CHOT_<khe>":
-        "写成 <图号>_BASE 或 <图号>_Tren<级>_<间隙> / _Duoi<级>_<间隙> / _CHOT_<间隙>",
-    "Thiếu khe hở ở cuối? Viết _Tren1_0, _Duoi1_0 hoặc _CHOT_5":
-        "末尾缺少间隙？写成 _Tren1_0、_Duoi1_0 或 _CHOT_5",
+    "Viết <Mã>_BASE hoặc <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> / _CHOT_<cao>":
+        "写成 <图号>_BASE 或 <图号>_Tren<级>_<高度> / _Duoi<级>_<高度> / _CHOT_<高度>",
+    "Thiếu chiều cao ở cuối? Viết _Tren1_5, _Duoi1_-10 hoặc _CHOT_5":
+        "末尾缺少高度？写成 _Tren1_5、_Duoi1_-10 或 _CHOT_5",
     "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)":
         "安装层级必须从 1 开始（Tren1、Duoi1…）",
     "Mở file bản vẽ DXF (Ctrl+O)": "打开 DXF 图纸文件 (Ctrl+O)",
@@ -427,8 +427,8 @@ ZH = {
     "Cài đặt quy tắc đặt tên layer và tên block": "设置图层与块的命名规则",
     "Cài đặt quy tắc đặt tên": "命名规则设置",
     "Chỉ cần gõ từ khoá nhận dạng (không phân biệt chữ hoa/thường, có dấu hay không dấu). "
-    "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số khe hở được giữ cố định để đảm bảo an toàn.":
-        "只需填写识别关键字（不区分大小写及越南语声调）。深度数值、倒角 C、安装级数和间隙的写法保持固定以确保安全。",
+    "Cú pháp đọc số độ sâu, cỡ vát C, cấp lắp và số chiều cao được giữ cố định để đảm bảo an toàn.":
+        "只需填写识别关键字（不区分大小写及越南语声调）。深度数值、倒角 C、安装级数和高度的写法保持固定以确保安全。",
     "Thêm dòng": "添加行",
     "Xoá dòng": "删除行",
     "Khôi phục mặc định": "恢复默认",
@@ -444,11 +444,11 @@ ZH = {
     "Ghi chú": "说明",
     "Thử tên:": "测试名称：",
     "Lưu": "保存",
-    "Quy tắc đọc số khe hở (cố định): ghi số mm ở cuối tên block sau dấu '_' "
-    "(dùng dấu chấm thập phân, hỗ trợ cả số âm như _-0.5; Tấm nền không cần ghi khe hở).":
-        "间隙数字读取规则（固定）：在块名末尾 '_' 后写毫米数（小数用点号，支持负数如 _-0.5；底板无需写间隙）。",
+    "Quy tắc đọc số chiều cao (cố định): số mm cuối tên block sau dấu '_' là mặt trên linh kiện so với "
+    "mặt trên tấm nền (số âm = chìm xuống; dùng dấu chấm thập phân; Tấm nền không cần ghi).":
+        "高度数字读取规则（固定）：块名末尾 '_' 后的毫米数为零件顶面相对底板顶面的高度（负数表示下沉；小数用点号；底板无需填写）。",
     "Ví dụ: PHOI 6, F1.5+1.0--2.5, VAT C1 BOT, THR…": "例如：PHOI 6、F1.5+1.0--2.5、VAT C1 BOT、THR…",
-    "Ví dụ: A01_BASE, KTD02_Tren1_0, P1_CHOT_-1.5, lapghep…": "例如：A01_BASE、KTD02_Tren1_0、P1_CHOT_-1.5、lapghep…",
+    "Ví dụ: A01_BASE, KTD02_Tren1_5, P1_CHOT_-1.5, lapghep…": "例如：A01_BASE、KTD02_Tren1_5、P1_CHOT_-1.5、lapghep…",
     "Gõ thử 1 tên layer hoặc tên block vào ô bên trái để xem kết quả nhận dạng ngay.":
         "在左侧输入框中试填 1 个图层名或块名，即可立即查看识别结果。",
     "{k} <dày>  (vd: {k} 6)": "{k} <厚度>  （如：{k} 6）",
@@ -458,9 +458,9 @@ ZH = {
     "{k}<góc> sau <sâu>  (vd: {k}90 sau 1.0)": "{k}<角度> sau <深度>  （如：{k}90 sau 1.0）",
     "{k} [VAT C<cỡ>]  (vd: {k})": "{k} [VAT C<尺寸>]  （如：{k}）",
     "<Mã>_{k}  (vd: A01_{k})": "<图号>_{k}  （如：A01_{k}）",
-    "<Mã>_{k}<cấp>_<khe>  (vd: A02_{k}1_0)": "<图号>_{k}<级>_<间隙>  （如：A02_{k}1_0）",
-    "<Mã>_{k}<cấp>_<khe>  (vd: A05_{k}1_0)": "<图号>_{k}<级>_<间隙>  （如：A05_{k}1_0）",
-    "<Mã>_{k}_<khe>  (vd: P1_{k}_5)": "<图号>_{k}_<间隙>  （如：P1_{k}_5）",
+    "<Mã>_{k}<cấp>_<cao>  (vd: A02_{k}1_5)": "<图号>_{k}<级>_<高度>  （如：A02_{k}1_5）",
+    "<Mã>_{k}<cấp>_<cao>  (vd: A05_{k}1_-10)": "<图号>_{k}<级>_<高度>  （如：A05_{k}1_-10）",
+    "<Mã>_{k}_<cao>  (vd: P1_{k}_5)": "<图号>_{k}_<高度>  （如：P1_{k}_5）",
     "Layer → Loại: {k}  |  {desc}": "图层 → 类型：{k}  |  {desc}",
     "Layer → Loại: {k} (khớp từ khoá bỏ qua đã khai báo)": "图层 → 类型：{k}（匹配已声明的忽略关键字）",
     "Layer → Loại: {k} (không khớp từ khoá gia công nào)": "图层 → 类型：{k}（未匹配任何加工关键字）",
@@ -469,11 +469,11 @@ ZH = {
     "Block → {b}": "块 → {b}",
     "Block → Không đọc được vị trí lắp  |  Nếu là Layer → {k} ({desc})":
         "块 → 无法读取安装位置  |  若为图层名 → {k}（{desc}）",
-    "Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<khe hở>)":
-        "块 → 无法读取（需写成 <图号>_BASE 或 <图号>_<位置>[<级>]_<间隙>）",
-    "Mã: {c} · Vị trí: {r} · Khe hở: 0 mm": "图号：{c} · 位置：{r} · 间隙：0 mm",
-    "Mã: {c} · Vị trí: {r} · Khe hở: {g} mm": "图号：{c} · 位置：{r} · 间隙：{g} mm",
-    "Mã: {c} · Vị trí: {r} (cấp {lv}) · Khe hở: {g} mm": "图号：{c} · 位置：{r}（{lv} 级）· 间隙：{g} mm",
+    "Block → Không đọc được (cần dạng <Mã>_BASE hoặc <Mã>_<VịTrí>[<cấp>]_<chiều cao>)":
+        "块 → 无法读取（需写成 <图号>_BASE 或 <图号>_<位置>[<级>]_<高度>）",
+    "Mã: {c} · Vị trí: {r}": "图号：{c} · 位置：{r}",
+    "Mã: {c} · Vị trí: {r} · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 位置：{r} · 相对底板顶面高度：{g} mm",
+    "Mã: {c} · Vị trí: {r} (cấp {lv}) · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 位置：{r}（{lv} 级）· 相对底板顶面高度：{g} mm",
     "✓ Bộ quy tắc hợp lệ ({a} từ khoá layer, {b} từ khoá block).":
         "✓ 规则有效（{a} 个图层关键字，{b} 个块关键字）。",
     "… và {n} lỗi khác.": "… 以及其他 {n} 个错误。",
@@ -540,9 +540,9 @@ ZH = {
     "Khung chữ nhật giới hạn vùng bản vẽ cần xuất": "限定需要导出的图纸范围矩形框",
     "Layer mặc định của CAD (bỏ qua, không cảnh báo)": "CAD 默认图层（忽略，不提示异常）",
     "Layer điểm kích thước của CAD (bỏ qua, không cảnh báo)": "CAD 标注定义点图层（忽略，不提示异常）",
-    "Tấm nền, đáy ở z = 0, không ghi khe hở (vd: A01_BASE)": "底板，底面在 z = 0，无需写间隙（如：A01_BASE）",
-    "Lắp lên trên theo cấp 1, 2… và khe hở mm (vd: A02_Tren1_0)": "按 1、2… 级装在上方并写间隙 mm（如：A02_Tren1_0）",
-    "Lắp xuống dưới theo cấp 1, 2… và khe hở mm (vd: A05_Duoi1_0)": "按 1、2… 级装在下方并写间隙 mm（如：A05_Duoi1_0）",
+    "Tấm nền, đáy ở z = 0, không ghi chiều cao (vd: A01_BASE)": "底板，底面在 z = 0，无需写高度（如：A01_BASE）",
+    "Tách lên trên, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A02_Tren1_5)": "向上分离，级数 1、2…；末尾数字为相对底板顶面的高度（如：A02_Tren1_5）",
+    "Tách xuống dưới, cấp 1, 2…; số cuối là chiều cao so mặt tấm nền (vd: A05_Duoi1_-10)": "向下分离，级数 1、2…；末尾数字为相对底板顶面的高度（如：A05_Duoi1_-10）",
     "Chốt trục đứng, ghi kèm độ nhô so với mặt BASE (vd: P1_CHOT_5)": "垂直销类零件，后接高出底板顶面的距离（如：P1_CHOT_5）",
     "Tên block dùng làm khung bao bộ lắp ghép": "用作装配外框的块名称",
 }
@@ -593,10 +593,6 @@ PATTERNS = [
      "块 '{b}'：图纸仍有 {n} 个错误（可在批量导出零件时查看），有错误的线条已忽略。"),
     ("Thiếu tấm BASE trong khung lắp ghép.", "装配框内缺少 BASE 底板。"),
     ("Có {n} block BASE, chỉ cần đúng 1 (lấy '{b}').", "有 {n} 个 BASE 块，只需 1 个（取 '{b}'）。"),
-    ("Có {a} nhưng thiếu {c}: xếp tạm lên cấp thấp nhất hiện có.",
-     "有 {a} 但缺少 {c}：暂时放在现有最低一级上。"),
-    ("'{b}' ({a}) không chồng lên linh kiện nào ở cấp dưới -> lơ lửng, xếp tạm lên cấp đó.",
-     "'{b}'（{a}）与下一级的任何零件都不重叠 -> 悬空，暂时放在该级上。"),
     ("'{a}' và '{b}' chạm nhau (thể tích chồng {v} mm³).", "'{a}' 与 '{b}' 相互干涉（重叠体积 {v} mm³）。"),
     ("Đơn vị bản vẽ không phải mm ($INSUNITS={u}). Phần mềm vẫn hiểu là mm.",
      "图纸单位不是毫米 ($INSUNITS={u})。软件仍按毫米处理。"),

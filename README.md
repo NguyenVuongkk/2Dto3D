@@ -69,7 +69,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
 - **Sắp xếp bảng lắp ghép**: bấm tiêu đề cột, bấm lần nữa để đảo chiều.
 - **Số bộ và 3 bảng BOM** (tab Lắp ghép): điền **Số bộ jig cần sản xuất**; cột **SL tổng** = SL 1 bộ × số bộ.
-  - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_0`;
+  - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_-10`;
     tiền tố không hiện trong tên linh kiện).
   - **Bảng phụ** (chỉ hiện khi có dòng): chọn 1 dòng rồi bấm **Chuyển sang bảng phụ** (mọi linh kiện cùng tên block
     rời bảng cũ, bấm **Trả về** để quay lại), hoặc **Thêm dòng bảng phụ** để gõ linh kiện không có trong bản vẽ.
@@ -96,7 +96,7 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
    Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
    `..._khoi.dxf`.
 2. Mở file đó trong CAD, chọn block, `Ctrl+C` rồi `Ctrl+V` vào khung `lapghep`. Tên block = tên file STEP; có thể đổi
-   tên (vd thêm `_Duoi1_0`) hoặc chọn vị trí lắp ngay trong phần mềm.
+   tên (vd thêm `_Duoi1_-5`) hoặc chọn vị trí lắp ngay trong phần mềm.
 3. Dời / xoay / lật block trong CAD thì linh kiện 3D dời theo. Khối 3D lấy **đúng từ file STEP gốc**; hình 2D chỉ để
    đặt vị trí (sửa nét trong block không đổi khối 3D; phóng to block không phóng khối).
 
@@ -129,23 +129,26 @@ khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = b
 các layer gia công như bình thường). Úp/ngửa linh kiện thì bạn chỉnh ngay trong nội dung block. Vị trí XY và góc xoay lấy
 từ chỗ block được đặt trong khung (không cần quy ước điểm gốc). Phần trong khung không bị đếm là linh kiện riêng khi xuất hàng loạt.
 
-**Tên block**: `MãBảnVẽ_ViTri_KhoảngCách` (đọc từ phải sang trái nên mã có dấu `_` vẫn được; dùng dấu chấm cho số thập phân)
+**Tên block**: `MãBảnVẽ_ViTri_ChiềuCao` (đọc từ phải sang trái nên mã có dấu `_` vẫn được; dùng dấu chấm cho số thập phân),
+vd `KTD002122_Tren1_0`.
 
-| Vị trí | Ý nghĩa | Khoảng cách (mm) |
+| Vị trí | Hướng khi tách (mô phỏng) | Số cuối: chiều cao (mm) |
 |---|---|---|
-| `BASE` | tấm nền, đáy ở z = 0 | không cần ghi (`A01_BASE`) |
-| `Tren1`, `Tren2`… | lắp lên trên; số càng lớn càng xa tấm nền | khe hở từ đáy nó đến **điểm cao nhất mặt trước** của linh kiện cấp dưới (hốc đã phay không tính). `0` = sát |
-| `Duoi1`, `Duoi2`… | lắp xuống dưới | khe hở từ điểm cao nhất của nó đến mặt đáy linh kiện cấp trên (cấp 1: đáy tấm nền) |
-| `CHOT` | linh kiện dạng trục, thẳng đứng; `PHOI <dài>` là chiều dài, viền ngoài là tiết diện (vd hình tròn) | đầu chốt cao hơn điểm cao nhất của tấm nền đúng khoảng cách này (`P1_CHOT_5`) |
+| `BASE` | đứng yên; tấm nền, đáy ở z = 0 | không cần ghi (`A01_BASE`) |
+| `Tren1`, `Tren2`… | đi lên | mặt trên linh kiện so với mặt trên tấm nền |
+| `Duoi1`, `Duoi2`… | đi xuống | như trên |
+| `CHOT` | rút lên trên cấp `Tren` cao nhất; linh kiện dạng trục thẳng đứng, `PHOI <dài>` là chiều dài | như trên (`P1_CHOT_5`) |
 
-Khe hở có thể **âm** khi linh kiện lắp lọt vào hốc hoặc chốt thụt xuống (vd `A07_Tren1_-0.5`, `P2_CHOT_-1`).
+- **Số cuối** là chiều cao sơ bộ: mặt trên của block so với mặt trên của jig (tấm `BASE`, điểm cao nhất mặt trước, hốc
+  đã phay không tính). `0` = ngang mặt, số dương = nhô lên, số âm = chìm xuống. Chữ `Tren` / `Duoi` không đổi chiều cao
+  lắp. Linh kiện muốn đặt nằm trên mặt tấm nền thì ghi số bằng chiều dày của nó.
+- **Số sau `Tren` / `Duoi`** chỉ dùng khi tách: cấp 2 đi xa gấp đôi cấp 1, cấp 3 gấp ba, cấp 4 gấp bốn.
 
-Ví dụ: base dày 10; `Tren1_0` dày 5 nằm ở z 10→15, `Tren1_2` ở 12→17; `Tren2_0` dày 3 ngồi lên Tren1 chồng lên nó: 15→18;
-`Duoi1_0` dày 4: -4→0; `Duoi2_0` dày 2: -6→-4.
+Ví dụ: base dày 10; `Tren1_5` dày 5 nằm ở z 10→15; `Tren1_0` dày 5 nằm ở 5→10 (mặt trên ngang mặt jig);
+`Duoi1_-10` dày 4 nằm ở -4→0 (dưới đáy tấm nền).
+Chiều cao âm như `A07_Tren1_-0.5` hay `P2_CHOT_-1`: mặt trên chìm xuống dưới mặt tấm nền.
 
-Linh kiện cấp N ngồi lên các linh kiện cấp N-1 **chồng lên nó trên mặt phẳng XY**; không chồng lên cái nào thì báo lỗi "lơ lửng".
-Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc, thiếu cấp
-dưới, block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
+Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc (tạm đặt Tren1, nằm trên mặt tấm nền), block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
 ### Nhiều bộ lắp ráp trong 1 bản vẽ
@@ -182,8 +185,7 @@ Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉ
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
 phóng bằng chuột) với:
 
-- thanh **mức tách** (nổ) theo trục Z: khe hở giữa các lớp **bằng nhau**, chốt rút lên trên cùng; chi tiết chồng lên
-  chi tiết khác mà nằm sâu hơn (vd lắp lọt vào rãnh dưới) cũng được tách thành lớp riêng;
+- thanh **mức tách** (nổ) theo trục Z: `Tren` đi lên, `Duoi` đi xuống, cấp N đi xa đúng N lần cấp 1; chốt rút lên trên cùng;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)

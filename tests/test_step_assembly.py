@@ -11,15 +11,15 @@ pytest.importorskip("OCP")
 
 def _asm(tmp_path):
     doc = ezdxf.new()
-    for name, w in (("Đế治具_BASE", 80), ("P_Tren1_0", 20)):
+    for name, w in (("Đế治具_BASE", 80), ("P_Tren1_5", 20)):
         b = doc.blocks.new(name)
         b.add_lwpolyline([(0, 0), (w, 0), (w, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
         b.add_line((5, 20), (w - 5, 20), dxfattribs={"layer": "VAT V60 sau 2"})
     m = doc.modelspace()
     m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
     m.add_blockref("Đế治具_BASE", (10, 10))
-    m.add_blockref("P_Tren1_0", (15, 15))
-    m.add_blockref("P_Tren1_0", (50, 15))
+    m.add_blockref("P_Tren1_5", (15, 15))
+    m.add_blockref("P_Tren1_5", (50, 15))
     path = tmp_path / "a.dxf"
     doc.saveas(path)
     asm = build_assembly(JigModel(str(path)))

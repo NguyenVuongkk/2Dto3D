@@ -616,7 +616,7 @@ def test_batch_name_helpers():
 
 
 def _asm_doc(pin_hole_in_tren1=True, extra=None):
-    """Khung lắp ghép: base dày 10; Tren1 dày 5 (khe 0) + Tren1 khe 2; Tren2 dày 3; Duoi1 dày 4; Duoi2 dày 2; chốt dài 10."""
+    """Khung lắp ghép: base dày 10; Tren1 dày 5 (cao +5) + Tren1 cao +7; Tren2 dày 3; Duoi1 dày 4; Duoi2 dày 2; chốt dài 10."""
     doc = ezdxf.new()
     msp = doc.modelspace()
 
@@ -627,21 +627,21 @@ def _asm_doc(pin_hole_in_tren1=True, extra=None):
             b.add_circle((x, y), 3, dxfattribs={"layer": "THR"})
 
     blk("A01_BASE", 10, 100, 80, holes=[(20, 30)])         # lỗ ở (30, 550)
-    blk("A02_Tren1_0", 5, 60, 60, holes=[(10, 10)] if pin_hole_in_tren1 else [])
-    blk("A03_Tren1_2", 5, 30, 30)
-    blk("A04_Tren2_0", 3, 40, 40)
-    blk("A05_Duoi1_0", 4, 50, 50)
-    blk("A06_Duoi2_0", 2, 40, 40)
+    blk("A02_Tren1_5", 5, 60, 60, holes=[(10, 10)] if pin_hole_in_tren1 else [])
+    blk("A03_Tren1_7", 5, 30, 30)
+    blk("A04_Tren2_8", 3, 40, 40)
+    blk("A05_Duoi1_-10", 4, 50, 50)
+    blk("A06_Duoi2_-14", 2, 40, 40)
     b = doc.blocks.new("P1_CHOT_5")
     b.add_circle((0, 0), 2.5, dxfattribs={"layer": "PHOI 10"})
     msp.add_lwpolyline([(0, 500), (400, 500), (400, 700), (0, 700)], close=True, dxfattribs={"layer": "lapghep"})
     ins = lambda n, x, y, **k: msp.add_blockref(n, (x, y), dxfattribs=k)  # noqa: E731
     ins("A01_BASE", 10, 520)
-    ins("A02_Tren1_0", 20, 540)          # lỗ Tren1 cũng ở (30, 550)
-    ins("A03_Tren1_2", 80, 540)
-    ins("A04_Tren2_0", 30, 550)
-    ins("A05_Duoi1_0", 20, 530)
-    ins("A06_Duoi2_0", 25, 535)
+    ins("A02_Tren1_5", 20, 540)          # lỗ Tren1 cũng ở (30, 550)
+    ins("A03_Tren1_7", 80, 540)
+    ins("A04_Tren2_8", 30, 550)
+    ins("A05_Duoi1_-10", 20, 530)
+    ins("A06_Duoi2_-14", 25, 535)
     ins("P1_CHOT_5", 30, 550)            # chốt đi qua lỗ base và lỗ Tren1
     if extra:
         extra(msp, ins)
@@ -688,11 +688,11 @@ def test_assembly_stacking_heights(tmp_path):
     a = build_assembly(m)
     z = {p.block: (round(p.z0, 3), round(p.z1, 3)) for p in a.parts}
     assert z["A01_BASE"] == (0, 10)
-    assert z["A02_Tren1_0"] == (10, 15)
-    assert z["A03_Tren1_2"] == (12, 17)             # khe 2 từ điểm cao nhất của base
-    assert z["A04_Tren2_0"] == (15, 18)             # ngồi lên Tren1 chồng lên nó
-    assert z["A05_Duoi1_0"] == (-4, 0)
-    assert z["A06_Duoi2_0"] == (-6, -4)
+    assert z["A02_Tren1_5"] == (10, 15)
+    assert z["A03_Tren1_7"] == (12, 17)             # mặt trên cao hơn mặt base 7
+    assert z["A04_Tren2_8"] == (15, 18)             # cấp 2 không đổi chiều cao lắp
+    assert z["A05_Duoi1_-10"] == (-4, 0)
+    assert z["A06_Duoi2_-14"] == (-6, -4)
     assert z["P1_CHOT_5"] == (5, 15)                # chốt dài 10, đầu chốt cao hơn base 5
     assert not a.errors, [i.message for i in a.issues]
     assert np.isclose(a.volume, sum(p.volume for p in a.parts))
@@ -713,37 +713,32 @@ def test_assembly_material_per_part_and_size(tmp_path):
 
 
 def test_assembly_explode_separates_levels(tmp_path):
-    """Chế độ nổ: BASE đứng yên, các cấp tách xa nhau hơn chiều cao cả bộ, chốt rút lên trên cùng."""
+    """Chế độ nổ: BASE đứng yên, Tren đi lên, Duoi đi xuống, cấp N xa gấp N lần cấp 1, chốt trên cùng."""
     from jig2d3d.core.assembly import build_assembly, explode_offsets
     a = build_assembly(_asm(tmp_path, _asm_doc()))
     assert not any(explode_offsets(a, 0))
     dz = {p.block: d for p, d in zip(a.parts, explode_offsets(a, 1.0))}
-    assert dz["A01_BASE"] == 0 and dz["A02_Tren1_0"] > a.size[2]
-    assert dz["P1_CHOT_5"] > dz["A04_Tren2_0"] > dz["A02_Tren1_0"]
-    assert dz["A06_Duoi2_0"] < dz["A05_Duoi1_0"] < -a.size[2]
+    step = dz["A02_Tren1_5"]
+    assert dz["A01_BASE"] == 0 and step > a.size[2]
+    assert dz["A03_Tren1_7"] == step and np.isclose(dz["A04_Tren2_8"], 2 * step)
+    assert np.isclose(dz["A05_Duoi1_-10"], -step) and np.isclose(dz["A06_Duoi2_-14"], -2 * step)
+    assert np.isclose(dz["P1_CHOT_5"], 3 * step)
+    assert np.isclose(explode_offsets(a, 0.5)[1], step / 2)
 
 
-def test_assembly_explode_even_gaps_and_nested_part():
-    """'Duoi1_35' lắp lọt trong khoảng cao của 'Duoi1_0' vẫn tách thành lớp riêng; khe giữa các lớp bằng nhau."""
-    from shapely.geometry import box
-    from jig2d3d.core.assembly import AsmPart, Assembly, BlockName, explode_layers, explode_offsets
+def test_assembly_height_is_top_above_base(tmp_path):
+    """Số cuối = mặt trên linh kiện so với mặt trên BASE, Tren hay Duoi như nhau; âm thì chìm xuống."""
+    from jig2d3d.core.assembly import build_assembly
 
-    def part(pos, level, z0, z1, y0, y1):
-        v = np.array([[0, 0, 0], [100, y1 - y0, z1 - z0]], float)
-        return AsmPart(pos, BlockName("X", pos, level, 0), None, v, [], [], 0, y0, box(0, y0, 100, y1),
-                       z1 - z0, z0, z1)
-
-    a = Assembly([part("BASE", 0, 0, 20, 0, 80), part("DUOI", 1, -45, 0, 0, 15),
-                  part("DUOI", 1, -45, 0, 65, 80), part("DUOI", 1, -45, -35, 0, 15),
-                  part("TREN", 1, 27, 30, 0, 80)])
-    assert explode_layers(a) == [0, -1, -1, -2, 1]
-    assert not any(explode_offsets(a, 0))
-    for amount in (0.1, 0.5, 1.0):
-        d = explode_offsets(a, amount)
-        z = [(p.z0 + s, p.z1 + s) for p, s in zip(a.parts, d)]
-        gaps = [z[0][0] - z[1][1], z[1][0] - z[3][1], z[4][0] - z[0][1]]
-        assert np.allclose(gaps, gaps[0]) and gaps[0] > 7 and d[1] == d[2]
-    assert explode_offsets(a, 1.0)[3] < explode_offsets(a, 0.5)[3]       # kéo càng nhiều càng xa
+    def extra(msp, ins):
+        for name, x in (("B1_Tren1_0", 200), ("B2_Duoi3_0", 230), ("B3_Tren2_-4", 260)):
+            b = msp.doc.blocks.new(name)
+            b.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True, dxfattribs={"layer": "PHOI 2"})
+            ins(name, x, 650)
+    a = build_assembly(_asm(tmp_path, _asm_doc(extra=extra)))
+    z = {p.block: (round(p.z0, 3), round(p.z1, 3)) for p in a.parts}
+    assert z["B1_Tren1_0"] == z["B2_Duoi3_0"] == (8, 10)
+    assert z["B3_Tren2_-4"] == (4, 6)
 
 
 def test_pdf_label_layout():
@@ -762,17 +757,17 @@ def test_assembly_pin_hits_plate_without_hole(tmp_path):
     from jig2d3d.core.assembly import build_assembly
     a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))
     hit = [i.message for i in a.errors if "chạm nhau" in i.message]
-    assert len(hit) == 1 and "P1_CHOT_5" in hit[0] and "A02_Tren1_0" in hit[0]
+    assert len(hit) == 1 and "P1_CHOT_5" in hit[0] and "A02_Tren1_5" in hit[0]
 
 
 def test_assembly_rotation_reuse_and_errors(tmp_path):
     from jig2d3d.core.assembly import build_assembly
 
     def extra(msp, ins):
-        ins("A03_Tren1_2", 300, 600, rotation=90)       # cùng block chèn xoay 90°
-        ins("A03_Tren1_2", 200, 545)                     # cùng block, không xoay: dùng lại lần dựng đầu
+        ins("A03_Tren1_7", 300, 600, rotation=90)       # cùng block chèn xoay 90°
+        ins("A03_Tren1_7", 200, 545)                     # cùng block, không xoay: dùng lại lần dựng đầu
         ins("Ten_sai", 350, 650)                         # tên block không ghi vị trí
-        ins("A07_Tren3_0", 150, 650)                     # Tren3 không chồng lên linh kiện nào ở cấp dưới
+        ins("A07_Tren3_0", 150, 650)                     # nằm ngoài các tấm khác vẫn đặt theo tên
         msp.add_circle((200, 600), 5, dxfattribs={"layer": "F2"})   # đối tượng không phải block trong khung
         doc = msp.doc
         for nm in ("A07_Tren3_0", "Ten_sai"):
@@ -781,14 +776,14 @@ def test_assembly_rotation_reuse_and_errors(tmp_path):
     m = _asm(tmp_path, _asm_doc(extra=extra))
     assert m.asm_loose == 1
     a = build_assembly(m)
-    t1 = [p for p in a.parts if p.block == "A03_Tren1_2"]
+    t1 = [p for p in a.parts if p.block == "A03_Tren1_7"]
     assert len(t1) == 3 and t1[0].model is t1[2].model and t1[0].model is not t1[1].model
     assert np.allclose(t1[2].plate.bounds, [200, 545, 230, 575])     # dời theo điểm chèn
     assert np.allclose(t1[1].plate.bounds, [270, 600, 300, 630])     # 30x30 xoay 90° quanh điểm chèn (300, 600)
     msgs = [i.message for i in a.issues]
     assert any("Ten_sai" in x and "không ghi vị trí" in x for x in msgs)
-    assert any(p.block == "Ten_sai" and p.bn.pos == "TREN" for p in a.parts)   # vẫn đưa vào để chọn vị trí sau
-    assert any("lơ lửng" in x and "A07_Tren3_0" in x for x in msgs)
+    bad = next(p for p in a.parts if p.block == "Ten_sai")
+    assert bad.bn.pos == "TREN" and (bad.z0, bad.z1) == (10, 12)     # tạm đặt đáy trên mặt BASE
     assert any("không phải block" in x for x in msgs)
 
 
@@ -811,9 +806,9 @@ def test_assembly_saved_table_positions_are_ignored(tmp_path):
     m = _asm(tmp_path, _asm_doc())
     a = build_assembly(m)
     with open(positions_path(a), "w", encoding="utf-8") as f:
-        json.dump({"A06_Duoi2_0#0": {"pos": "TREN", "level": 3, "gap": 1.5}}, f)
+        json.dump({"A06_Duoi2_-14#0": {"pos": "TREN", "level": 3, "gap": 1.5}}, f)
     b = build_assembly(m)
-    assert {p.block: p for p in b.parts}["A06_Duoi2_0"].z1 == -4
+    assert {p.block: p for p in b.parts}["A06_Duoi2_-14"].z1 == -4
     assert any("không còn dùng" in i.message for i in b.issues)
 
 
@@ -832,15 +827,15 @@ def test_pdf_table_and_codes(tmp_path):
     from jig2d3d.ui.asm_pdf import bom_rows, part_code
     a = build_assembly(_asm(tmp_path, _asm_doc()))
     part = {p.block: p for p in a.parts}
-    assert part_code(part["A06_Duoi2_0"]) == "A06" and part_code(part["A01_BASE"]) == "A01"
-    set_position(a, part["A06_Duoi2_0"], "TREN", 3)
-    assert part_code(part["A06_Duoi2_0"]) == "A06"
+    assert part_code(part["A06_Duoi2_-14"]) == "A06" and part_code(part["A01_BASE"]) == "A01"
+    set_position(a, part["A06_Duoi2_-14"], "TREN", 3)
+    assert part_code(part["A06_Duoi2_-14"]) == "A06"
     rows = bom_rows(a)
     assert [r[1] for r in rows] == ["A01", "A02", "A03", "A04", "A05", "A06", "P1"]
     assert rows[0][2:6] == ["", "100", "80", "10"] and rows[0][6] == "Nhôm" and rows[0][9].endswith("g")
-    part["A06_Duoi2_0"].alias = "定位销"                  # tên thay thế vào cột riêng, mã bản vẽ giữ nguyên
+    part["A06_Duoi2_-14"].alias = "定位销"                  # tên thay thế vào cột riêng, mã bản vẽ giữ nguyên
     row = next(r for r in bom_rows(a) if r[1] == "A06")
-    assert row[2] == "定位销" and part_code(part["A06_Duoi2_0"]) == "定位销"
+    assert row[2] == "定位销" and part_code(part["A06_Duoi2_-14"]) == "定位销"
 
 
 def test_assembly_step_and_i18n(tmp_path):
