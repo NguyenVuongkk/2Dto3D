@@ -43,7 +43,7 @@ _DEFAULT_NOTES = (
 )
 
 
-class _NoWheelCombo(QtWidgets.QComboBox):
+class NoWheelCombo(QtWidgets.QComboBox):
     """Ô chọn loại trong bảng: bỏ qua con lăn chuột để cuộn bảng không vô tình đổi loại."""
 
     def wheelEvent(self, e):
@@ -272,7 +272,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         it_kw.setForeground(QtGui.QColor(theme.ACCENT_HOVER))
         self.t_layer.setItem(r, COL_KW, it_kw)
 
-        cb = _NoWheelCombo()
+        cb = NoWheelCombo()
         for k, label in LAYER_KINDS.items():
             cb.addItem(tr(label), k)
         cb.setCurrentIndex(max(0, cb.findData(kind)))
@@ -298,7 +298,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         it_kw.setForeground(QtGui.QColor(theme.ACCENT_HOVER))
         self.t_block.setItem(r, COL_KW, it_kw)
 
-        cb = _NoWheelCombo()
+        cb = NoWheelCombo()
         for k, label in BLOCK_ROLES.items():
             cb.addItem(tr(label), k)
         cb.setCurrentIndex(max(0, cb.findData(role)))

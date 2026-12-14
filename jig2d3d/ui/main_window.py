@@ -13,7 +13,7 @@ from .. import __version__, i18n
 from ..i18n import LANGS, Bind, tr
 from ..core.model import JigModel, issue_points_3d
 from ..core.naming_config import get_load_warning
-from ..core.rules import KINDS, LayerRule, fmt
+from ..core.rules import KINDS, LayerRule, fmt, is_gerber_layer
 from ..core.batch import export_notes, select_parts
 from ..core.solid import build_solid, laser_lines, mesh_volume
 from ..core.assembly import save_assembly_step  # noqa: F401  (đảm bảo PyInstaller gom module)
@@ -22,7 +22,7 @@ from .issue_actions import ISSUE_ROLE, IssueActions
 from .help_data import collect_from_model
 from .help_dialog import HelpDialog, NameCheckDialog
 from .icons import load_icon
-from .settings_dialog import NamingSettingsDialog
+from .settings_dialog import NamingSettingsDialog, NoWheelCombo
 from ..core.asm_sets import asm_sets, use_set
 from ..core.assembly import save_positions
 from .batch_dialog import AsmJob, BatchDialog, BuildJob, ExportJob, render_thumbs
@@ -1117,6 +1117,8 @@ class MainWindow(QtWidgets.QMainWindow):
         order.update({k: len(order) for k in KIND_KEYS if k not in order})
         names = sorted(m.layers, key=lambda n: (order[m.rule(n).kind], m.rule(n).depth or 0, n))
         for n in names:
+            if self._hidden_layer(n):
+                continue
             info = m.layers[n]
             r = t.rowCount()
             t.insertRow(r)
@@ -1132,7 +1134,7 @@ class MainWindow(QtWidgets.QMainWindow):
             it = QtWidgets.QTableWidgetItem(n)
             it.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
             t.setItem(r, COL_NAME, it)
-            cb = QtWidgets.QComboBox()
+            cb = NoWheelCombo()      # lăn chuột chỉ cuộn bảng, đổi loại phải bấm chọn
             row_kinds = KIND_KEYS if m.rule(n).kind in ("LAPGHEP", "XUAT") else EDIT_KINDS
             for k in row_kinds:
                 cb.addItem(tr(KINDS[k]), k)
@@ -1145,6 +1147,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 t.setItem(r, c, x)
             self._update_row(r)
         self._filling = False
+
+    def _hidden_layer(self, n):
+        """Layer Gerber không dùng để gia công: không đưa vào bảng (đã gán loại thì vẫn hiện)."""
+        return self.model.rule(n).kind == "IGNORE" and n not in self.model.overrides and is_gerber_layer(n)
 
     def _row_of(self, layer):
         for r in range(self.table.rowCount()):
@@ -1272,6 +1278,9 @@ class MainWindow(QtWidgets.QMainWindow):
             n = self.table.item(r, COL_ON).data(QtCore.Qt.UserRole)
             on = mode is None or self.model.rule(n).kind not in ("IGNORE",)
             self.table.item(r, COL_ON).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
+        for n in self.model.layers:          # layer không có dòng trong bảng vẫn ẩn/hiện theo nút
+            if self._hidden_layer(n):
+                self.view2d.set_layer_visible(n, mode is None)
         self.view2d.fit()
 
     def _spin(self, tb, label, tip, value, hi: float = 5.0):

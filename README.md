@@ -267,6 +267,13 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 **Mỗi layer chỉ mang 1 ý nghĩa**: phần mềm đọc từ đầu tên, gặp loại nào thì dừng ở đó
 (vd `F1.2 VAT C1` chỉ hiểu là phay F1.2, phần vát bị bỏ qua; `B2.0 - C1.5` chỉ hiểu là B2.0).
 
+**Layer mạch in (Gerber)** chèn vào để tham chiếu – `TOP_…` / `BOT_…` (silk, solder, paste, mask, copper), `BOARD_OUTLINE`,
+`DRILL`, `PANEL`, `GTL`/`GTS`/`GKO`/`GM1`…, cùng `Defpoints` – được bỏ qua hẳn: không hiện ở bảng layer, không báo
+"không nhận dạng" (vẫn vẽ trên bản vẽ 2D). Muốn gia công theo layer nào trong số này thì khai từ khoá ở nút **Cài đặt**
+hoặc đổi tên layer theo quy ước dưới đây.
+
+Ở bảng layer, lăn chuột trên cột **Loại** chỉ cuộn bảng; muốn đổi loại phải bấm vào ô và chọn.
+
 | Loại | Mẫu tên | Ý nghĩa | Vẽ nét |
 |---|---|---|---|
 | Phôi (bắt buộc) | `PHOI 6`, `PHOI6`, `PHOI_6` | Biên dạng phôi, dày 6 mm | 1 đường kín |

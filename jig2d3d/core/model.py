@@ -19,7 +19,7 @@ from .bigfont import find_bigfont
 from .cad_text import cjk_text_paths, has_cjk
 from . import ignored
 from .naming_config import is_frame_block
-from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, parse_layer
+from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_gerber_layer, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
@@ -589,7 +589,7 @@ class JigModel:
         self._check_chamfers()
         self._check_laser()
         for n, info in self.layers.items():
-            if self.rule(n).kind == "IGNORE" and info.count and n not in ("0", "Defpoints"):
+            if self.rule(n).kind == "IGNORE" and info.count and n != "0" and not is_gerber_layer(n):
                 add(Issue("info", f"Layer '{n}' có {info.count} nét trong phôi nhưng không nhận dạng "
                                   "-> bỏ qua. Đổi loại ở bảng layer nếu cần.", n))
         order = {"error": 0, "warning": 1, "info": 2}

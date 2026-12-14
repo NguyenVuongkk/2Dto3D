@@ -18,7 +18,7 @@ from ..core.naming_config import (
     is_frame_block,
     normalize,
 )
-from ..core.rules import KINDS
+from ..core.rules import KINDS, is_gerber_layer
 
 Pair = tuple[str, str]
 
@@ -457,7 +457,7 @@ def check_layers(layers) -> list[LayerCheck]:
             continue
         ok, reading, hint = True, k, ""
         if k == "IGNORE":
-            if not is_explicit_ignore(name) and total > 0:
+            if not is_explicit_ignore(name) and not is_gerber_layer(name) and total > 0:
                 ok, reading, hint = False, UNRECOGNIZED, suggest_layer(name)
         elif k in ("PHOI", "F", "B", "VTOOL") and not r.depth:
             ok, hint = False, "Thiếu số (chiều dày / độ sâu) ngay sau tên"
