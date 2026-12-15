@@ -21,7 +21,8 @@ Không có linter cấu hình. Người dùng chạy phần mềm bằng `run_wi
 
 ## Quy trình git (người dùng đã cho phép lâu dài – không hỏi lại)
 - Nhánh chính (mặc định trên GitHub) là `claude/optimistic-pascal-uvo81g` – repo không có `main`.
-- Mọi thay đổi trong một dự án gộp về **một chỗ**: sau mỗi lần sửa xong (test đạt) thì commit, đẩy lên nhánh làm việc của phiên **và** đẩy thẳng (fast-forward) lên nhánh chính, không hỏi người dùng. Không fast-forward được thì merge nhánh chính vào nhánh làm việc trước rồi đẩy.
+- **Mặc định làm thẳng trên nhánh chính, không tự tạo nhánh / worktree / phiên tách nhánh** khi người dùng chưa yêu cầu (họ chưa quen chia nhánh và đã bị rối vì quá nhiều nhánh; mỗi cuộc trò chuyện mới vẫn làm trên nhánh chính). Chi tiết ở skill `lam-tren-nhanh-chinh`. Đã gộp hết các nhánh cũ về nhánh chính ngày 2026-12-15.
+- Mọi thay đổi gộp về **một chỗ**: sau mỗi lần sửa xong (test đạt) thì commit trên nhánh chính rồi đẩy `git push origin HEAD`, không hỏi người dùng. Bị từ chối vì phiên khác vừa đẩy thì `git pull --no-rebase` rồi đẩy lại. Nếu phiên đang ở một nhánh khác (app tự tạo), gộp nhánh đó vào nhánh chính rồi đẩy.
 - Repo công khai: không commit file DXF/bản vẽ của khách; test dùng DXF tự dựng.
 - Skill dự án ở `.claude/skills/` (vd `nhan-dang-vung-phay`) – sửa logic nhận dạng thì cập nhật skill cùng lúc.
 
