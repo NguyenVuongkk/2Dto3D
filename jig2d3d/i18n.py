@@ -306,6 +306,7 @@ ZH = {
     "Toàn bộ": "全部",
     "Chọn tất cả": "全选",
     "Xem lỗi": "查看错误",
+    "Bấm đúp vào một dòng để mở linh kiện đó, mũi tên đỏ chỉ đúng chỗ lỗi.": "双击某一行打开该零件，红色箭头指向错误位置。",
     "Danh sách lỗi": "错误列表",
     "Vị trí (X, Y) mm": "位置 (X, Y) mm",
     "Lỗi": "错误",

@@ -285,7 +285,7 @@ def repaint_cards(cards: list["PartCard"]):
 class PartDialog(MinimizableDialog):
     """Phóng to 1 linh kiện: hình 3D xoay được, đổi tên file, vật liệu, xem lỗi."""
 
-    def __init__(self, parent, b: Built):
+    def __init__(self, parent, b: Built, issue=None):
         super().__init__(parent)
         self.b = b
         self.setWindowTitle(b.name or b.part.name)
@@ -304,6 +304,8 @@ class PartDialog(MinimizableDialog):
             v.addWidget(make_view_bar(self.plotter))
             v.addWidget(self.plotter.interactor, 1)
             set_view(self.plotter, zoom=1.2)
+            if issue is not None and b.model is not None:
+                self._mark_issue(issue)
 
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel(tr("Tên file STEP (không gồm .step)")))
@@ -342,6 +344,28 @@ class PartDialog(MinimizableDialog):
         close = QtWidgets.QPushButton(tr("Đóng"))
         close.clicked.connect(self.accept)
         v.addWidget(close, 0, QtCore.Qt.AlignRight)
+
+    def _mark_issue(self, issue):
+        """Mũi tên đỏ tại từng vị trí của lỗi, dời camera tới vị trí đầu tiên."""
+        import pyvista as pv
+        from ..core.model import issue_points_3d
+        pts = issue_points_3d(self.b.model, issue)
+        if not pts:
+            return
+        bd = self.mesh.bounds
+        L = float(np.clip(0.08 * max(bd[1] - bd[0], bd[3] - bd[2]), 8.0, 40.0))
+        o = np.array((-0.45, -0.6, 1.2))
+        for k, (x, y, z, back) in enumerate(pts):
+            d = o * np.array((1, 1, -1 if back else 1)) / np.linalg.norm(o)
+            arrow = pv.Arrow(start=np.array((x, y, z)) + d * L, direction=-d, scale=L, tip_length=0.35,
+                             tip_radius=0.13, shaft_radius=0.045)
+            self.plotter.add_mesh(arrow, color="#ff2020", name=f"_mark{k}", pickable=False,
+                                  smooth_shading=True, render=False, reset_camera=False)
+        x, y, z, _ = pts[0]
+        cam = self.plotter.camera
+        cam.position = tuple(np.array(cam.position) + (np.array((x, y, z)) - np.array(cam.focal_point)))
+        cam.focal_point = (x, y, z)
+        self.plotter.render()
 
     def done(self, r):
         self.b.name = self.edit.text().strip()
@@ -503,18 +527,21 @@ class BatchDialog(MinimizableDialog):
             theme.set_prop(self.lbl, tone="error" if n else "success", weight="bold")
 
         def list_errors():
-            rows = []                                  # (linh kiện, layer, vị trí, nội dung)
+            rows, src = [], []                         # rows: (linh kiện, layer, vị trí, nội dung); src: (Built, Issue)
             for b in items:
                 nm = b.name or b.part.name
                 if b.error:
                     rows.append((nm, "", "", tr("Không dựng được 3D: {e}", e=b.error)))
+                    src.append((b, None))
                 for i in (b.model.errors if b.model else []):
                     pos = f"({i.where[0]:.1f}, {i.where[1]:.1f})" if i.where is not None else ""
-                    rows.append((nm, i.layer, pos, i.message))
+                    rows.append((nm, i.layer, pos, tr(i.message)))
+                    src.append((b, i))
             if asm is not None:
                 for i in asm.errors:
                     pos = f"({i.where[0]:.1f}, {i.where[1]:.1f})" if i.where is not None else ""
-                    rows.append((tr("Bản lắp ráp"), i.layer, pos, i.message))
+                    rows.append((tr("Bản lắp ráp"), i.layer, pos, tr(i.message)))
+                    src.append((None, None))
             dlg = QtWidgets.QDialog(self)
             dlg.setWindowTitle(tr("Danh sách lỗi"))
             dlg.resize(900, 420)
@@ -530,6 +557,13 @@ class BatchDialog(MinimizableDialog):
             tbl.resizeColumnsToContents()
             tbl.setWordWrap(True)
             v.addWidget(tbl)
+            v.addWidget(QtWidgets.QLabel(tr("Bấm đúp vào một dòng để mở linh kiện đó, mũi tên đỏ chỉ đúng chỗ lỗi.")))
+
+            def open_row(r, _c):
+                b, iss = src[r]
+                if b is not None:
+                    PartDialog(dlg, b, iss).exec()
+            tbl.cellDoubleClicked.connect(open_row)
             dlg.exec()
 
         for card in self.cards:
