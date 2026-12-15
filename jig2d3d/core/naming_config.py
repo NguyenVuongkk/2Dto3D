@@ -214,6 +214,7 @@ class CompiledNaming:
     dao_re: re.Pattern | None
     vat_head_re: re.Pattern | None
     vat_bot_re: re.Pattern | None
+    vat_inline_re: re.Pattern | None
     f_re: re.Pattern | None
     b_re: re.Pattern | None
     f_head_re: re.Pattern | None
@@ -277,6 +278,10 @@ def compile_config(cfg: NamingConfig) -> CompiledNaming:
     vat_head_re = re.compile(rf"^(?:{vat_alt})") if vat_alt else None
     vat_bot_re = re.compile(rf"^(?:BOT|TOP)\b.*\b(?:{vat_alt})") if vat_alt else None
 
+    # vát ghi chung tên layer phay: 'B0.4 vat C0.3' (có thể kèm độ sâu mép 'VAT 0.1+C0.3', chỉ lấy C)
+    vat_inline_re = (re.compile(rf"\b(?:{vat_alt})\s*(?:(?:{_NUM})\s*\+\s*)?C?\s*({_NUM})")
+                     if vat_alt else None)
+
     f_alt = _alt_sorted(by_kind["F"])
     b_alt = _alt_sorted(by_kind["B"])
     tail = rf"\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(--|=|-)\s*({_NUM}))?"
@@ -311,6 +316,7 @@ def compile_config(cfg: NamingConfig) -> CompiledNaming:
         dao_re=dao_re,
         vat_head_re=vat_head_re,
         vat_bot_re=vat_bot_re,
+        vat_inline_re=vat_inline_re,
         f_re=f_re,
         b_re=b_re,
         f_head_re=f_head_re,

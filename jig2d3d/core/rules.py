@@ -36,7 +36,7 @@ class LayerRule:
     kind: str = "IGNORE"
     depth: float | None = None      # F/B: tổng độ sâu; PHOI: chiều dày
     start: float | None = None      # F1.47+... -> 1.47 (đã phay trước)
-    chamfer: float | None = None    # VAT/DAO: cạnh vát C
+    chamfer: float | None = None    # VAT/DAO: cạnh vát C; F/B: vát mép phay ghi chung tên ('B0.4 vat C0.3')
     offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
     angle: float | None = None      # VTOOL: góc dao (độ)
     side: str = "F"                 # VAT/DAO: mặt F hoặc B
@@ -53,6 +53,8 @@ class LayerRule:
                 s += tr(" (từ {s})", s=fmt(self.start))
             if self.rim:
                 s += tr(", phay viền ngoài")
+            if self.chamfer:
+                s += tr(", vát mép C{c}", c=fmt(self.chamfer))
             return s
         if k == "VAT":
             s = tr("Vát C{c} mặt sau" if self.side == "B" else "Vát C{c} mặt trước", c=fmt(self.chamfer))
@@ -157,6 +159,8 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
                 r.depth = s
             if len(terms) > 1:
                 r.start = terms[0]
+            if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n, m.end())):
+                r.chamfer = float(mv.group(1))
             if re.search(r"\bVIEN\b", n):
                 r.rim = True
             elif re.search(r"\bTRONG\b", n):

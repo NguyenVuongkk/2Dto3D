@@ -143,6 +143,7 @@ ZH = {
     "Mặt sau sâu {d}": "背面深 {d}",
     " (từ {s})": "（自 {s} 起）",
     ", phay viền ngoài": "，铣外缘",
+    ", vát mép C{c}": "，边缘倒角 C{c}",
     "Vát C{c} mặt trước": "正面倒角 C{c}",
     "Vát C{c} mặt sau": "背面倒角 C{c}",
     ", thấp hơn mặt {o}": "，低于表面 {o}",

@@ -273,7 +273,7 @@ Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ C
 
 Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `Vát`, `Đảo`, `Thông` đều được). Số thập phân dùng dấu chấm.
 **Mỗi layer chỉ mang 1 ý nghĩa**: phần mềm đọc từ đầu tên, gặp loại nào thì dừng ở đó
-(vd `F1.2 VAT C1` chỉ hiểu là phay F1.2, phần vát bị bỏ qua; `B2.0 - C1.5` chỉ hiểu là B2.0).
+(vd `B2.0 - C1.5` chỉ hiểu là B2.0). Ngoại lệ duy nhất: layer phay `F`/`B` được ghi thêm `VAT C…` để vát luôn mép phay của chính nó (vd `B0.4 vat C0.3`, xem bảng dưới).
 
 **Layer mạch in (Gerber)** chèn vào để tham chiếu – `TOP_…` / `BOT_…` (silk, solder, paste, mask, copper), `BOARD_OUTLINE`,
 `DRILL`, `PANEL`, `GTL`/`GTS`/`GKO`/`GM1`…, cùng `Defpoints` – được bỏ qua hẳn: không hiện ở bảng layer, không báo
@@ -290,6 +290,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 | | `F1.2+1.1` | Không ghi tổng → tự cộng = 2.3 | |
 | | `F3 VIEN` / `F3 TRONG` | Ép nét kín lớn sát mép phôi là phay viền ngoài / phay bên trong | |
 | Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5 TRONG` | Như mặt trước, tính từ mặt sau | Đường kín |
+| Phay + vát cùng layer | `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
 | Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
 | Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |

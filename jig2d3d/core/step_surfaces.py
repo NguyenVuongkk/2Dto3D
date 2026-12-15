@@ -108,8 +108,7 @@ def _known_surfaces(model, centers, origin) -> dict:
                         circles.append((c, float(np.hypot(sg[1][0] - c[0], sg[1][1] - c[1]))))
     T = model.thickness
     chamfers = set()                                # (z mép, hướng vào phôi, cỡ vát)
-    for n in model.layers_of("VAT", "DAO"):
-        r = model.rule(n)
+    for n, r in (*model.chamfer_rules(), *((n, model.rule(n)) for n in model.layers_of("DAO"))):
         if not r.chamfer:
             continue
         for side in ("F", "B") if r.side not in ("F", "B") else (r.side,):

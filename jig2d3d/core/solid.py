@@ -468,8 +468,7 @@ def _build_solid(model: JigModel, coarse: float):
         plate = plate - Manifold.batch_boolean(cuts, OpType.Add)
 
     chams = []
-    for n in model.layers_of("VAT"):
-        r = model.rule(n)
+    for n, r in model.chamfer_rules():
         for pts in model.open_paths.get(n, []):
             chams += _chamfer_solids(model, path(pts), r, T, circles)
     for n in model.layers_of("DAO"):

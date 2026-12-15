@@ -586,7 +586,7 @@ class JigModel:
             if reg is not None and not reg.is_empty:
                 self.regions[n] = reg
         self._decide_rims(rim_cands, T)
-        for n in self.layers_of("VAT", "LASER"):
+        for n in {*self.layers_of("VAT", "LASER"), *(n for n, _ in self.chamfer_rules())}:
             self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
         self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
         for n in self.layers_of("VTOOL"):
@@ -931,6 +931,18 @@ class JigModel:
                 "warning", f"Thành ngang mỏng {rng} mm < {fmt(w)}: thành đứng giữa 2 hốc hoặc hốc với mép phôi "
                            f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)], _spots(ps)))
 
+    def chamfer_rules(self) -> list[tuple[str, LayerRule]]:
+        """[(layer, quy tắc vát)]: layer VAT, và layer phay F/B có ghi vát chung tên ('B0.4 vat C0.3' vát mép
+        phay ở mặt của chính layer đó). Quy tắc trả về luôn có loại VAT để dùng chung đường xử lý vát."""
+        out = []
+        for n in self.layers_of("VAT", "F", "B"):
+            r = self.rule(n)
+            if r.kind == "VAT":
+                out.append((n, r))
+            elif r.chamfer:
+                out.append((n, LayerRule("VAT", chamfer=r.chamfer, side=r.kind)))
+        return out
+
     def _chamfer_tools(self):
         """Các mặt vát: [(layer, mặt, nửa góc rad, độ sâu mũi, độ sâu mép trên, MultiLineString)].
 
@@ -943,8 +955,7 @@ class JigModel:
             ls = [pts for pts, _ in self.tool_paths.get(n, []) if len(pts) > 1]
             if r.angle and r.depth and 10 <= r.angle < 180 and ls:
                 out.append((n, r.side, np.radians(r.angle / 2), r.depth, 0.0, MultiLineString(ls)))
-        for n in self.layers_of("VAT"):
-            r = self.rule(n)
+        for n, r in self.chamfer_rules():
             if not r.chamfer:
                 continue
             by_off: dict[float, list] = {}     # nhóm nét theo độ sâu mép (tự nhận theo từng nét)
@@ -1064,15 +1075,20 @@ class JigModel:
         return best
 
     def _check_chamfers(self):
-        for n in self.layers_of("VAT"):
-            r = self.rule(n)
+        for n, r in self.chamfer_rules():
             if not r.chamfer:
                 self.issues.append(Issue("error", f"Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", n))
                 continue
-            for pts in self.open_paths.get(n, []):
-                if path_rule(self, pts, r) is None:
+            paths = self.open_paths.get(n, [])
+            bad = [pts for pts in paths if path_rule(self, pts, r) is None]
+            if self.rule(n).kind == "VAT":
+                for pts in bad:
                     self.issues.append(Issue("warning", f"Layer '{n}': nét vát không nằm trên mép phay nào "
                                                         "-> bỏ qua khi dựng 3D.", n, tuple(pts[0]), [pts]))
+            elif paths and len(bad) == len(paths):       # vát ghi chung tên layer phay: chỉ báo khi không nét nào vát được
+                self.issues.append(Issue("warning", f"Layer '{n}': không nét nào nằm trên mép phay để vát "
+                                                    f"C{fmt(r.chamfer)} -> bỏ qua khi dựng 3D.", n,
+                                         tuple(paths[0][0]), paths[:1]))
 
     def laser_paths(self, layer: str) -> list[np.ndarray]:
         """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""

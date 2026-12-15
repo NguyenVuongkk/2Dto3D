@@ -303,8 +303,7 @@ def _chamfers(o, model: JigModel, shape):
     """Vát cạnh theo layer VAT và đỉnh đảo DAO."""
     T = model.thickness
     specs = []   # (đường 2D, z mép, C, LayerRule đã giải offset)
-    for n in model.layers_of("VAT"):
-        r = model.rule(n)
+    for n, r in model.chamfer_rules():
         if not r.chamfer:
             continue
         for pts in model.open_paths.get(n, []):

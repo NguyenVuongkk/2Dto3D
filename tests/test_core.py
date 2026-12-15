@@ -992,3 +992,40 @@ def test_laser_text_engraved_in_solid_and_step(tmp_path):
     assert "@LASER" in labels
     assert abs(shape_volume(build_step_shape(m)) - expect) < 0.05
 
+
+
+def test_parse_mill_with_chamfer_in_name():
+    """'B0.4 vat C0.3': phay + vát mép phay ghi chung 1 layer; tên không có 'vat' thì không vát."""
+    for name, side, depth, c in (("B0.4 vat C0.3", "B", 0.4, 0.3), ("b0.4 VAT c0.3", "B", 0.4, 0.3),
+                                 ("B0.4 vát C0.3", "B", 0.4, 0.3), ("F1.2 VAT C1", "F", 1.2, 1.0),
+                                 ("F1 vat 0.2+C0.3", "F", 1.0, 0.3), ("B1.5+0.5--2 VAT C0.2", "B", 2.0, 0.2)):
+        r = parse_layer(name)
+        assert (r.kind, r.depth, r.chamfer) == (side, depth, c), name
+    assert parse_layer("B0.4").chamfer is None and parse_layer("B2.0 - C1.5").chamfer is None
+    assert "vát mép C0.3" in parse_layer("B0.4 vat C0.3").describe()
+
+
+def test_mill_with_chamfer_in_name_matches_separate_vat_layer(tmp_path):
+    from jig2d3d.core.step import build_step_shape, shape_volume
+    """Layer 'B2.0 vat C1' cho đúng khối như 'B2.0' + 'BOT VAT C1' trên cùng nét (lưới và STEP)."""
+    def make(layer, vat=None):
+        doc = ezdxf.new()
+        doc.header["$INSUNITS"] = 4
+        msp = doc.modelspace()
+        rect(msp, "PHOI 7", 0, 0, 100, 100)
+        msp.add_circle((50, 50), 10, dxfattribs={"layer": layer})
+        if vat:
+            msp.add_circle((50, 50), 10, dxfattribs={"layer": vat})
+        p = tmp_path / f"m{abs(hash((layer, vat)))}.dxf"
+        doc.saveas(p)
+        m = JigModel(str(p))
+        assert not any("mép phay" in i.message for i in m.issues), [i.message for i in m.issues]
+        v, t, _ = build_solid(m)
+        return _vol(v, t), shape_volume(build_step_shape(m))
+    plain = make("B2.0")
+    both = make("B2.0 vat C1")
+    sep = make("B2.0", "BOT VAT C1")
+    expect = 0.5 * 1 * 2 * np.pi * (10 + 1 / 3)             # tam giác C1 quay quanh tâm hốc
+    for k in (0, 1):
+        assert abs((plain[k] - both[k]) - expect) / expect < 0.02       # vát lấy thêm vật liệu quanh hốc
+        assert abs(both[k] - sep[k]) / expect < 0.01
