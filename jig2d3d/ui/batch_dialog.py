@@ -502,11 +502,44 @@ class BatchDialog(MinimizableDialog):
             self.lbl.setText(prefix + tail)
             theme.set_prop(self.lbl, tone="error" if n else "success", weight="bold")
 
+        def list_errors():
+            rows = []                                  # (linh kiện, layer, vị trí, nội dung)
+            for b in items:
+                nm = b.name or b.part.name
+                if b.error:
+                    rows.append((nm, "", "", tr("Không dựng được 3D: {e}", e=b.error)))
+                for i in (b.model.errors if b.model else []):
+                    pos = f"({i.where[0]:.1f}, {i.where[1]:.1f})" if i.where is not None else ""
+                    rows.append((nm, i.layer, pos, i.message))
+            if asm is not None:
+                for i in asm.errors:
+                    pos = f"({i.where[0]:.1f}, {i.where[1]:.1f})" if i.where is not None else ""
+                    rows.append((tr("Bản lắp ráp"), i.layer, pos, i.message))
+            dlg = QtWidgets.QDialog(self)
+            dlg.setWindowTitle(tr("Danh sách lỗi"))
+            dlg.resize(900, 420)
+            v = QtWidgets.QVBoxLayout(dlg)
+            tbl = QtWidgets.QTableWidget(len(rows), 4)
+            tbl.setHorizontalHeaderLabels([tr("Linh kiện"), tr("Layer"), tr("Vị trí (X, Y) mm"), tr("Lỗi")])
+            for r, row in enumerate(rows):
+                for c, txt in enumerate(row):
+                    tbl.setItem(r, c, QtWidgets.QTableWidgetItem(str(txt)))
+            tbl.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+            tbl.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+            tbl.horizontalHeader().setStretchLastSection(True)
+            tbl.resizeColumnsToContents()
+            tbl.setWordWrap(True)
+            v.addWidget(tbl)
+            dlg.exec()
+
         for card in self.cards:
             card.toggled.connect(show_errors)
         show_errors()
         if self.editor is not None:
             self.editor.issues_changed.connect(show_errors)
+        b_err = QtWidgets.QPushButton(tr("Xem lỗi"))
+        b_err.clicked.connect(list_errors)
+        row.addWidget(b_err)
         if items:
             b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
             b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
