@@ -156,3 +156,54 @@ def test_pin_axes_link_exploded_pin_to_its_seat():
     asm = NS(parts=parts)
     assert pin_axes(asm, [0, 30, 60]) == [((12, 22, 58), (12, 22, -2))]
     assert pin_axes(asm, [0, 0, 0]) == []                  # không tách thì không vẽ
+
+
+def _screwed_asm(tmp_path):
+    """Tấm nền có 2 lỗ ren, thanh bắt dưới đáy có 2 lỗ trùng tâm (+ 1 lỗ không trùng), 1 đệm tròn dưới 1 lỗ."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+
+    def part(name, at, outline, thick, holes):
+        b = doc.blocks.new(name)
+        if outline:
+            b.add_lwpolyline(outline, close=True, dxfattribs={"layer": f"PHOI {thick}"})
+        else:
+            b.add_circle((0, 0), 6, dxfattribs={"layer": f"PHOI {thick}"})
+        for c, r in holes:
+            b.add_circle(c, r, dxfattribs={"layer": "THR"})
+        msp.add_blockref(name, at)
+
+    part("P1_BASE", (0, 600), [(0, 0), (200, 0), (200, 120), (0, 120)], 10, [((30, 20), 2), ((170, 20), 2)])
+    part("R1_Z-10", (0, 600), [(10, 10), (190, 10), (190, 30), (10, 30)], 8,
+         [((30, 20), 2.5), ((170, 20), 2.5), ((100, 20), 2.5)])
+    part("D1_Z-18", (30, 620), None, 3, [((0, 0), 2.5)])
+    msp.add_lwpolyline([(-50, 500), (500, 500), (500, 900), (-50, 900)], close=True, dxfattribs={"layer": "lapghep"})
+    p = tmp_path / "oc.dxf"
+    doc.saveas(p)
+    return build_assembly(JigModel(str(p)))
+
+
+def test_hole_axes_link_screw_holes_across_the_exploded_gap(tmp_path):
+    """Nối đúng các cặp lỗ trùng tâm (nền - thanh, thanh - đệm), mỗi đoạn chỉ nằm trong khe tách."""
+    from jig2d3d.core.hole_axes import hole_axes
+    asm = _screwed_asm(tmp_path)
+    assert [p.block for p in asm.parts] == ["P1_BASE", "R1_Z-10", "D1_Z-18"]
+    got = sorted((round(a[0]), round(a[1] - 600), round(a[2]), round(b[2])) for a, b in hole_axes(asm, [0, -40, -80]))
+    # nền z 0..10, thanh -8..0, đệm -11..-8
+    assert got == [(30, 20, -88, -48), (30, 20, -40, 0), (170, 20, -40, 0)]
+    assert hole_axes(asm, [0, 0, 0]) == []                  # không tách thì không vẽ
+
+
+def test_visible_spans_cut_the_part_hidden_behind_a_face():
+    """Nhìn ngang theo -Y: mặt chắn phía trước che đoạn giữa, mặt phía sau không che."""
+    import numpy as np
+    from jig2d3d.core.hole_axes import visible_spans
+
+    def wall(y, z0, z1):
+        a, b, c, d = (-5, y, z0), (5, y, z0), (5, y, z1), (-5, y, z1)
+        return [(a, b, c), (a, c, d)]
+
+    spans = visible_spans([((0, 0, 0), (0, 0, 30))], np.array(wall(-2, 10, 20) + wall(2, 0, 30), float), (0, -1, 0))
+    assert [(round(a[2]), round(b[2])) for a, b in spans] == [(0, 10), (20, 30)]

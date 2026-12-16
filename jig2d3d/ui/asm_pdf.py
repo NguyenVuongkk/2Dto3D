@@ -10,6 +10,8 @@ Dựng ảnh offscreen 2 lượt cùng góc nhìn: lượt 1 mỗi linh kiện 1
 nên giữ được tiếng Việt / 中文 và sắc nét khi phóng to.
 
 Chốt đã tách ra có nét đứt mờ dọc trục nối về đúng chỗ lắp (pin_axes), vẽ đè lên hình để không bị tấm che đứt.
+Lỗ ren và vị trí bắt ốc giữa các linh kiện khác cũng nối bằng nét đứt đó (core/hole_axes.py), chỉ vẽ phần
+không bị linh kiện che.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from PySide6 import QtCore, QtGui
 
 from ..core.assembly import Assembly, explode_offsets
 from ..core.bom import machined_parts, part_code_of, row_parts, standard_parts
+from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from .view3d import fmt_mass
@@ -66,7 +69,7 @@ def pin_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
 
 def _render(asm: Assembly, explode: float, colors: list[str]):
     """Trả về (ảnh RGB cỡ RENDER×QUALITY, bản đồ mã linh kiện cỡ RENDER: 0 = nền, i+1 = linh kiện thứ i,
-    vị trí các linh kiện bị che, đường trục chốt trên bản đồ mã)."""
+    vị trí các linh kiện bị che, các đoạn nét đứt (trục chốt, lỗ ren - ốc) trên bản đồ mã)."""
     import pyvista as pv
     meshes = []
     offsets = explode_offsets(asm, explode)
@@ -98,7 +101,11 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
         # linh kiện bị che hoàn toàn: lấy tâm của nó chiếu lên ảnh
         seen = np.bincount(ids.ravel(), minlength=len(meshes) + 1)
         hidden = {i: on_image(m.center) for i, m in enumerate(meshes) if not seen[i + 1]}
-        axes = [(on_image(a), on_image(b)) for a, b in pin_axes(asm, offsets)]
+        links = hole_axes(asm, offsets)
+        if links:
+            links = visible_spans(links, np.concatenate([m.points[m.faces.reshape(-1, 4)[:, 1:]] for m in meshes]),
+                                  VIEW)
+        axes = [(on_image(a), on_image(b)) for a, b in pin_axes(asm, offsets) + links]
     finally:
         pl.close()
 
@@ -623,7 +630,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     # cắt bỏ viền trắng quanh hình
     ys, xs = np.nonzero(ids)
     pad = 10
-    ends = [pt_ for axis in axes for pt_ in axis]              # chỗ lắp của chốt cũng phải nằm trong hình
+    ends = [pt_ for axis in axes for pt_ in axis]              # đầu nét đứt cũng phải nằm trong hình
     xs = np.concatenate([xs, [x for x, _ in ends]])
     ys = np.concatenate([ys, [y for _, y in ends]])
     x0, y0 = max(int(xs.min()) - pad, 0), max(int(ys.min()) - pad, 0)
