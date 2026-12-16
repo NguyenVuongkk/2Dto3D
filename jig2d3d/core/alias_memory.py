@@ -9,6 +9,8 @@ import json
 import logging
 import os
 
+from .bom import drop_height
+
 _path: str | None = None
 
 
@@ -69,6 +71,8 @@ def recall(asm):
         k = _key(code)
         if not k:
             continue
+        if k not in data and drop_height(k) in data:     # mã vừa được gắn thêm đuôi '_h..'
+            obj.alias = data[drop_height(k)]
         if k in data:
             obj.alias = data[k]
         elif obj.alias:

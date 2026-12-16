@@ -1029,3 +1029,15 @@ def test_mill_with_chamfer_in_name_matches_separate_vat_layer(tmp_path):
     for k in (0, 1):
         assert abs((plain[k] - both[k]) - expect) / expect < 0.02       # vát lấy thêm vật liệu quanh hốc
         assert abs(both[k] - sep[k]) / expect < 0.01
+
+
+def test_block_name_with_own_height_suffix():
+    """Đuôi '_H<cao>' ghi chiều cao linh kiện: không đổi vị trí lắp, giữ lại trong mã."""
+    from jig2d3d.core.assembly import parse_block_name
+    for name in ("lktc_bochotep_Z21", "lktc_dauep6x10_tren4_20", "lktc_bochotep_Tren5", "A01_BASE",
+                 "P1_CHOT_5", "lktc_daioc-M4_Z14.8"):
+        old, new = parse_block_name(name), parse_block_name(name + "_H3.8")
+        assert (old is None) == (new is None), name
+        if old:
+            assert (new.pos, new.level, new.gap, new.code) == (old.pos, old.level, old.gap, old.code + "_H3.8")
+    assert parse_block_name("lktc_kep_H5") is None       # H không phải vị trí lắp

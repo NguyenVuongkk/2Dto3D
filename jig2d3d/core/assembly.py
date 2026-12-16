@@ -31,7 +31,8 @@ from . import alias_memory, ignored
 from .groups import expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
-from .bom import ExtraRow, extra_from_json, extra_to_json, strip_standard
+from .bom import (ExtraRow, drop_height, extra_from_json, extra_to_json, own_height_tag,
+                  strip_standard)
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
@@ -64,6 +65,9 @@ class BlockName:
 def parse_block_name(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> BlockName | None:
     """Đọc từ phải sang trái nên mã bản vẽ có dấu '_' bên trong vẫn đúng. Sai quy tắc -> None."""
     comp = _ensure_compiled(cfg)
+    if tag := own_height_tag(name):      # 'kep_Z-10_H41': H chỉ ghi chú chiều cao linh kiện, giữ lại trong mã
+        bn = parse_block_name(drop_height(name), comp)
+        return dataclasses.replace(bn, code=bn.code + tag) if bn else None
     toks = strip_standard(name).split("_")          # 'lktc_' chỉ đánh dấu linh kiện tiêu chuẩn
 
     def pos_of(t: str):
@@ -575,6 +579,8 @@ def load_positions(asm: Assembly):
                 row.material = ""
         old = []                                     # vị trí đổi bằng bảng ở bản cũ, nay không dùng nữa
         for key, p in _part_keys(asm):
+            if key not in data:                      # block vừa được gắn thêm đuôi '_H..'
+                key = drop_height(p.block) + key[len(p.block):]
             if key in data:
                 d = data[key]
                 if "pos" in d:

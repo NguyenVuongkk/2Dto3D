@@ -149,6 +149,8 @@ vẫn được). Hai dạng đặc biệt:
 - **Tên phụ được nhớ theo linh kiện**: đã gõ tên ở cột **Tên thay thế** thì lần sau gặp block cùng tên (chiều cao,
   bản vẽ nào cũng được) tự điền lại; xoá tên thì cũng nhớ là đã xoá. Lưu ở `~/.jig2d3d/ten_phu.json`; tên gõ từ
   trước được học khi mở lại bản vẽ đó.
+- **Chiều cao của chính linh kiện** (không bắt buộc): có thể ghi thêm đuôi `_H<cao>` ở cuối, vd `lktc_bochotep_Z21_H48`.
+  Số sau `H` chỉ để ghi chú (hiện kèm trong tên ở bảng BOM), **không đổi vị trí lắp**; chiều cao dựng 3D vẫn lấy từ layer `PHOI`.
 - Block chỉ khác chiều cao (`GA_Z2`, `GA_Z5`) là **cùng 1 linh kiện**: gộp 1 dòng trong bảng lắp ghép và bảng BOM.
 
 Ví dụ: base dày 10; `T1_Z5` dày 5 nằm ở z 10→15; `T2_Z0` dày 5 nằm ở 5→10 (mặt trên ngang mặt jig);

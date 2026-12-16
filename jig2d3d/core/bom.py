@@ -10,6 +10,7 @@ nhau. Số lượng cần gia công của một linh kiện là tổng số lư�
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 STANDARD_PREFIX = "lktc_"
@@ -17,6 +18,20 @@ STANDARD_PREFIX = "lktc_"
 
 def is_standard(name: str) -> bool:
     return name.casefold().startswith(STANDARD_PREFIX) and len(name) > len(STANDARD_PREFIX)
+
+
+_OWN_HEIGHT = re.compile(r"_[Hh]\s*\d+(?:[.,]\d+)?$")
+
+
+def drop_height(name: str) -> str:
+    """Bỏ đuôi '_H<cao>' (chiều cao của chính linh kiện, chỉ để ghi chú): 'kep_Z-10_H41' -> 'kep_Z-10'."""
+    return _OWN_HEIGHT.sub("", name)
+
+
+def own_height_tag(name: str) -> str:
+    """Đuôi '_H<cao>' của tên block, không có thì rỗng."""
+    m = _OWN_HEIGHT.search(name)
+    return m.group(0) if m else ""
 
 
 def strip_standard(name: str) -> str:
@@ -101,6 +116,8 @@ def extra_from_json(data, blocks: set[str]) -> tuple[list[ExtraRow], list[str]]:
     for d in data:
         row = ExtraRow(qty=max(0, int(d["qty"])), block=str(d.get("block", "")), code=str(d.get("code", "")),
                        alias=str(d.get("alias", "")), material=str(d.get("material", "")))
+        if row.block and row.block not in blocks:       # block vừa được gắn thêm đuôi '_H..'
+            row.block = next((b for b in sorted(blocks) if drop_height(b) == row.block), row.block)
         if row.block and row.block not in blocks:
             missing.append(row.block)
         else:

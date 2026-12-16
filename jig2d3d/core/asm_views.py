@@ -20,6 +20,7 @@ import numpy as np
 from shapely.geometry import LineString
 from shapely.ops import linemerge, unary_union
 
+from .bom import drop_height
 from .model import VIEW_PREFIX, Issue
 
 LAYER = "HC_NET"
@@ -112,7 +113,9 @@ def read_view_heights(asm, view_inserts: list):
     entries = [_entry(i) for i in view_inserts]
 
     def matching(p):
-        same = [e for e in entries if e[0] == p.block.lower()]
+        name = p.block.lower()
+        same = ([e for e in entries if e[0] == name]     # hình chiếu xuất trước khi gắn đuôi '_H..' vẫn dùng được
+                or [e for e in entries if drop_height(e[0]) == drop_height(name)])
         return [e for e in same if p.handle.upper() in e[2]] or same
 
     base = next((p for p in asm.parts if p.bn.pos == "BASE"), None)
@@ -137,7 +140,7 @@ def read_view_heights(asm, view_inserts: list):
         sig = signature(p)
         if all(e[1] and e[1] != sig for e in hit):
             stale.add(p.block)
-    gone = {e[0] for e in entries} - {p.block.lower() for p in asm.parts}
+    gone = {drop_height(e[0]) for e in entries} - {drop_height(p.block.lower()) for p in asm.parts}
     if missing:
         add(Issue("warning", f"Không có trong hình chiếu đứng, lấy chiều cao theo tên block: "
                              f"{', '.join(sorted(set(missing)))}."))
