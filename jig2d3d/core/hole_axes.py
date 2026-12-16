@@ -91,8 +91,13 @@ def mesh_holes(verts: np.ndarray, tris: np.ndarray) -> list[tuple[float, float, 
 
 def _round_center(p) -> tuple[float, float] | None:
     """Tâm (toạ độ thế giới) của linh kiện nhỏ có viền tròn."""
-    ring = p.plate.exterior
-    x0, y0, x1, y1 = p.plate.bounds
+    # hình chiếu linh kiện từ file STEP có thể gồm nhiều mảnh (MultiPolygon): xét mảnh lớn nhất,
+    # và chỉ khi mảnh đó phủ gần hết cả linh kiện
+    main = max(getattr(p.plate, "geoms", [p.plate]), key=lambda g: g.area)
+    if any(abs(a - b) > 0.5 for a, b in zip(main.bounds, p.plate.bounds)):
+        return None
+    ring = main.exterior
+    x0, y0, x1, y1 = main.bounds
     r = (x1 - x0 + y1 - y0) / 4
     if not 0 < r <= MAX_ROUND_R or 4 * math.pi * abs(_area(ring)) < 0.97 * ring.length ** 2:
         return None

@@ -207,3 +207,18 @@ def test_visible_spans_cut_the_part_hidden_behind_a_face():
 
     spans = visible_spans([((0, 0, 0), (0, 0, 30))], np.array(wall(-2, 10, 20) + wall(2, 0, 30), float), (0, -1, 0))
     assert [(round(a[2]), round(b[2])) for a, b in spans] == [(0, 10), (20, 30)]
+
+
+def test_round_center_accepts_multipolygon_outline():
+    """Linh kiện từ file STEP có hình chiếu nhiều mảnh (MultiPolygon) không được làm xuất PDF lỗi."""
+    from types import SimpleNamespace
+
+    from shapely.geometry import MultiPolygon, Point, box
+
+    from jig2d3d.core.hole_axes import _round_center
+
+    disc = Point(10, 20).buffer(3, quad_segs=32)
+    crumb = box(7.1, 17.1, 7.2, 17.2)                   # mảnh vụn rời, nằm trong hộp bao của đĩa
+    center = _round_center(SimpleNamespace(plate=MultiPolygon([disc, crumb])))
+    assert center == pytest.approx((10, 20))
+    assert _round_center(SimpleNamespace(plate=MultiPolygon([box(0, 0, 5, 40), box(20, 0, 25, 40)]))) is None
