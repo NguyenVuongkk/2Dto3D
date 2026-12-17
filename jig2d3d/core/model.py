@@ -431,6 +431,7 @@ class JigModel:
         self.asm_frames: list[Polygon] = []
         self.asm_inserts: list = []     # block nằm trong khung -> bộ lắp ghép, không đọc như linh kiện thường
         self.asm_loose = 0              # đối tượng không phải block nằm trong khung (bị bỏ qua)
+        self.asm_straddle: list = []    # [(tên block, hộp bao, tâm trong khung?)] block vắt ngang mép khung
         asm_at: list = []               # tâm của từng block trong asm_inserts
         frame_ins = [e for e, _ in per if _is_frame_insert(e)]     # block đặt tên 'lapghep' chứa khung
         asm_marks = [s for e, ss in per
@@ -452,6 +453,11 @@ class JigModel:
                     c = Point((a[:, 0].min() + a[:, 0].max()) / 2, (a[:, 1].min() + a[:, 1].max()) / 2)
                 else:
                     c = Point(e.dxf.insert.x, e.dxf.insert.y)
+                if is_ins and ss:          # block vắt ngang mép khung: dễ sót linh kiện (tâm ngoài) hoặc khung quá nhỏ
+                    a = np.vstack([s.pts for s in ss])
+                    bb = box(a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max())
+                    if any(bb.intersects(f.exterior) and not f.contains(bb) for f in self.asm_frames):
+                        self.asm_straddle.append((e.dxf.name, bb, any(f.contains(c) for f in self.asm_frames)))
                 if any(f.contains(c) for f in self.asm_frames):
                     if is_ins:
                         self.asm_inserts.append(e)

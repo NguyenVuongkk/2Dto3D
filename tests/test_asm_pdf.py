@@ -92,6 +92,29 @@ def test_pdf_export(tmp_path, n):
     assert float(box[1]) < float(box[2])                                             # khổ dọc
 
 
+def test_qr_line_above_table(tmp_path):
+    """Thuộc tính QR của block vào asm.qr; PDF có thêm dòng ngay trên bảng, vẫn gọn 1 trang."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.block_attrs import qr_attr
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui import asm_pdf
+    _device()
+    asm = build_asm(tmp_path, 3)
+    doc = ezdxf.readfile(asm.source)
+    ins = next(e for e in doc.modelspace() if e.dxftype() == "INSERT")
+    ins.add_attrib("QR", "KTD002122-ABC", (0, 0))
+    doc.saveas(asm.source)
+    assert qr_attr(doc, ins) == "KTD002122-ABC"
+    again = build_assembly(JigModel(asm.source))
+    assert again.qr == "KTD002122-ABC"
+    page = asm_pdf.plan_page(_device(), asm_pdf.text_px(_device()), (1600, 700), [ROW] * 3,
+                             (*HEAD, again.qr), (300, 300, 90, 4))
+    assert page.qr == "KTD002122-ABC"
+    out = tmp_path / "qr.pdf"
+    asm_pdf.export_assembly_pdf(again, str(out), "test", ["#6fa8dc"] * 3, 0.6)
+    assert out.read_bytes().startswith(b"%PDF")
+
+
 def test_order_dates_saved_and_printed(tmp_path):
     from jig2d3d.core.assembly import build_assembly, positions_path, save_positions
     from jig2d3d.core.model import JigModel

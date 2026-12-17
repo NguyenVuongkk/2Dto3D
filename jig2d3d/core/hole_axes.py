@@ -17,6 +17,8 @@ MAX_ROUND_R = 15.0      # linh kiện tròn to hơn thì không coi là ốc / �
 SAME_AXIS = 0.3         # tâm lệch không quá chừng này (mm) thì cùng 1 trục
 TOUCH = 2.0             # lúc lắp, 2 linh kiện cách nhau theo Z quá chừng này thì không bắt vào nhau
 SAMPLE = 0.25           # bước dò che khuất (mm)
+MISALIGN = 0.05         # 2 lỗ lắp chồng lệch tâm quá chừng này (mm) thì báo lỗ vẽ lệch
+SIMILAR = 2.5           # chỉ so lỗ cỡ gần nhau (ren / lỗ thoát / thân ốc); lỗ tránh to hơn nhiều thì bỏ qua
 
 
 def _loops(edges: set) -> list[list[int]]:
@@ -54,6 +56,11 @@ def _circle(pts: np.ndarray, max_r: float) -> tuple[float, float] | None:
 
 def mesh_holes(verts: np.ndarray, tris: np.ndarray) -> list[tuple[float, float, float, float]]:
     """[(x, y, z thấp nhất, z cao nhất)] các lỗ tròn trên mặt ngang, toạ độ riêng của lưới."""
+    return [h[:4] for h in mesh_holes_r(verts, tris)]
+
+
+def mesh_holes_r(verts: np.ndarray, tris: np.ndarray) -> list[tuple[float, float, float, float, float]]:
+    """Như mesh_holes, thêm bán kính lỗ (nhỏ nhất nếu lỗ bậc)."""
     # gộp đỉnh trùng: lưới đọc từ STEP không dùng chung đỉnh giữa các mặt
     pts, index = np.unique(np.round(np.asarray(verts, float), 3), axis=0, return_inverse=True)
     t = index.reshape(-1)[np.asarray(tris, dtype=np.int64)]
@@ -80,12 +87,13 @@ def mesh_holes(verts: np.ndarray, tris: np.ndarray) -> list[tuple[float, float, 
             center = _circle(xy, MAX_HOLE_R)
             if center is None:
                 continue
+            r = float(np.hypot(*(xy - center).T).mean())
             for h in found:
                 if math.hypot(h[0] - center[0], h[1] - center[1]) <= SAME_AXIS:
-                    h[2], h[3] = min(h[2], z), max(h[3], z)
+                    h[2], h[3], h[4] = min(h[2], z), max(h[3], z), min(h[4], r)
                     break
             else:
-                found.append([center[0], center[1], z, z])
+                found.append([center[0], center[1], z, z, r])
     return [tuple(h) for h in found]
 
 
@@ -159,6 +167,40 @@ def hole_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
             a, b = hi_a + offsets[i], lo_b + offsets[j]
             if b - a > 0.5:
                 out.append(((x, y, a), (x, y, b)))
+    return out
+
+
+def misaligned_holes(asm: Assembly) -> list[tuple[str, str, float, float, float]]:
+    """[(block a, block b, x, y, độ lệch)] lỗ tròn cỡ gần nhau của 2 linh kiện lắp sát nhau (theo Z), tâm lỗ này nằm
+    trong lỗ kia nhưng không trùng tâm – gần như chắc chắn là vẽ lệch. Toạ độ thế giới, vị trí lắp (chưa tách)."""
+    cache = asm.__dict__.setdefault("_hole_cache", {})
+    pts = []                                              # (x, y, r, linh kiện, z thấp, z cao)
+    for i, p in enumerate(asm.parts):
+        key = id(p.verts)
+        if key not in cache:
+            cache[key] = (p.verts, mesh_holes_r(p.verts, p.tris))     # giữ verts để id không bị dùng lại
+        pts += [(x + p.x0, y + p.y0, r, i, lo + p.z0, hi + p.z0) for x, y, lo, hi, r in cache[key][1]]
+        center = _round_center(p)
+        if center is not None and p.bn.pos != "CHOT":               # thân ốc / đệm / chốt tròn
+            x0, _, x1, _ = p.plate.bounds
+            zs = p.verts[:, 2]
+            pts.append((*center, (x1 - x0) / 2, i, p.z0 + float(zs.min()), p.z0 + float(zs.max())))
+    pts.sort(key=lambda h: h[0])
+    out, seen = [], set()
+    for k, a in enumerate(pts):
+        for b in pts[k + 1:]:
+            if b[0] - a[0] > 2 * MAX_ROUND_R:
+                break
+            if a[3] == b[3] or b[4] - a[5] > TOUCH or a[4] - b[5] > TOUCH:
+                continue
+            d = math.hypot(a[0] - b[0], a[1] - b[1])
+            small, big = sorted((a[2], b[2]))
+            if MISALIGN < d < big and big <= SIMILAR * small:
+                pair = tuple(sorted((asm.parts[a[3]].block, asm.parts[b[3]].block)))
+                spot = (pair, round(a[0]), round(a[1]))
+                if spot not in seen:
+                    seen.add(spot)
+                    out.append((*pair, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d))
     return out
 
 

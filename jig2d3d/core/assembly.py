@@ -37,7 +37,7 @@ from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
 from .rules import parse_layer
-from .block_attrs import material_attr, match_material
+from .block_attrs import material_attr, match_material, qr_attr
 from .materials import FALLBACK_DENSITY, default_name, density_of
 from .solid import PART_DENSITY, build_solid, mass_g, mesh_volume
 
@@ -154,6 +154,7 @@ class Assembly:
     ordered: str = ""                                         # ngày khách đặt đơn 'YYYY-MM-DD', '' = chưa điền
     delivery: str = ""                                        # ngày giao hàng, cùng dạng
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
+    qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
 
     @property
     def errors(self):
@@ -243,6 +244,12 @@ def build_assembly(base: JigModel) -> Assembly:
     inserts, groups = expand(base.doc, base.asm_inserts, lambda n: parse_block_name(n) is not None)
     for name, n in groups:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
+    qrs: list[str] = []                     # nội dung QR khác nhau của các block trong khung (thường chỉ 1)
+    for ins, _h in inserts:
+        q = qr_attr(base.doc, ins)
+        if q and q not in qrs:
+            qrs.append(q)
+    asm.qr = " | ".join(qrs)
     for ins, handle in inserts:
         name = ins.dxf.name
         bn = parse_block_name(name)
@@ -284,6 +291,9 @@ def build_assembly(base: JigModel) -> Assembly:
         if unnamed:
             _sit_on_base(asm.parts[-1])
 
+    _check_frame_edge(base, add)
+    _check_duplicates(asm, add)
+    _check_cad_material(asm, add)
     asm.read_issues = list(asm.issues)
     asm.source = base.path
     asm.tag = getattr(base, "asm_set", "")
@@ -293,6 +303,44 @@ def build_assembly(base: JigModel) -> Assembly:
     read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
+
+
+def _check_frame_edge(base: JigModel, add):
+    """Block vắt ngang mép khung 'lapghep': tâm ngoài khung thì bị bỏ khỏi bộ (dễ sót linh kiện), tâm trong thì lòi ra."""
+    here = [f for f in base.asm_frames if any(f.contains(c) for c in getattr(base, "asm_at", []))]
+    for name, bb, inside in getattr(base, "asm_straddle", []):
+        if not any(bb.intersects(f) for f in here):
+            continue                                        # khung của bộ khác
+        x, y = bb.centroid.x, bb.centroid.y
+        if inside:
+            add(Issue("warning", f"Block '{name}' lòi ra ngoài mép khung 'lapghep' (quanh {x:.0f}, {y:.0f}): "
+                                 "kiểm tra khung có đủ rộng không.", where=(x, y)))
+        else:
+            add(Issue("error", f"Block '{name}' vắt ngang mép khung 'lapghep' nhưng tâm nằm ngoài khung "
+                               f"(quanh {x:.0f}, {y:.0f}): KHÔNG được tính vào bộ lắp ghép.", where=(x, y)))
+
+
+def _check_duplicates(asm: Assembly, add):
+    """2 lần chèn cùng block ở cùng chỗ (chép đè nhầm): BOM đếm thừa số lượng."""
+    seen: dict[tuple, int] = {}
+    for p in asm.parts:
+        key = (p.block, *(round(float(v), 2) for v in p.plate.bounds), round(p.plate.area, 1))
+        seen[key] = seen.get(key, 0) + 1
+    for (block, x0, y0, *_), n in seen.items():
+        if n > 1:
+            add(Issue("error", f"Block '{block}' bị chèn trùng {n} lần cùng một chỗ (quanh {x0:.0f}, {y0:.0f}): "
+                               "xoá bản thừa, nếu không BOM đếm thừa số lượng.", where=(x0, y0)))
+
+
+def _check_cad_material(asm: Assembly, add):
+    """Linh kiện gia công mã KTD… chưa ghi thuộc tính Vật-liệu trong CAD."""
+    from .drawing_sheet import part_code
+    missing = sorted({strip_standard(p.block) for p in asm.parts
+                      if p.model is not None and part_code(p.block) and not p.mat_cad})
+    if missing:
+        more = f" (+{len(missing) - 8})" if len(missing) > 8 else ""
+        add(Issue("warning", f"{len(missing)} linh kiện KTD chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): "
+                             f"{', '.join(missing[:8])}{more}."))
 
 
 def apply_cad_materials(asm: Assembly):
@@ -380,6 +428,15 @@ def restack(asm: Assembly):
     _assign_layers(asm, solids)
     _check_floating(asm, solids)
     _check_interference(asm, solids)
+    _check_holes(asm)
+
+
+def _check_holes(asm: Assembly):
+    """Lỗ tròn của 2 linh kiện lắp sát nhau chồng lên nhau mà lệch tâm (lỗ vít / chốt / ren vẽ lệch)."""
+    from .hole_axes import misaligned_holes
+    for a, b, x, y, d in misaligned_holes(asm):
+        asm.issues.append(Issue("warning", f"Lỗ của '{a}' và '{b}' lệch tâm {d:.2f} mm (quanh {x:.1f}, {y:.1f}): "
+                                           "kiểm tra lỗ vít / chốt / ren có thẳng hàng không.", where=(x, y)))
 
 
 def _solid(asm: Assembly, solids: dict, i: int):

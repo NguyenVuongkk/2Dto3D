@@ -159,6 +159,15 @@ Ví dụ: base dày 10; `T1_Z5` dày 5 nằm ở z 10→15; `T2_Z0` dày 5 nằm
 Block chèn nhiều lần (vd 4 chốt) chỉ dựng 1 lần. Phần mềm báo: thiếu/thừa `BASE`, tên block sai quy tắc (tạm đặt nằm trên mặt tấm nền), block không có viền phôi, đối tượng không phải block trong khung, và các cặp chi tiết **chạm nhau** (thể tích chồng
 > 2 mm³; chốt qua lỗ thông `THR` thì không tính).
 
+Ngoài ra phần mềm tự bắt các lỗi hay sót khi vẽ lắp (đối chiếu danh sách kiểm tra của lệnh `CL` trong AutoCAD):
+- **block vắt ngang mép khung `lapghep`**: tâm block nằm ngoài khung thì *lỗi* (block đó KHÔNG được tính vào bộ – dễ sót
+  linh kiện); tâm trong khung nhưng thân lòi ra ngoài thì *cảnh báo* (khung quá nhỏ);
+- **block chèn trùng** cùng một chỗ (chép đè nhầm): *lỗi*, vì BOM sẽ đếm thừa số lượng;
+- **linh kiện mã `KTD…` chưa ghi thuộc tính `Vật-liệu`** trong CAD (lệnh ABH): *cảnh báo*, liệt kê tên block;
+- **lỗ 2 tấm lắp sát nhau lệch tâm**: lỗ tròn (≤ Ø16) cỡ gần nhau (to nhất ≤ 2,5 lần nhỏ nhất – lỗ ren / lỗ thoát /
+  thân ốc) của 2 linh kiện chồng sát nhau theo Z, tâm lỗ này nằm trong lỗ kia nhưng lệch > 0,05 mm: *cảnh báo*, ghi độ
+  lệch và vị trí. Lỗ tránh to hơn nhiều thì không so.
+
 ### Nhiều bộ lắp ráp trong 1 bản vẽ
 
 Vẽ nhiều khung `lapghep` (không chồng lên nhau) thì **mỗi khung là 1 bộ riêng**, mỗi bộ cần 1 tấm `BASE` của nó. Ghi chữ ngay **dưới khung** để đặt tên bộ (không ghi thì `Bo1`, `Bo2`… theo thứ tự trên → dưới, trái → phải).

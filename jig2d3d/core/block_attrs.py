@@ -41,18 +41,29 @@ def match_material(text: str) -> str | None:
 
 def material_attr(doc, insert) -> str:
     """Chữ vật liệu ghi trên block (rỗng nếu block không có thuộc tính Vật-liệu)."""
+    return tag_value(doc, insert, TAG_KEY, prompt_ok=match_material)
+
+
+def qr_attr(doc, insert) -> str:
+    """Nội dung khắc QR ghi ở thuộc tính 'QR' của block (rỗng nếu không có)."""
+    return tag_value(doc, insert, "QR")
+
+
+def tag_value(doc, insert, key: str, prompt_ok=None) -> str:
+    """Giá trị thuộc tính có tag `key` (đã qua _key): của lần chèn, rồi mặc định của ATTDEF;
+    prompt_ok(prompt) đúng thì nhận cả dòng Prompt."""
     for a in getattr(insert, "attribs", None) or ():
-        if _key(a.dxf.get("tag", "")) == TAG_KEY:
+        if _key(a.dxf.get("tag", "")) == key:
             text = _attr_text(a)
             if text:
                 return text
     block = doc.blocks.get(insert.dxf.name) if doc is not None else None
     for e in block or ():
-        if e.dxftype() == "ATTDEF" and _key(e.dxf.get("tag", "")) == TAG_KEY:
+        if e.dxftype() == "ATTDEF" and _key(e.dxf.get("tag", "")) == key:
             text = _attr_text(e)
             if text:
                 return text
             prompt = str(e.dxf.get("prompt", "") or "").strip()
-            if match_material(prompt):
+            if prompt_ok is not None and prompt_ok(prompt):
                 return prompt
     return ""

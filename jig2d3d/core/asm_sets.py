@@ -76,6 +76,8 @@ def use_set(base: JigModel, sets: list[AsmSet], index: int) -> JigModel:
     from .asm_views import _entry
     m = copy.copy(base)
     m.asm_inserts = sets[index].inserts
+    mine_ids = {id(i) for i in m.asm_inserts}
+    m.asm_at = [c for i, c in zip(base.asm_inserts, base.asm_at) if id(i) in mine_ids]
     m.asm_set = sets[index].name
     mine, mine_names = _parts_of(base, m.asm_inserts)
     others, other_names = _parts_of(base, [i for k, s in enumerate(sets) if k != index for i in s.inserts])

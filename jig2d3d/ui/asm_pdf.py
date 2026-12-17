@@ -540,6 +540,7 @@ class Page:
     table_scale: float           # < 1: bảng phải thu nhỏ thêm cho vừa trang
     scale: float                 # hệ số phóng hình
     fits: bool                   # nhãn mỗi bên đủ chỗ, hình đủ rộng
+    qr: str = ""                 # nội dung khắc QR, in 1 dòng ngay trên bảng ('' = không in)
 
 
 def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tuple[float, float, float, int],
@@ -553,6 +554,9 @@ def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tupl
     if table is None:
         return None
     bottom = H - M - table.height * table_scale - 30
+    qr = heading[3] if len(heading) > 3 and heading[3] else ""
+    if qr:                                       # dòng 'Nội dung QR' nằm ngay trên bảng
+        bottom -= math.ceil(QtGui.QFontMetricsF(_font(px, True), device).lineSpacing()) + 10
     head, top = [], float(M)
     groups = [([heading[0]], round(px * 1.3), True), (heading[1], px, False), (heading[2], px, True)]
     for segments, size, bold in groups:
@@ -573,7 +577,7 @@ def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tupl
         return None
     scale = min(area.width() / pic[0], area.height() / pic[1])
     fits = n_side * label_h <= area.height() and area.width() >= MIN_PIC_W
-    return Page(px, A4, area, right, head, table, table_scale, scale, fits)
+    return Page(px, A4, area, right, head, table, table_scale, scale, fits, qr)
 
 
 def choose_page(device, pic, rows, heading, measure) -> Page:
@@ -665,7 +669,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         _, _, widths, _, _, label_h = labels_at(px)
         return widths[0], widths[1], label_h, half
 
-    heading = (*heading_text(asm, title), order_info(asm))
+    heading = (*heading_text(asm, title), order_info(asm), asm.qr)
     page = choose_page(pdf, (cw, ch), bom_sections(asm), heading, measure)
     px = page.px
     fm, texts, widths, n_above, n_below, label_h = labels_at(px)
@@ -727,6 +731,14 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
             _arrow_head(pt, (elbow, ly), (ax, ay), black)
 
         k = page.table_scale
+        if page.qr:
+            f = _font(px, True)
+            pt.setFont(f)
+            pt.setPen(QtGui.QPen(black, 3))
+            qh = math.ceil(QtGui.QFontMetricsF(f, pdf).lineSpacing())
+            qy = H - M - page.table.height * k - qh - 8
+            pt.drawText(QtCore.QRectF(M, qy, page.right - M, qh), QtCore.Qt.AlignCenter,
+                        tr("Nội dung QR: {q}", q=page.qr))
         pt.save()
         pt.translate((W - page.table.width * k) / 2, H - M - page.table.height * k)
         pt.scale(k, k)
