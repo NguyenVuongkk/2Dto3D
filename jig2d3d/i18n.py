@@ -188,6 +188,11 @@ ZH = {
     "Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ":
         "材质取自 CAD 中块的 Vật-liệu 属性（{m}）；请在 CAD 中修改后更新图纸",
     "Mức tách các chi tiết: {p}%": "零件分离程度：{p}%",
+    "(chưa ghi trong CAD)": "（CAD 中未填写）",
+    "Vật liệu mặc định theo loại linh kiện; muốn đổi thì ghi thuộc tính Vật-liệu của block trong CAD":
+        "按零件类型的默认材质；如需修改请在 CAD 中填写块的 Vật-liệu 属性",
+    "Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): ghi vào block rồi cập nhật bản vẽ":
+        "块在 CAD 中未填写 Vật-liệu 属性（命令 ABH）：填写后更新图纸",
     "D × R × C (mm)": "长 × 宽 × 高 (mm)",
     "Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)":
         "图纸仍有 {n} 个错误。仍要导出 STEP 吗？（有错误的线条将被忽略）",
@@ -287,6 +292,8 @@ ZH = {
     "Chưa có khung nào có bản vẽ linh kiện bên trong DXF gốc.": "原DXF中还没有放入零件图的图框。",
     "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称", "Xử lý bề mặt": "表面处理",
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
+    "Thêm vật liệu": "添加材料", "Xoá vật liệu đang chọn": "删除所选材料", "Khối lượng riêng (g/cm³)": "密度 (g/cm³)",
+    "Khối lượng riêng của '{n}' phải là số lớn hơn 0.": "“{n}”的密度必须是大于 0 的数字。",
     "SL tổng": "总数量", "SL/bộ": "每套数量", "Trọng lượng/bộ": "每套重量", "Tổng số lượng": "总数量",
     "Số bộ jig cần sản xuất:": "治具生产套数：", "Số bộ sản xuất: {n}": "生产套数：{n}", "Nội dung QR: {q}": "二维码内容：{q}",
     "Ngày khách đặt đơn:": "客户下单日期：", "Ngày giao hàng:": "交货日期：",
@@ -601,6 +608,8 @@ PATTERNS = [
      "块 '{b}' 在同一位置重复插入 {n} 次（约 {x}, {y}）：请删除多余的，否则 BOM 数量会多算。"),
     ("{n} linh kiện KTD chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): {ds}.",
      "{n} 个 KTD 零件在 CAD 中未填写 Vật-liệu 属性（命令 ABH）：{ds}。"),
+    ("Block '{b}': các lần chèn ghi Vật-liệu khác nhau ({ds}), tạm lấy '{m}' – sửa cho giống nhau trong CAD.",
+     "块 '{b}'：各次插入填写的 Vật-liệu 不同（{ds}），暂取 '{m}' —— 请在 CAD 中改为一致。"),
     ("Lỗ của '{a}' và '{b}' lệch tâm {d} mm (quanh {x}, {y}): kiểm tra lỗ vít / chốt / ren có thẳng hàng không.",
      "'{a}' 与 '{b}' 的孔偏心 {d} mm（约 {x}, {y}）：请检查螺丝孔 / 销孔 / 螺纹孔是否对齐。"),
     ("Vật liệu '{m}' (thuộc tính Vật-liệu của {b}) chưa có trong danh sách (Cài đặt → Vật liệu): "

@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 from ..i18n import get_lang, tr
 
 LOG = logging.getLogger("jig2d3d")
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2                 # 2: thêm vật liệu "Nhựa" (file cũ hơn được tự bổ sung khi nạp)
 FALLBACK_DENSITY = 2.70            # vật liệu không còn trong danh sách -> tính tạm như nhôm
 FALLBACK_COLOR = "#c3c8cf"
+PLASTIC = "Nhựa"                   # vật liệu mặc định của linh kiện tiêu chuẩn (trừ ốc / lò xo / đai ốc: SUS304)
 MAX_DENSITY = 25.0                 # g/cm³ (vàng 19.3, vonfram 19.3, osmi 22.6) – trên mức này coi là gõ nhầm
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -75,6 +76,7 @@ def default_config() -> MaterialConfig:
         ("Bakelite", 1.40, "#b5652b"),
         ("Thép", 7.85, "#8f969e"),
         ("SUS304", 7.93, "#a9b0b8"),
+        (PLASTIC, 1.20, "#e4dfcf"),
     ]
     return MaterialConfig([Material(n, d, c) for n, d, c in rows], "Nhôm")
 
@@ -138,7 +140,11 @@ def load_from_file(path: str, *, warn_if_missing: bool = True) -> tuple[Material
         return default_config(), ""
     try:
         with open(path, encoding="utf-8") as fh:
-            cfg = MaterialConfig.from_dict(json.load(fh))
+            data = json.load(fh)
+        cfg = MaterialConfig.from_dict(data)
+        if int(data.get("version", 1)) < CONFIG_VERSION and not any(
+                m.name.casefold() == PLASTIC.casefold() for m in cfg.materials):
+            cfg.materials.append(Material(PLASTIC, 1.20, "#e4dfcf"))       # file cũ: bổ sung 1 lần
         errs = validate_config(cfg)
         if errs:
             raise ValueError(errs[0][1])

@@ -40,6 +40,7 @@ class Built:
     image: QtGui.QImage | None = None
     material: str = field(default_factory=default_name)
     mat_cad: str = ""            # vật liệu ghi ở thuộc tính block (theo bộ lắp ghép): không cho chọn
+    in_asm: bool = False         # linh kiện có trong bộ lắp ghép: vật liệu chỉ lấy từ CAD
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
     color: str = ""              # màu người dùng chọn "#rrggbb", rỗng = tự động
@@ -315,7 +316,7 @@ class PartDialog(MinimizableDialog):
         info = QtWidgets.QLabel()
         if not b.error:
             row.addWidget(QtWidgets.QLabel(tr("Vật liệu")))
-            box = MaterialBox(b.material, b.mat_cad)
+            box = MaterialBox(b.material, b.mat_cad, locked=b.in_asm)
 
             def pick(_):
                 b.material = box.currentData()
@@ -476,6 +477,7 @@ class BatchDialog(MinimizableDialog):
             if linked:
                 b.material = linked[0].material
                 b.mat_cad = linked[0].mat_cad
+                b.in_asm = True
         self.cards = [PartCard(b) for b in items]
         recolored = []
         for card, linked in zip(self.cards, self.links):

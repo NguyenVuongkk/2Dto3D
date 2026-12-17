@@ -81,19 +81,27 @@ CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
 class MaterialBox(QtWidgets.QComboBox):
     """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
 
-    def __init__(self, current: str, cad: str = ""):
+    def __init__(self, current: str, cad: str = "", locked: bool = False):
+        """locked: linh kiện là block trong CAD – vật liệu chỉ lấy từ thuộc tính Vật-liệu, không chọn ở đây."""
         super().__init__()
+        self._empty = tr("(chưa ghi trong CAD)") if locked and not cad and not current else tr("(để trống)")
         self.reload(current)
         if cad:                                         # vật liệu ghi trong CAD: chỉ xem, sửa ở block
             self.setEnabled(False)
             self.setToolTip(tr("Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ",
                                m=cad))
+        elif locked:                                    # block chưa ghi Vật-liệu: chỉ xem
+            self.setEnabled(False)
+            if current:                                 # block chưa ghi: vật liệu mặc định theo loại
+                self.setToolTip(tr("Vật liệu mặc định theo loại linh kiện; muốn đổi thì ghi thuộc tính Vật-liệu của block trong CAD"))
+            else:
+                self.setToolTip(tr("Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): ghi vào block rồi cập nhật bản vẽ"))
 
     def reload(self, current: str):
         """Nạp lại danh sách (sau khi đổi tên vật liệu) mà không phát tín hiệu."""
         self.blockSignals(True)
         self.clear()
-        self.addItem(tr("(để trống)"), "")            # không ghi vật liệu của linh kiện này
+        self.addItem(self._empty, "")                 # không ghi vật liệu của linh kiện này
         for name in PART_DENSITY:
             self.addItem(material_label(name), name)
         if current and self.findData(current) < 0:    # chữ ghi trong CAD chưa có trong danh sách
@@ -251,7 +259,7 @@ class PartTable(QtWidgets.QTableWidget):
             alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
-            mat = MaterialBox(p.material, p.mat_cad)
+            mat = MaterialBox(p.material, p.mat_cad, locked=True)
             self.setCellWidget(row, C_MAT, mat)
             color = PaletteButton(p.color)
             self.setCellWidget(row, C_COLOR, color)
@@ -484,7 +492,8 @@ class ExtraTable(QtWidgets.QTableWidget):
             w["alias"].textChanged.connect(lambda t, o=row: self._alias(o, t.strip()))
             w["qty"] = _Count(row.qty)
             w["qty"].valueChanged.connect(lambda v, o=row: self._set(o, "qty", v))
-            w["mat"] = MaterialBox(parts[0].material if parts else row.material, parts[0].mat_cad if parts else "")
+            w["mat"] = MaterialBox(parts[0].material if parts else row.material, parts[0].mat_cad if parts else "",
+                                   locked=bool(parts))
             w["mat"].currentIndexChanged.connect(lambda _, o=row, box=w["mat"]: self._material(o, box.currentData()))
             back = QtWidgets.QPushButton(tr("Trả về") if row.block else tr("Xoá"))
             back.setAutoDefault(False)

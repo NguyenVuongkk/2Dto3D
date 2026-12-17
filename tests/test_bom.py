@@ -122,3 +122,25 @@ def test_long_sections_stay_on_one_page():
     page = choose_page(dev, (1000, 800), sections, ("BẢN VẼ", [], []), lambda px: (300, 300, 90, 4))
     assert page.table.height * page.table_scale <= page.size[1] - 2 * M - page.area.height()
     assert len(page.table.cells) == 84                        # 2 tiêu đề bảng + 2 dòng cột + 80 dòng
+
+
+def test_standard_parts_default_material():
+    """Linh kiện tiêu chuẩn mặc định là Nhựa, riêng ốc / vít / đai ốc / lò xo là SUS304; linh kiện gia công theo mặc định chung."""
+    from jig2d3d.core.assembly import default_material
+    from jig2d3d.core.materials import default_name
+    for name in ("lktc_daioc-M4_Z14", "lktc_oc-daubang-M4x20_Duoi2_15", "lktc_VT_M3x8_TOP_H9.65", "lktc_loxo_D5_Z3",
+                 "lktc_lo-xo-nen", "lktc_DO_M3_TOP_H2.4"):
+        assert default_material(name) == "SUS304", name
+    for name in ("lktc_chankep29_Z13", "lktc_KEP2_ngan_TOP_H15", "lktc_dechotdanhuong_Z14.85", "lktc_MAG_5x2"):
+        assert default_material(name) == "Nhựa", name
+    assert default_material("KTD002122-01_Z10") == default_name()
+
+
+def test_old_material_file_gets_plastic(tmp_path):
+    import json
+    from jig2d3d.core import materials
+    path = tmp_path / "vl.json"
+    path.write_text(json.dumps({"version": 1, "default": "Nhôm",
+                                "materials": [{"name": "Nhôm", "density": 2.7, "color": "#c3c8cf"}]}), encoding="utf-8")
+    cfg, warn = materials.load_from_file(str(path))
+    assert not warn and [m.name for m in cfg.materials] == ["Nhôm", "Nhựa"]

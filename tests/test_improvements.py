@@ -199,11 +199,11 @@ def test_lapghep_lines_negative_gap_material_and_laser_isolation(tmp_path):
     top_part = next(x for x in asm.parts if x.block == "B_Tren1_3")
     assert (top_part.z0, top_part.z1) == (8.0, 13.0)
     assert any(ba == "A_BASE" and bb == "B_Tren1_3" and len(it) > 0 for ba, bb, _, _, it in asm.interferences)
-    # lưu và nạp lại vật liệu từ .lapghep.json
+    # vật liệu chỉ lấy từ CAD: chọn trên bảng không còn lưu vào .lapghep.json
     base_part.material = "SUS304"
     save_positions(asm)
     asm2 = build_assembly(m)
-    assert next(x for x in asm2.parts if x.block == "A_BASE").material == "SUS304"
+    assert next(x for x in asm2.parts if x.block == "A_BASE").material != "SUS304"
     # xuất STEP lắp ráp dùng XCAF instancing: 2 chốt P_CHOT dùng chung 1 PRODUCT
     step_out = tmp_path / "asm_inst.step"
     vol = save_assembly_step(asm, str(step_out), "INST")
@@ -437,7 +437,4 @@ def test_blank_material_writes_nothing(tmp_path):
     assert blank[6] == "" and blank[9] == ""
     head = heading_text(asm, "m")[1]
     assert "(100%)" in head[1] and "≥ " in head[2]
-    save_positions(asm)
-    again = build_assembly(JigModel(str(p)))
-    assert next(q for q in again.parts if q.block == "B_Tren1_0").material == ""
 

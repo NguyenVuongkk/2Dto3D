@@ -31,14 +31,14 @@ from . import alias_memory, ignored
 from .groups import expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
-from .bom import (ExtraRow, drop_height, extra_from_json, extra_to_json, own_height_tag,
+from .bom import (ExtraRow, drop_height, extra_from_json, extra_to_json, is_standard, own_height_tag,
                   strip_standard)
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
 from .rules import parse_layer
-from .block_attrs import material_attr, match_material, qr_attr
-from .materials import FALLBACK_DENSITY, default_name, density_of
+from .block_attrs import material_attr, material_conflicts, match_material, qr_attr
+from .materials import DENSITY_MAP, FALLBACK_DENSITY, PLASTIC, default_name, density_of
 from .solid import PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
@@ -230,6 +230,19 @@ def _transform_key(ins):
             tuple(round(v, 6) for v in d.get("extrusion", (0, 0, 1))))
 
 
+_FASTENER = re.compile(r"(^|-)(oc|vit|vt|vb|do|nut|screw|bolt|spring|loxo|daioc)(-|$)|lo-xo|dai-oc")
+
+
+def default_material(block: str) -> str:
+    """Vật liệu mặc định của linh kiện: tiêu chuẩn (lktc_) là Nhựa, riêng ốc / vít / đai ốc / lò xo là SUS304;
+    linh kiện gia công dùng vật liệu mặc định chung. Tên không có trong danh sách thì rơi về mặc định chung."""
+    if not is_standard(block):
+        return default_name()
+    tokens = re.split(r"[-_ ]+", normalize(strip_standard(block)).lower())
+    want = "SUS304" if _FASTENER.search("-".join(tokens)) else PLASTIC
+    return want if want in DENSITY_MAP else default_name()
+
+
 def build_assembly(base: JigModel) -> Assembly:
     """Đọc các block trong khung 'lapghep', xếp chiều cao Z theo quy tắc, kiểm tra lỗi lắp ghép."""
     asm = Assembly()
@@ -293,10 +306,12 @@ def build_assembly(base: JigModel) -> Assembly:
 
     _check_frame_edge(base, add)
     _check_duplicates(asm, add)
-    _check_cad_material(asm, add)
+    _check_cad_material(asm, add, base.doc)
     asm.read_issues = list(asm.issues)
     asm.source = base.path
     asm.tag = getattr(base, "asm_set", "")
+    for p in asm.parts:
+        p.material = default_material(p.block)
     load_positions(asm)
     apply_cad_materials(asm)
     alias_memory.recall(asm)
@@ -332,7 +347,7 @@ def _check_duplicates(asm: Assembly, add):
                                "xoá bản thừa, nếu không BOM đếm thừa số lượng.", where=(x0, y0)))
 
 
-def _check_cad_material(asm: Assembly, add):
+def _check_cad_material(asm: Assembly, add, asm_doc=None):
     """Linh kiện gia công mã KTD… chưa ghi thuộc tính Vật-liệu trong CAD."""
     from .drawing_sheet import part_code
     missing = sorted({strip_standard(p.block) for p in asm.parts
@@ -341,14 +356,23 @@ def _check_cad_material(asm: Assembly, add):
         more = f" (+{len(missing) - 8})" if len(missing) > 8 else ""
         add(Issue("warning", f"{len(missing)} linh kiện KTD chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): "
                              f"{', '.join(missing[:8])}{more}."))
+    used = {p.block for p in asm.parts}
+    for block, texts in material_conflicts(asm_doc).items() if asm_doc is not None else ():
+        if block in used:
+            add(Issue("warning", f"Block '{block}': các lần chèn ghi Vật-liệu khác nhau ({' / '.join(texts)}), "
+                                 f"tạm lấy '{texts[0]}' – sửa cho giống nhau trong CAD."))
 
 
 def apply_cad_materials(asm: Assembly):
-    """Vật liệu ghi trong CAD (thuộc tính 'Vật-liệu' của block) thắng mọi lựa chọn đã lưu.
+    """Vật liệu chỉ lấy từ CAD (thuộc tính 'Vật-liệu' của block); linh kiện mã KTD hoặc khối STEP chưa ghi thì để trống,
+    block khác (tiêu chuẩn lktc_…) chưa ghi giữ vật liệu mặc định theo loại.
     Tên chưa có trong danh sách vẫn ghi nguyên lên BOM, khối lượng tính tạm và báo cảnh báo."""
+    from .drawing_sheet import part_code
     unknown: dict[str, list[str]] = {}
     for p in asm.parts:
         if not p.mat_cad:
+            if p.model is None or part_code(p.block):
+                p.material = ""          # KTD (đã báo) / khối STEP chưa ghi: BOM để trống, không tự gán mặc định
             continue
         name = match_material(p.mat_cad)
         p.material = name or p.mat_cad
@@ -589,12 +613,10 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vật liệu đã chọn, màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
-        if p.material != default_name() and not p.mat_cad:     # vật liệu ghi trong CAD: không lưu
-            entry["material"] = p.material
         if p.color:
             entry["color"] = p.color
         if p.alias:
@@ -669,13 +691,7 @@ def load_positions(asm: Assembly):
                 p.sheet = bool(d.get("sheet", False))
                 if d.get("side") in ("up", "down"):
                     p.side = d["side"]
-                if "material" in d and not p.mat_cad:
-                    if d["material"] in PART_DENSITY or d["material"] == "":
-                        p.material = d["material"]
-                    else:
-                        asm.read_issues.append(Issue(
-                            "warning", f"Vật liệu '{d['material']}' của {p.block} không còn trong danh sách "
-                                       f"(Cài đặt → Vật liệu), dùng vật liệu mặc định '{default_name()}'."))
+                # 'material' của bản cũ bỏ qua: vật liệu chỉ lấy từ thuộc tính Vật-liệu trong CAD
         if old:
             asm.read_issues.append(Issue(
                 "warning", f"Vị trí từng đổi trong bảng lắp ghép không còn dùng ({', '.join(sorted(set(old)))}): "

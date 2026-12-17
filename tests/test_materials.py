@@ -107,8 +107,7 @@ def test_removed_material_in_saved_positions_warns_not_crashes(tmp_path):
     mt.save_config(cfg)                                                   # xoá vật liệu đang dùng
     asm2 = build_assembly(JigModel(str(p)))
     load_positions(asm2)
-    assert asm2.parts[0].material == mt.default_name()
-    assert any("Tam" in i.message for i in asm2.read_issues)
+    assert asm2.parts[0].material == mt.default_name()                    # vật liệu đã chọn không còn lưu
     assert asm2.parts[0].mass_g > 0                                       # vẫn tính được khối lượng
 
 
@@ -188,3 +187,27 @@ def test_finish_label(tmp_path):
         assert mt.material_finish_label("") == ""
     finally:
         mt.set_materials_path(None)
+
+
+def test_material_names_dialog_add_and_remove(tmp_path, monkeypatch):
+    """Nút + thêm vật liệu mới (kèm khối lượng riêng), nút − xoá; vật liệu bị xoá báo đổi về 'để trống'."""
+    from PySide6 import QtWidgets
+    from jig2d3d.core import materials
+    from jig2d3d.ui.material_names import C_DENS, C_NAME, MaterialNamesDialog
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    materials.set_materials_path(tmp_path / "vl.json")
+    try:
+        dlg = MaterialNamesDialog()
+        n = dlg.table.rowCount()
+        dlg.add_row()
+        dlg.table.item(n, C_NAME).setText("Đồng")
+        dlg.table.item(n, C_DENS).setText("8,9")
+        dlg.table.selectRow(0)                      # xoá dòng đầu (vật liệu mặc định cũ)
+        gone = dlg.table.item(0, C_NAME).text()
+        dlg.remove_rows()
+        dlg.accept()
+        assert dlg.renames.get(gone) == ""
+        assert materials.DENSITY_MAP["Đồng"] == 8.9 and gone not in materials.DENSITY_MAP
+        assert materials.default_name() in materials.DENSITY_MAP     # mặc định bị xoá thì đổi sang vật liệu còn lại
+    finally:
+        materials.set_materials_path(None)

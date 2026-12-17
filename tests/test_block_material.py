@@ -1,4 +1,4 @@
-"""Vật liệu lấy từ thuộc tính 'Vật-liệu' của block trong CAD, thắng lựa chọn đã lưu ở bảng BOM."""
+"""Vật liệu chỉ lấy từ thuộc tính 'Vật-liệu' của block trong CAD, không chọn ở bảng BOM."""
 import json
 
 import ezdxf
@@ -55,17 +55,50 @@ def test_material_from_block_attribute(tmp_path):
     assert cad["A04_Tren1_3"] == "" and cad["A02_Tren1_3"] == "Bakelite"
 
 
-def test_cad_material_wins_over_saved_choice(tmp_path):
+def test_material_not_saved_from_table(tmp_path):
+    """Vật liệu chỉ lấy từ CAD: chọn trên bảng không lưu vào .lapghep.json, mở lại vẫn theo CAD."""
     path = tmp_path / "bo.dxf"
     _doc().saveas(path)
     asm = _build(path)
     for p in asm.parts:
         p.material = "Thép"
     save_positions(asm)
-    saved = json.loads((tmp_path / "bo.lapghep.json").read_text(encoding="utf-8"))
-    assert list(saved) == ["A04_Tren1_3#0"]                    # vật liệu ghi trong CAD không lưu vào file
+    assert not (tmp_path / "bo.lapghep.json").exists()
     again = {p.block: p.material for p in _build(path).parts}
-    assert again["A02_Tren1_3"] == "Bakelite" and again["A04_Tren1_3"] == "Thép"
+    assert again["A02_Tren1_3"] == "Bakelite" and again["A04_Tren1_3"] == "Nhôm"
+
+
+def test_material_from_other_insert_of_same_block(tmp_path):
+    """Bản trong cụm ở khung lắp ghép để trống: lấy theo bản chèn cùng tên ở khung bản vẽ (ngoài lapghep)."""
+    doc = ezdxf.new("R2018", units=4)
+    blk = doc.blocks.new("KTD000001-02_Z5")
+    _rect(blk, "PHOI 3", 0, 0, 20, 12)
+    blk.add_attdef("Vật-liệu", (0, 0))
+    base = doc.blocks.new("KTD000001-01_BASE")
+    _rect(base, "PHOI 5", 0, 0, 100, 60)
+    base.add_attdef("Vật-liệu", (0, 0))
+    grp = doc.blocks.new("CUM")
+    grp.add_blockref("KTD000001-01_BASE", (0, 0)).add_auto_attribs({"Vật-liệu": ""})
+    grp.add_blockref("KTD000001-02_Z5", (10, 10)).add_auto_attribs({"Vật-liệu": ""})
+    msp = doc.modelspace()
+    _rect(msp, "lapghep", -100, -100, 500, 300)
+    msp.add_blockref("CUM", (0, 0))
+    msp.add_blockref("KTD000001-02_Z5", (1000, 0)).add_auto_attribs({"Vật-liệu": "FR4"})   # bản ở khung bản vẽ
+    path = tmp_path / "bo.dxf"
+    doc.saveas(path)
+    asm = _build(path)
+    mats = {p.block: p.material for p in asm.parts}
+    assert mats == {"KTD000001-02_Z5": "FR4", "KTD000001-01_BASE": ""}      # KTD chưa ghi: để trống, không tự gán
+    assert any("chưa ghi thuộc tính Vật-liệu" in i.message and "KTD000001-01_BASE" in i.message for i in asm.issues)
+
+
+def test_conflicting_material_inserts_warned(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_blockref("A02_Tren1_3", (1000, 0)).add_auto_attribs({"Vật-liệu": "FR4"})
+    doc.modelspace().add_blockref("A02_Tren1_3", (1100, 0)).add_auto_attribs({"Vật-liệu": "Bakelite"})
+    path = tmp_path / "bo.dxf"
+    doc.saveas(path)
+    assert any("A02_Tren1_3" in i.message and "khác nhau" in i.message for i in _build(path).issues)
 
 
 def test_unknown_cad_material_kept_and_warned(tmp_path):
