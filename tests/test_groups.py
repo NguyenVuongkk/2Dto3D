@@ -104,3 +104,14 @@ def test_front_view_heights_work_with_groups(tmp_path):
     assert any("4/4 linh kiện lấy theo hình chiếu đứng" in i.message for i in a.issues), [i.message for i in a.issues]
     heights = sorted(round(p.z0, 3) for p in a.parts if p.block == "A02_Tren1_3")
     assert heights == [5, 5, 9]
+
+
+def test_qr_on_group_block_is_read(tmp_path):
+    """QR ghi ở block cụm ngoài cùng (vd KTD002200-BANVELAP) chứ không phải block linh kiện bên trong."""
+    doc = _grouped()
+    outer = doc.blocks.get("HE_THONG")
+    outer.add_attdef("QR", (0, 0), "")
+    ref = doc.modelspace().query("INSERT[name=='HE_THONG']").first
+    ref.add_attrib("QR", "LITEON-001 (001 đến 010)", (0, 0))
+    asm = _build(tmp_path, doc, "qr.dxf")
+    assert asm.qr == "LITEON-001 (001 đến 010)"

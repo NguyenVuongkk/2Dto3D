@@ -259,7 +259,8 @@ def build_assembly(base: JigModel) -> Assembly:
     for name, n in groups:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
     qrs: list[str] = []                     # nội dung QR khác nhau của các block trong khung (thường chỉ 1)
-    for ins, _h in inserts:
+    # QR thường ghi ở block cụm ngoài cùng (đuôi -BANVELAP), nên xem cả block ngoài trước khi mở cụm
+    for ins in [*base.asm_inserts, *(i for i, _h in inserts)]:
         q = qr_attr(base.doc, ins)
         if q and q not in qrs:
             qrs.append(q)
