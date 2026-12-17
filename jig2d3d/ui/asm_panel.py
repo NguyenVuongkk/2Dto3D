@@ -81,9 +81,13 @@ CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
 class MaterialBox(QtWidgets.QComboBox):
     """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
 
-    def __init__(self, current: str):
+    def __init__(self, current: str, cad: str = ""):
         super().__init__()
         self.reload(current)
+        if cad:                                         # vật liệu ghi trong CAD: chỉ xem, sửa ở block
+            self.setEnabled(False)
+            self.setToolTip(tr("Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ",
+                               m=cad))
 
     def reload(self, current: str):
         """Nạp lại danh sách (sau khi đổi tên vật liệu) mà không phát tín hiệu."""
@@ -92,6 +96,8 @@ class MaterialBox(QtWidgets.QComboBox):
         self.addItem(tr("(để trống)"), "")            # không ghi vật liệu của linh kiện này
         for name in PART_DENSITY:
             self.addItem(material_label(name), name)
+        if current and self.findData(current) < 0:    # chữ ghi trong CAD chưa có trong danh sách
+            self.addItem(current, current)
         self.setCurrentIndex(self.findData(current))
         self.blockSignals(False)
         self._fit()
@@ -245,7 +251,7 @@ class PartTable(QtWidgets.QTableWidget):
             alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
-            mat = MaterialBox(p.material)
+            mat = MaterialBox(p.material, p.mat_cad)
             self.setCellWidget(row, C_MAT, mat)
             color = PaletteButton(p.color)
             self.setCellWidget(row, C_COLOR, color)
@@ -478,7 +484,7 @@ class ExtraTable(QtWidgets.QTableWidget):
             w["alias"].textChanged.connect(lambda t, o=row: self._alias(o, t.strip()))
             w["qty"] = _Count(row.qty)
             w["qty"].valueChanged.connect(lambda v, o=row: self._set(o, "qty", v))
-            w["mat"] = MaterialBox(parts[0].material if parts else row.material)
+            w["mat"] = MaterialBox(parts[0].material if parts else row.material, parts[0].mat_cad if parts else "")
             w["mat"].currentIndexChanged.connect(lambda _, o=row, box=w["mat"]: self._material(o, box.currentData()))
             back = QtWidgets.QPushButton(tr("Trả về") if row.block else tr("Xoá"))
             back.setAutoDefault(False)
@@ -554,6 +560,20 @@ class ExtraTable(QtWidgets.QTableWidget):
             self.picked.emit(parts[0] if parts else None)
 
 
+def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float) -> str:
+    """Ghi bản vẽ lắp ráp PDF (ở luồng giao diện vì phải dựng ảnh 3D). Trả về thông báo lỗi, rỗng = được."""
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+    try:
+        with busy.notice(parent, tr("Đang xuất bản vẽ PDF...")):
+            export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
+        return ""
+    except Exception as e:
+        traceback.print_exc()
+        return str(e) or type(e).__name__
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
+
+
 def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False):
     """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
     settings = QtCore.QSettings("jig2d3d", "jig2d3d")
@@ -561,22 +581,12 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
     path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất bản vẽ lắp ráp PDF"), start, "PDF (*.pdf)")
     if not path:
         return
-    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-    error = ""
-    try:
-        with busy.notice(parent, tr("Đang xuất bản vẽ PDF...")):      # dựng ảnh 3D: phải ở luồng giao diện
-            export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
-    except Exception as e:
-        traceback.print_exc()
-        error = str(e)
-    finally:
-        QtWidgets.QApplication.restoreOverrideCursor()
+    error = write_pdf(parent, asm, path, name, explode)
     if error:
         QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
         show_name_check_for(parent, tr("Lỗi xuất PDF:\n{e}", e=error))
     else:
         settings.setValue("pdf_dir", os.path.dirname(path))
-        settings.setValue("pdf_explode", round(explode * 100))
         opened = open_after and QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
         if not opened:               # bật "Mở PDF sau khi xuất" mà mở không được -> vẫn báo đã lưu ở đâu
             QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
@@ -696,8 +706,7 @@ class AssemblyView(QtWidgets.QWidget):
         v.addLayout(bar)
 
         self.sl.valueChanged.connect(lambda _: self.place(refit=True))
-        saved = QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_explode", round(DEFAULT_EXPLODE * 100))
-        self.sl.setValue(int(saved))
+        self.sl.setValue(round(DEFAULT_EXPLODE * 100))       # luôn mở ở mức chưa phân tách
         self.place()
         set_view(self.plotter, zoom=1.2)
 
@@ -964,6 +973,8 @@ class AssemblyEditor(QtWidgets.QWidget):
         """Đặt vật liệu / màu cho các linh kiện (chọn ở thẻ linh kiện), cập nhật bảng, 3D và file lưu."""
         for q in parts:
             for attr, value in values.items():
+                if attr == "material" and q.mat_cad:     # vật liệu ghi trong CAD thắng
+                    continue
                 setattr(q, attr, value)
         for t in self.tables:
             t.show_values()

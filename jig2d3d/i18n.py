@@ -183,6 +183,10 @@ ZH = {
         "已生成 3D：{n} 个三角面。点击模型可查看深度。",
     "Đã lưu: {fn}": "已保存：{fn}",
     "Mở PDF sau khi xuất": "导出后打开 PDF",
+    "Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn":
+        "导出装配体时自动在同一文件夹导出装配图 PDF，按当前分离程度",
+    "Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ":
+        "材质取自 CAD 中块的 Vật-liệu 属性（{m}）；请在 CAD 中修改后更新图纸",
     "Mức tách các chi tiết: {p}%": "零件分离程度：{p}%",
     "D × R × C (mm)": "长 × 宽 × 高 (mm)",
     "Bản vẽ còn {n} lỗi. Vẫn xuất STEP? (các nét lỗi sẽ bị bỏ qua)":
@@ -588,6 +592,9 @@ PATTERNS = [
     ("Khung 'lapghep' có {n} đối tượng không phải block, đã bỏ qua.", "'lapghep' 框内有 {n} 个非块对象，已忽略。"),
     ("Vật liệu '{m}' của {b} không còn trong danh sách (Cài đặt → Vật liệu), dùng vật liệu mặc định '{d}'.",
      "{b} 的材质“{m}”已不在列表中（设置 → 材质），改用默认材质“{d}”。"),
+    ("Vật liệu '{m}' (thuộc tính Vật-liệu của {b}) chưa có trong danh sách (Cài đặt → Vật liệu): "
+     "BOM ghi nguyên chữ, khối lượng tính tạm {d} g/cm³.",
+     "材质“{m}”（{b} 的 Vật-liệu 属性）不在列表中（设置 → 材质）：BOM 照原文填写，重量暂按 {d} g/cm³ 计算。"),
     ("Khung 'lapghep' trống: không có block nào.", "'lapghep' 框内为空：没有任何块。"),
     ("Khung 'lapghep' chưa khép kín nên không nhận được bộ lắp ghép.",
      "'lapghep' 框未闭合，无法识别装配体。"),

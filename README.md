@@ -193,7 +193,7 @@ Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉ
 Mở file có khung `lapghep` → phần mềm hỏi có xuất hàng loạt không. Cửa sổ xem trước hiện **bộ lắp ghép cỡ lớn** (xoay,
 phóng bằng chuột) với:
 
-- thanh **mức tách** (nổ) theo trục Z: nấc N đi xa đúng N lần nấc 1 (xem ở trên); chốt rút lên trên cùng;
+- thanh **mức tách** (nổ) theo trục Z: nấc N đi xa đúng N lần nấc 1 (xem ở trên); chốt rút lên trên cùng. Mỗi lần mở luôn ở **0% (chưa phân tách)**;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
@@ -204,7 +204,9 @@ phóng bằng chuột) với:
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
   cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
-  càng nhỏ. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo;
+  càng nhỏ. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. Bấm **Xuất STEP** mà có xuất bộ lắp ghép thì
+  phần mềm **tự xuất luôn PDF lắp ráp** `<tên>_lapghep.pdf` vào cùng thư mục với file STEP (đúng mức tách đang chọn),
+  không cần bấm nút PDF riêng;
 - **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
   (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
   sớm hơn ngày đặt thì có cảnh báo;
@@ -252,6 +254,13 @@ Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ C
   đang xem, bấm lại dòng đó để sang vị trí kế. Lỗi ở mặt sau thì mũi tên chỉ từ dưới lên.
 - **Khối lượng** chi tiết (góc dưới, thanh trạng thái) = thể tích sau phay × khối lượng riêng vật liệu đang chọn:
   nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
+- **Vật liệu ghi trong CAD** (bộ lắp ghép): block linh kiện có thuộc tính (ATTDEF/ATTRIB) tag **`Vật-liệu`** (không
+  phân biệt dấu, hoa thường, `-`/`_`/khoảng trắng: `VAT-LIEU`, `VAT_LIEU`…) thì vật liệu lấy theo thuộc tính đó, ô
+  Vật liệu trên bảng BOM bị khoá (sửa trong CAD rồi **Cập nhật bản vẽ**). Thứ tự lấy chữ: giá trị thuộc tính của lần
+  chèn → giá trị mặc định của ATTDEF → dòng **Prompt** của ATTDEF (chỉ khi trùng tên 1 vật liệu). Tên đối chiếu với
+  danh sách Cài đặt → Vật liệu bỏ dấu, hoa thường (`nhom anode den` = `Nhôm anode đen`); chưa có trong danh sách thì
+  BOM ghi nguyên chữ, khối lượng tính tạm 2.70 g/cm³ và có cảnh báo. Vật liệu từ CAD thắng lựa chọn cũ trong
+  `.lapghep.json` và không được lưu vào file đó. Block không có thuộc tính này vẫn chọn ở bảng như cũ.
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
   bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Trong bộ lắp ghép, vật liệu đã chọn được lưu cùng vị trí vào `<tên DXF>.lapghep.json`.
 

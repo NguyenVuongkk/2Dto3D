@@ -37,7 +37,8 @@ from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
 from .rules import parse_layer
-from .materials import default_name, density_of
+from .block_attrs import material_attr, match_material
+from .materials import FALLBACK_DENSITY, default_name, density_of
 from .solid import PART_DENSITY, build_solid, mass_g, mesh_volume
 
 MIN_OVERLAP = 0.01        # mm² – chồng lên nhau tối thiểu để tính là đỡ nhau
@@ -120,6 +121,7 @@ class AsmPart:
     sheet: bool = False                  # tích 'In': xuất khung bản vẽ (chỉ linh kiện mã KTDxxxxxx-xx)
     side: str = ""                       # hướng tách người dùng chọn: "up" | "down", rỗng = tự xác định
     lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
+    mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py), thắng ô chọn
 
     @property
     def mass_g(self) -> float:
@@ -252,6 +254,7 @@ def build_assembly(base: JigModel) -> Assembly:
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
             linked.handle = handle
+            linked.mat_cad = material_attr(base.doc, ins)
             if unnamed:
                 _sit_on_base(linked)
             asm.parts.append(linked)
@@ -277,7 +280,7 @@ def build_assembly(base: JigModel) -> Assembly:
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
         asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
-                                 handle=handle))
+                                 handle=handle, mat_cad=material_attr(base.doc, ins)))
         if unnamed:
             _sit_on_base(asm.parts[-1])
 
@@ -285,10 +288,28 @@ def build_assembly(base: JigModel) -> Assembly:
     asm.source = base.path
     asm.tag = getattr(base, "asm_set", "")
     load_positions(asm)
+    apply_cad_materials(asm)
     alias_memory.recall(asm)
     read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
+
+
+def apply_cad_materials(asm: Assembly):
+    """Vật liệu ghi trong CAD (thuộc tính 'Vật-liệu' của block) thắng mọi lựa chọn đã lưu.
+    Tên chưa có trong danh sách vẫn ghi nguyên lên BOM, khối lượng tính tạm và báo cảnh báo."""
+    unknown: dict[str, list[str]] = {}
+    for p in asm.parts:
+        if not p.mat_cad:
+            continue
+        name = match_material(p.mat_cad)
+        p.material = name or p.mat_cad
+        if name is None:
+            unknown.setdefault(p.mat_cad, []).append(p.block)
+    for text, blocks in unknown.items():
+        asm.read_issues.append(Issue(
+            "warning", f"Vật liệu '{text}' (thuộc tính Vật-liệu của {', '.join(sorted(set(blocks)))}) chưa có trong "
+                       f"danh sách (Cài đặt → Vật liệu): BOM ghi nguyên chữ, khối lượng tính tạm {FALLBACK_DENSITY:g} g/cm³."))
 
 
 def _sit_on_base(p: AsmPart):
@@ -515,7 +536,7 @@ def save_positions(asm: Assembly):
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
-        if p.material != default_name():
+        if p.material != default_name() and not p.mat_cad:     # vật liệu ghi trong CAD: không lưu
             entry["material"] = p.material
         if p.color:
             entry["color"] = p.color
@@ -591,7 +612,7 @@ def load_positions(asm: Assembly):
                 p.sheet = bool(d.get("sheet", False))
                 if d.get("side") in ("up", "down"):
                     p.side = d["side"]
-                if "material" in d:
+                if "material" in d and not p.mat_cad:
                     if d["material"] in PART_DENSITY or d["material"] == "":
                         p.material = d["material"]
                     else:

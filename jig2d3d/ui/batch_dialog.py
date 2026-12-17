@@ -39,6 +39,7 @@ class Built:
     volume: float = 0.0          # mm³
     image: QtGui.QImage | None = None
     material: str = field(default_factory=default_name)
+    mat_cad: str = ""            # vật liệu ghi ở thuộc tính block (theo bộ lắp ghép): không cho chọn
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
     color: str = ""              # màu người dùng chọn "#rrggbb", rỗng = tự động
@@ -314,7 +315,7 @@ class PartDialog(MinimizableDialog):
         info = QtWidgets.QLabel()
         if not b.error:
             row.addWidget(QtWidgets.QLabel(tr("Vật liệu")))
-            box = MaterialBox(b.material)
+            box = MaterialBox(b.material, b.mat_cad)
 
             def pick(_):
                 b.material = box.currentData()
@@ -474,6 +475,7 @@ class BatchDialog(MinimizableDialog):
         for b, linked in zip(items, self.links):
             if linked:
                 b.material = linked[0].material
+                b.mat_cad = linked[0].mat_cad
         self.cards = [PartCard(b) for b in items]
         recolored = []
         for card, linked in zip(self.cards, self.links):
@@ -593,6 +595,8 @@ class BatchDialog(MinimizableDialog):
         row.addWidget(self.cb_scope)
         ok = QtWidgets.QPushButton(tr("Xuất STEP"))
         theme.set_prop(ok, primary=True)
+        if self.asm is not None:
+            ok.setToolTip(tr("Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn"))
         ok.setAutoDefault(False)
         ok.clicked.connect(self.accept)
         cancel = QtWidgets.QPushButton(tr("Huỷ"))
