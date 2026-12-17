@@ -600,6 +600,8 @@ class BatchDialog(MinimizableDialog):
             b_save.setToolTip(tr("Lưu mọi thông số đã điền (vật liệu, tên thay thế, bảng phụ, thời gian gia công, lỗi đã bỏ qua…) "
                                  "vào 1 file cạnh bản vẽ. Lần sau mở bản vẽ sẽ được hỏi có khôi phục để làm tiếp."))
             b_save.clicked.connect(self._save_state)
+            b_save.setShortcut(QtGui.QKeySequence("Ctrl+S"))
+            b_save.setToolTip(b_save.toolTip() + "  (Ctrl+S)")
             row.addWidget(b_save)
         ok = QtWidgets.QPushButton(tr("Xuất STEP"))
         theme.set_prop(ok, primary=True)

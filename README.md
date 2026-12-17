@@ -70,7 +70,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
     lại mà không cần chèn block vào bản vẽ 2D. **Xoá khỏi kho** chỉ xoá trong kho, không đụng bảng phụ.
     Bảng này chỉ có **Tổng số lượng** do bạn điền, không nhân theo số bộ (khi chuyển sang được điền sẵn SL tổng).
   - **Lưu trạng thái** (cạnh nút Xuất STEP): chép mọi thông số đã điền của bản vẽ (mọi bộ: vật liệu, màu, tên thay thế, bảng phụ,
-    thời gian gia công, lỗi đã bỏ qua…) vào `<tên DXF>.trangthai.json`. Lần sau mở DXF mà thông số khác bản lưu thì được hỏi
+    thời gian gia công, lỗi đã bỏ qua…) vào `<tên DXF>.trangthai.json` (phím tắt Ctrl+S). Lần sau mở DXF mà thông số khác bản lưu thì được hỏi
     có khôi phục không; mở thẳng file `.trangthai.json` (Ctrl+O) thì khôi phục luôn rồi làm tiếp.
   - PDF lắp ráp in đủ các bảng tách riêng, ghi số bộ. Số bộ và bảng phụ được nhớ trong `<tên DXF>.lapghep.json`.
 - **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.
