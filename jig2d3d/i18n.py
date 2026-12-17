@@ -228,6 +228,7 @@ ZH = {
     "Mở các bộ đã chọn": "打开所选套",
     "Mở hết": "全部打开",
     "Lưu trạng thái": "保存状态",
+    "Đã lưu trạng thái hiện tại": "已保存当前状态",
     "Lưu mọi thông số đã điền (vật liệu, tên thay thế, bảng phụ, thời gian gia công, lỗi đã bỏ qua…) vào 1 file cạnh bản vẽ. Lần sau mở bản vẽ sẽ được hỏi có khôi phục để làm tiếp.":
         "将已填写的所有参数（材料、替换名称、附加表、加工时间、已忽略的错误…）保存到图纸旁的 1 个文件。下次打开图纸时会询问是否恢复以继续工作。",
     "Không lưu được trạng thái:\n{e}": "无法保存状态：\n{e}",

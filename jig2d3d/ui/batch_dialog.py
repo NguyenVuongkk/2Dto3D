@@ -743,9 +743,11 @@ class BatchDialog(MinimizableDialog):
         except OSError as e:
             QtWidgets.QMessageBox.warning(self, self.windowTitle(), tr("Không lưu được trạng thái:\n{e}", e=e))
             return
-        QtWidgets.QMessageBox.information(self, self.windowTitle(), tr(
-            "Đã lưu trạng thái ({t}):\n{fn}\n\nLần sau mở bản vẽ này (hoặc mở thẳng file trên) sẽ được hỏi có khôi phục để làm tiếp.",
-            t=snapshot.saved_at(self.base_model.path), fn=path))
+        msg = tr("Đã lưu trạng thái hiện tại")
+        if self.editor is not None:                 # hiện ở danh sách thông báo, tự mất sau 3 giây
+            self.editor.flash(msg)
+        else:
+            QtWidgets.QToolTip.showText(self.mapToGlobal(self.rect().center()), msg, self, QtCore.QRect(), 3000)
 
     def restore_state(self, state: tuple):
         scope, explode, tab = state

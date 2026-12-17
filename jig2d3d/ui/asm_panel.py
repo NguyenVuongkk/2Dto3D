@@ -1105,6 +1105,24 @@ class AssemblyEditor(QtWidgets.QWidget):
             self.save_error = str(e)
         self.refresh()
 
+    def flash(self, text: str, ms: int = 3000):
+        """Hiện 1 dòng thông báo ở đầu danh sách thông báo, tự mất sau `ms` mili giây."""
+        item = QtWidgets.QListWidgetItem("✔ " + text)
+        item.setForeground(QtGui.QColor(theme.SUCCESS))
+        self.issues.insertItem(0, item)
+        self.issues.setVisible(True)
+        self.issues.scrollToTop()
+
+        def drop():
+            try:
+                row = self.issues.row(item)
+                if row >= 0:
+                    self.issues.takeItem(row)
+                self.issues.setVisible(self.issues.count() > 0)
+            except RuntimeError:       # cửa sổ đã đóng
+                pass
+        QtCore.QTimer.singleShot(ms, drop)
+
     def refresh(self):
         self.size_lb.setText(size_text(self.asm))
         self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=total_mass_text(self.asm.only_shown().parts) or "—"))
