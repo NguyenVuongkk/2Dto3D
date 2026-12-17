@@ -224,6 +224,10 @@ ZH = {
     "Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\nBạn có muốn xuất hàng loạt 3D không?":
         "图纸中有 {n} 个零件（每个毛坯轮廓为 1 个零件）。\n是否要批量导出 3D？",
     "Đã huỷ. Xem lại bản vẽ rồi mở lại file.": "已取消。请检查图纸后重新打开文件。",
+    "Bản vẽ có {s} bộ lắp ghép. Chọn bộ muốn mở (1 hoặc nhiều):": "图纸中有 {s} 套装配。请选择要打开的套数（1 套或多套）：",
+    "Mở các bộ đã chọn": "打开所选套",
+    "Mở hết": "全部打开",
+    "Hãy tích chọn ít nhất 1 bộ.": "请至少勾选 1 套。",
     "Chọn file DXF nhiều linh kiện": "选择多零件 DXF 文件",
     "Không tìm thấy viền phôi nào (layer 'PHOI <dày>').": "未找到任何毛坯轮廓（图层 'PHOI <厚度>'）。",
     "Lỗi xuất hàng loạt:\n{e}": "批量导出出错：\n{e}",

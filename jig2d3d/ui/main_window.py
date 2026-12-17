@@ -976,10 +976,61 @@ class MainWindow(QtWidgets.QMainWindow):
             q = tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
                    "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))
         if self._ask(q):
+            self._set_pick = None
+            names = [s.name for s in asm_sets(base)]
+            if len(names) > 1:
+                self._set_pick = self._pick_sets(names)
+                if self._set_pick is None:
+                    self._clear_state()
+                    self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
+                    return
             self._run_batch(base, parts, note)
         else:
             self._clear_state()
             self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
+
+    def _pick_sets(self, names: list[str]):
+        """Bản vẽ có nhiều bộ lắp ghép: chọn 1 hoặc nhiều bộ để mở, hoặc mở hết. -> danh sách tên, None nếu huỷ."""
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(APP)
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.addWidget(QtWidgets.QLabel(tr("Bản vẽ có {s} bộ lắp ghép. Chọn bộ muốn mở (1 hoặc nhiều):", s=len(names))))
+        lst = QtWidgets.QListWidget()
+        for n in names:
+            it = QtWidgets.QListWidgetItem(n)
+            it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
+            it.setCheckState(QtCore.Qt.Checked)
+            lst.addItem(it)
+        lay.addWidget(lst)
+        row = QtWidgets.QHBoxLayout()
+        b_sel = QtWidgets.QPushButton(tr("Mở các bộ đã chọn"))
+        b_all = QtWidgets.QPushButton(tr("Mở hết"))
+        b_no = QtWidgets.QPushButton(tr("Huỷ"))
+        for b in (b_sel, b_all, b_no):
+            row.addWidget(b)
+        lay.addLayout(row)
+        out: list = [None]
+
+        def chosen():
+            return [lst.item(i).text() for i in range(lst.count()) if lst.item(i).checkState() == QtCore.Qt.Checked]
+
+        def pick_sel():
+            c = chosen()
+            if not c:
+                QtWidgets.QMessageBox.information(dlg, APP, tr("Hãy tích chọn ít nhất 1 bộ."))
+                return
+            out[0] = c
+            dlg.accept()
+
+        def pick_all():
+            out[0] = list(names)
+            dlg.accept()
+        b_sel.clicked.connect(pick_sel)
+        b_all.clicked.connect(pick_all)
+        b_no.clicked.connect(dlg.reject)
+        b_sel.setDefault(True)
+        dlg.exec()
+        return out[0]
 
     def import_3d(self):
         """File STEP -> DXF chứa block 2D (mang liên kết tới file 3D)."""
@@ -1131,12 +1182,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 tr("Đang dựng 3D: {i}/{n}  {name}", i=i + 1, n=n, name=name))))
             self._wait(job)
             items = job.result
-            sets = asm_sets(base)
+            sets_all = asm_sets(base)
+            pick = getattr(self, "_set_pick", None)
+            keep = [k for k, s in enumerate(sets_all) if pick is None or s.name in pick] or list(range(len(sets_all)))
+            sets = [sets_all[k] for k in keep]   # chỉ các bộ người dùng chọn mở
             asms = []                            # mỗi khung 'lapghep' 1 bộ
-            for k in range(len(sets)):
-                dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {sets[k].name}" if sets[k].name else ""))
+            for k, s in zip(keep, sets):
+                dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {s.name}" if s.name else ""))
                 dlg.setRange(0, 0)
-                aj = AsmJob(use_set(base, sets, k))
+                aj = AsmJob(use_set(base, sets_all, k))
                 self._wait(aj)
                 if aj.error:
                     raise RuntimeError(aj.error)
