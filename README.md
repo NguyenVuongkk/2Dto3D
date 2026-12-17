@@ -248,6 +248,32 @@ Trong cửa sổ xem trước bộ lắp ghép:
 4. **Xem trước bản vẽ in**: xuất PDF cho từng khung trong **DXF gốc** đã có bản vẽ linh kiện bên trong (khung trống bị
    bỏ qua), vào thư mục `<tên DXF>_banve_pdf`; có nút In tất cả. Lưu lại DXF thì PDF tự cập nhật.
 
+## Chi phí 1 bộ jig
+
+Trong cửa sổ xem trước lắp ghép có 2 nút:
+
+- **Nhập thời gian gia công**: chọn file JSON thời gian do phần mềm gia công xuất ra (khoá `linh_kien`: mã linh kiện →
+  `thoi_gian_1_cai_s`; không có thì lấy `thoi_gian_1_cai_phut`, hoặc cộng `chuong_trinh[].thoi_gian_s`). Mã khớp với mã
+  bản vẽ của block (vd `KTD002200-01` cho block `KTD002200-01_Base`). Thời gian lưu ở `<tên DXF>.chiphi.json` cạnh bản vẽ.
+- **Kiểm tra chi phí**: bảng từng linh kiện + tổng 1 bộ (không nhân số bộ, chỉ linh kiện đang tích), nút **Xuất báo cáo PDF**.
+
+Cách tính:
+
+| Linh kiện | Chi phí 1 cái |
+|---|---|
+| Gia công (có viền phôi) | **Vật liệu** = (dài + dư dài) × (rộng + dư rộng) × dày × khối lượng riêng × đơn giá đ/kg; dài × rộng là hình chữ nhật nhỏ nhất bao viền phôi.<br>**Gia công** = thời gian 1 cái × đơn giá giờ máy |
+| Tiêu chuẩn (`lktc_`) / nhập từ STEP | Giá mua trong **kho giá** |
+
+- Đơn giá (đ/kg), lượng dư dài / rộng nhập ở **Cài đặt → Vật liệu** (mặc định: nhôm, durostone +10 mm; FR4, bakelite
+  +20 mm; còn lại 0). Đơn giá giờ máy và kho giá ở **Cài đặt → Chi phí**; kho giá import thêm được từ Excel (.xlsx) /
+  CSV (cột 1 tên block, cột 2 giá đ/cái, cột 3 ghi chú).
+- Kho giá nhận theo tên block bỏ tiền tố `lktc_` và đuôi chiều cao: `daioc-M4` dùng cho mọi `lktc_daioc-M4_Z..`.
+- Linh kiện chưa có thời gian / chưa có giá: bấm đúp ô trong bảng chi phí để nhập tay (thời gian theo phút hoặc
+  phút:giây). Giá mua nhập tay tự lưu vào kho, lần sau gặp block đó tự điền. Để trống = bỏ qua (cột Ghi chú báo đỏ).
+- Giao diện tiếng Trung: tiền đổi sang Nhân dân tệ theo **tỷ giá bán CNY của Vietcombank** (lấy mới mỗi lần mở bảng,
+  mất mạng thì dùng tỷ giá lần trước; chưa từng lấy được thì vẫn hiện VNĐ).
+- Cấu hình lưu ở `~/.jig2d3d/chi_phi.json` (đơn giá, lượng dư, tỷ giá) và `~/.jig2d3d/kho_gia.json` (kho giá).
+
 ## Bỏ qua báo lỗi
 
 Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ Ctrl / Shift để chọn nhiều) rồi bấm **Bỏ qua lỗi đã chọn**, phím Delete hoặc chuột phải. Dùng được ở danh sách của cửa sổ chính và của cửa sổ lắp ghép.

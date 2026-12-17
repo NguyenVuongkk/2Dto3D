@@ -4,6 +4,7 @@ import os
 import pytest
 
 from jig2d3d.core import alias_memory
+from jig2d3d.core import cost
 from jig2d3d.core import materials as mt
 
 
@@ -23,6 +24,16 @@ def _isolated_alias_memory(tmp_path_factory):
         yield
     finally:
         alias_memory.set_memory_path(None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cost(tmp_path_factory):
+    """Đơn giá / kho giá (core/cost.py) không chạm `~/.jig2d3d/chi_phi.json`, `kho_gia.json` thật."""
+    cost.set_config_dir(str(tmp_path_factory.mktemp("chiphi")))
+    try:
+        yield
+    finally:
+        cost.set_config_dir(None)
 
 
 @pytest.fixture(autouse=True)

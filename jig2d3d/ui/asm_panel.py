@@ -22,7 +22,7 @@ from .icons import load_icon
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
-from . import sheet_ui
+from . import cost_dialog, sheet_ui
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
 from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
@@ -689,8 +689,12 @@ class AssemblyView(QtWidgets.QWidget):
         views.setToolTip(tr("DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao"))
         views.clicked.connect(lambda: ask_export_views(self, asm))
         views.setEnabled(bool(asm.parts))
+        b_time = QtWidgets.QPushButton(tr("Nhập thời gian gia công"))
+        b_time.setToolTip(tr("File JSON thời gian gia công từng linh kiện (xuất từ phần mềm gia công)"))
+        b_time.clicked.connect(lambda: cost_dialog.ask_import_times(self, asm))
         row3.addWidget(self.cb_open_pdf)
         row3.addStretch(1)
+        row3.addWidget(b_time)
         row3.addWidget(views)
         row3.addWidget(pdf)
         row4 = QtWidgets.QHBoxLayout()            # khung bản vẽ tự động (core/drawing_sheet.py)
@@ -702,14 +706,19 @@ class AssemblyView(QtWidgets.QWidget):
         b_prev = QtWidgets.QPushButton(tr("Xem trước bản vẽ in"))
         b_prev.setToolTip(tr("PDF của các khung đã có bản vẽ linh kiện trong file DXF gốc"))
         b_prev.clicked.connect(lambda: sheet_ui.open_preview(self, asm.source))
+        b_cost = QtWidgets.QPushButton(tr("Kiểm tra chi phí"))
+        b_cost.setToolTip(tr("Chi phí 1 bộ: vật liệu + gia công + linh kiện mua; xuất báo cáo PDF"))
+        b_cost.clicked.connect(lambda: cost_dialog.open_cost(self, asm, name))
         row4.addWidget(b_set)
         row4.addStretch(1)
+        row4.addWidget(b_cost)
         row4.addWidget(b_frames)
         row4.addWidget(b_prev)
-        for b in (b_set, b_frames, b_prev):
+        for b in (b_set, b_frames, b_prev, b_time, b_cost):
             b.setEnabled(bool(asm.parts))
         _big_buttons((views, "frontview", "#6ea8fe"), (pdf, "pdf", "#ff8a80"),
-                     (b_frames, "sheetframe", "#7ee2a8"), (b_prev, "printview", "#ffd479"))
+                     (b_frames, "sheetframe", "#7ee2a8"), (b_prev, "printview", "#ffd479"),
+                     (b_time, "importtime", "#b39ddb"), (b_cost, "cost", "#80deea"))
         for r in (row1, row2, row3, row4):
             bar.addLayout(r)
         v.addLayout(bar)

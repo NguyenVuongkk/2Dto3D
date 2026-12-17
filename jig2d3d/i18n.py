@@ -580,6 +580,11 @@ ZH = {
     "Tên block dùng làm khung bao bộ lắp ghép": "用作装配外框的块名称",
 }
 
+from .i18n_chi_phi import ZH_CHI_PHI  # noqa: E402  – phần chi phí (core/cost.py)
+
+for _k, _v in ZH_CHI_PHI.items():
+    ZH.setdefault(_k, _v)
+
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [

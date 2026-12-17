@@ -10,6 +10,7 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core import cost as cost_mod
 from ..core import materials as mt
 from ..core.assembly import parse_block_name
 from ..core.naming_config import (
@@ -32,16 +33,30 @@ from ..core.naming_config import (
 from ..core.rules import KINDS, fmt, parse_layer
 from ..i18n import tr
 from . import theme
+from .cost_settings import CostTab
 from .widgets import NoWheelCombo
 
 COL_KW, COL_TYPE, COL_SYNTAX, COL_NOTE = range(4)
-MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF, MCOL_NOTE = range(7)
-TAB_LAYER, TAB_BLOCK, TAB_MAT = range(3)
+(MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_PRICE, MCOL_ADDL, MCOL_ADDW, MCOL_COLOR, MCOL_DEF,
+ MCOL_NOTE) = range(10)
+MCOL_COST = (MCOL_PRICE, MCOL_ADDL, MCOL_ADDW)      # chi phí: đơn giá đ/kg, lượng dư dài / rộng (mm) – core/cost.py
+TAB_LAYER, TAB_BLOCK, TAB_MAT, TAB_COST = range(4)
 
 _DEFAULT_NOTES = (
     {r.note.strip() for r in default_config().layer_rules if r.note.strip()}
     | {r.note.strip() for r in default_config().block_rules if r.note.strip()}
 )
+
+
+def _mm(raw: str) -> float | None:
+    """Số mm (lượng dư): trống = 0, dấu phẩy hay chấm thập phân đều được; sai -> None."""
+    raw = raw.strip().replace(",", ".")
+    if not raw:
+        return 0.0
+    try:
+        return float(raw)
+    except ValueError:
+        return None
 
 
 def _layer_syntax_preview(kw: str, kind: str) -> str:
@@ -83,6 +98,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.resize(1020, 680)
         self._on_saved = on_saved
         self._loading = False
+        self._cost_cfg = cost_mod.load_config()     # đơn giá + lượng dư vật liệu (cột chi phí của bảng vật liệu)
 
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
@@ -159,6 +175,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.tabs.addTab(w_layer, "")
         self.tabs.addTab(w_block, "")
         self.tabs.addTab(w_mat, "")
+        self.cost_tab = CostTab(self._cost_cfg, cost_mod.PriceBook.load())
+        self.tabs.addTab(self.cost_tab, "")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
 
@@ -455,8 +473,11 @@ class NamingSettingsDialog(QtWidgets.QDialog):
 
     def _on_tab_changed(self):
         is_mat = self.tabs.currentIndex() == TAB_MAT
+        is_cost = self.tabs.currentIndex() == TAB_COST
         for w in self._probe_widgets:
-            w.setVisible(not is_mat)
+            w.setVisible(not is_mat and not is_cost)
+        for b in (self.btn_add, self.btn_del, self.btn_default, self.btn_import, self.btn_export):
+            b.setVisible(not is_cost)          # tab Chi phí có nút riêng
         self.btn_up.setVisible(is_mat)
         self.btn_down.setVisible(is_mat)
         self._update_probe_placeholder()
@@ -609,8 +630,18 @@ class NamingSettingsDialog(QtWidgets.QDialog):
                     tr("Không thể lưu vì còn lỗi trong bảng quy tắc:\n\n{errs}",
                        errs="\n".join(i.message for i in issues[:8])))
             return False
+        cost_cfg, cost_errs = self.build_cost_config()
+        book, book_errs = self.cost_tab.build()
+        if cost_errs or book_errs:
+            self.tabs.setCurrentIndex(TAB_MAT if cost_errs else TAB_COST)
+            if interactive:
+                QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), tr(
+                    "Không thể lưu vì còn lỗi ở phần chi phí:\n\n{errs}", errs="\n".join((cost_errs + book_errs)[:8])))
+            return False
         save_config(self.build_config())
         mt.save_config(self.build_material_config())
+        cost_mod.save_config(cost_cfg)
+        book.save()
         if self._on_saved is not None:
             self._on_saved()
         return True
@@ -633,14 +664,18 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.tabs.setTabText(0, tr("Tên layer"))
         self.tabs.setTabText(1, tr("Tên block"))
         self.tabs.setTabText(2, tr("Vật liệu"))
+        self.tabs.setTabText(3, tr("Chi phí"))
+        self.cost_tab.retranslate()
         self.btn_up.setText(tr("Lên"))
         self.btn_down.setText(tr("Xuống"))
         self.lbl_mat_hint.setText(tr(
             "Khối lượng riêng tính bằng g/cm³ (nhôm 2.70, thép 7.85). Bấm ô màu để chọn màu 3D. "
             "Tích cột Mặc định cho vật liệu dùng khi linh kiện chưa chọn. "
-            "Xoá vật liệu đang dùng trong bản vẽ lắp ghép cũ thì linh kiện đó tự chuyển về vật liệu mặc định."))
+            "Xoá vật liệu đang dùng trong bản vẽ lắp ghép cũ thì linh kiện đó tự chuyển về vật liệu mặc định.") + " " + tr(
+            "Đơn giá (đ/kg) và lượng dư dùng để tính chi phí: phôi thô = (dài + dư dài) × (rộng + dư rộng) × dày."))
         self.t_mat.setHorizontalHeaderLabels([
-            tr("Tên vật liệu"), tr("Tên tiếng Trung"), tr("Xử lý bề mặt"), tr("Khối lượng riêng (g/cm³)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
+            tr("Tên vật liệu"), tr("Tên tiếng Trung"), tr("Xử lý bề mặt"), tr("Khối lượng riêng (g/cm³)"),
+            tr("Đơn giá (đ/kg)"), tr("Dư dài (mm)"), tr("Dư rộng (mm)"), tr("Màu 3D"), tr("Mặc định"), tr("Ghi chú"),
         ])
         self.lbl_block_gap.setText(tr(
             "Quy tắc đọc số chiều cao (cố định): số mm cuối tên block sau dấu '_' là mặt trên linh kiện so với "
@@ -682,7 +717,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
 
     # ------------------------------------------------------------------ tab Vật liệu (GD19)
     def _make_mat_table(self) -> QtWidgets.QTableWidget:
-        t = QtWidgets.QTableWidget(0, 6)
+        t = QtWidgets.QTableWidget(0, MCOL_NOTE + 1)
         t.verticalHeader().setVisible(True)
         t.verticalHeader().setDefaultSectionSize(32)
         t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -693,7 +728,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         )
         t.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         hh = t.horizontalHeader()
-        for c in (MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF):
+        for c in (MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_COLOR, MCOL_DEF) + MCOL_COST:
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.Interactive)
         hh.setSectionResizeMode(MCOL_NOTE, QtWidgets.QHeaderView.Stretch)
         t.itemChanged.connect(self._on_mat_edited)
@@ -707,6 +742,9 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.t_mat.setColumnWidth(MCOL_DENS, max(170, fm.horizontalAdvance(tr("Khối lượng riêng (g/cm³)")) + 30))
         self.t_mat.setColumnWidth(MCOL_COLOR, 150)
         self.t_mat.setColumnWidth(MCOL_DEF, max(90, fm.horizontalAdvance(tr("Mặc định")) + 30))
+        self.t_mat.setColumnWidth(MCOL_PRICE, max(120, fm.horizontalAdvance(tr("Đơn giá (đ/kg)")) + 30))
+        for c, key in ((MCOL_ADDL, "Dư dài (mm)"), (MCOL_ADDW, "Dư rộng (mm)")):
+            self.t_mat.setColumnWidth(c, max(90, fm.horizontalAdvance(tr(key)) + 30))
 
     @staticmethod
     def _color_icon(hexcolor: str) -> QtGui.QIcon:
@@ -748,7 +786,34 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         it_f.setTextAlignment(QtCore.Qt.AlignCenter)
         self.t_mat.setItem(r, MCOL_DEF, it_f)
         self.t_mat.setItem(r, MCOL_NOTE, QtWidgets.QTableWidgetItem(note))
+        mc = self._cost_cfg.mat(name)
+        for c, val in ((MCOL_PRICE, f"{round(mc.price_kg):,}".replace(",", ".")), (MCOL_ADDL, f"{mc.add_len:g}"),
+                       (MCOL_ADDW, f"{mc.add_wid:g}")):
+            it = QtWidgets.QTableWidgetItem(val)
+            it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            self.t_mat.setItem(r, c, it)
         return r
+
+    def build_cost_config(self) -> tuple[cost_mod.CostConfig, list[str]]:
+        """Cấu hình chi phí theo bảng vật liệu (cột đơn giá, lượng dư) + đơn giá giờ máy của tab Chi phí."""
+        cfg = cost_mod.load_config()          # giữ tỷ giá đã lấy
+        cfg.hour_rate = self.cost_tab.hour.value()
+        cfg.materials = {}
+        errs = []
+        for r in range(self.t_mat.rowCount()):
+            name = (self.t_mat.item(r, MCOL_NAME).text() if self.t_mat.item(r, MCOL_NAME) else "").strip()
+            if not name:
+                continue
+            vals = []
+            for c in MCOL_COST:
+                raw = self.t_mat.item(r, c).text() if self.t_mat.item(r, c) else ""
+                v = cost_mod.parse_money(raw) if c == MCOL_PRICE else _mm(raw)
+                if v is None or v < 0:
+                    errs.append(tr("Vật liệu '{n}': '{v}' không phải số hợp lệ (≥ 0).", n=name, v=raw))
+                    v = 0.0
+                vals.append(v)
+            cfg.materials[name.casefold()] = cost_mod.MatCost(*vals)
+        return cfg, errs
 
     def _pick_color(self, btn: QtWidgets.QPushButton):
         c = QtWidgets.QColorDialog.getColor(
@@ -869,6 +934,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         if r < 0 or not (0 <= r2 < self.t_mat.rowCount()):
             return
         cfg = self.build_material_config()
+        self._cost_cfg, _ = self.build_cost_config()        # giữ đơn giá / lượng dư đang sửa khi dựng lại bảng
         cfg.materials[r], cfg.materials[r2] = cfg.materials[r2], cfg.materials[r]
         self.load_materials_into_table(cfg)
         self.t_mat.selectRow(r2)
