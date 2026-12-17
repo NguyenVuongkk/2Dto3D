@@ -227,6 +227,9 @@ ZH = {
     "Bản vẽ có {s} bộ lắp ghép. Chọn bộ muốn mở (1 hoặc nhiều):": "图纸中有 {s} 套装配。请选择要打开的套数（1 套或多套）：",
     "Mở các bộ đã chọn": "打开所选套",
     "Mở hết": "全部打开",
+    "Kho linh kiện phụ": "附加件库", "Thêm vào bảng phụ": "添加到附加表", "Xoá khỏi kho": "从库中删除",
+    "Chọn linh kiện trong kho rồi bấm (hoặc bấm đúp): thêm 1 dòng vào bảng phụ, không cần chèn vào bản vẽ 2D":
+        "在库中选择零件后点击（或双击）：向附加表添加一行，无需插入 2D 图纸",
     "Hãy tích chọn ít nhất 1 bộ.": "请至少勾选 1 套。",
     "Chọn file DXF nhiều linh kiện": "选择多零件 DXF 文件",
     "Không tìm thấy viền phôi nào (layer 'PHOI <dày>').": "未找到任何毛坯轮廓（图层 'PHOI <厚度>'）。",

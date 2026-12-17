@@ -65,6 +65,9 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
     tiền tố không hiện trong tên linh kiện).
   - **Bảng phụ** (chỉ hiện khi có dòng): chọn 1 dòng rồi bấm **Chuyển sang bảng phụ** (mọi linh kiện cùng tên block
     rời bảng cũ, bấm **Trả về** để quay lại), hoặc **Thêm dòng bảng phụ** để gõ linh kiện không có trong bản vẽ.
+    Dòng gõ tay có mã được tự nhớ vào **Kho linh kiện phụ** (bên dưới bảng phụ, dùng chung mọi bản vẽ,
+    `~/.jig2d3d/kho_linh_kien_phu.json`); chọn linh kiện trong kho rồi bấm **Thêm vào bảng phụ** (hoặc bấm đúp) để thêm
+    lại mà không cần chèn block vào bản vẽ 2D. **Xoá khỏi kho** chỉ xoá trong kho, không đụng bảng phụ.
     Bảng này chỉ có **Tổng số lượng** do bạn điền, không nhân theo số bộ (khi chuyển sang được điền sẵn SL tổng).
   - PDF lắp ráp in đủ các bảng tách riêng, ghi số bộ. Số bộ và bảng phụ được nhớ trong `<tên DXF>.lapghep.json`.
 - **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.

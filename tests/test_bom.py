@@ -95,6 +95,32 @@ def test_editor_three_tables(tmp_path):
     view.close_plotter()
 
 
+def test_extra_store_learns_typed_rows_and_adds_back(tmp_path):
+    """Dòng gõ ở bảng phụ tự vào kho (lần đầu gặp mã); từ kho thêm lại vào bảng phụ không cần block 2D."""
+    from jig2d3d.core import extra_store
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView, X_ALIAS
+    app = _app()
+    asm = load(make_dxf(tmp_path))
+    view = AssemblyView(asm, "bom")
+    ed = AssemblyEditor(asm, view)
+    ed._add_row()
+    ed.extra.cellWidget(0, 0).setText("Ốc đầu bằng M3*5")
+    ed.extra.cellWidget(0, 0).editingFinished.emit()
+    ed.extra.cellWidget(0, X_ALIAS).setText("lắp QR")
+    assert [(d["code"], d["alias"]) for d in extra_store.entries()] == [("Ốc đầu bằng M3*5", "lắp QR")]
+    assert ed.store.rowCount() == 1
+    ed.store.selectRow(0)
+    ed.store.request()                                                   # thêm từ kho vào bảng phụ
+    assert [(r.code, r.alias, r.qty) for r in asm.extra] == [
+        ("Ốc đầu bằng M3*5", "lắp QR", 1), ("Ốc đầu bằng M3*5", "lắp QR", 1)]
+    assert ed.store.rowCount() == 1                                      # cùng mã: kho không nhân đôi
+    ed.store.selectRow(0)
+    ed.store.delete_selected()
+    assert ed.store.rowCount() == 0 and not extra_store.entries()
+    app.processEvents()
+    view.close_plotter()
+
+
 def test_pdf_with_three_tables(tmp_path):
     import re
     from jig2d3d.core.bom import ExtraRow, move_to_extra

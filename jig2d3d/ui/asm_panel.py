@@ -7,7 +7,7 @@ import traceback
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core import alias_memory
+from ..core import alias_memory, extra_store
 from ..core.assembly import Assembly, explode_offsets, save_positions, set_side
 from ..core.asm_views import export_front_view
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
@@ -450,6 +450,7 @@ class ExtraTable(QtWidgets.QTableWidget):
     restyled = QtCore.Signal()         # vật liệu / tên thay thế của linh kiện chuyển sang
     removed = QtCore.Signal()          # trả về bảng cũ / xoá dòng
     picked = QtCore.Signal(object)
+    stored = QtCore.Signal()           # kho linh kiện phụ vừa có thay đổi
 
     def __init__(self, asm: Assembly):
         super().__init__(0, len(EXTRA_HEADERS))
@@ -483,6 +484,7 @@ class ExtraTable(QtWidgets.QTableWidget):
                 w["code"] = QtWidgets.QLineEdit(row.code)
                 w["code"].setPlaceholderText(tr("Tên / mã linh kiện"))
                 w["code"].textChanged.connect(lambda t, o=row: self._set(o, "code", t.strip()))
+                w["code"].editingFinished.connect(lambda o=row: self._store(o))      # mã mới -> vào kho
                 self.setCellWidget(r, X_NAME, w["code"])
             w["alias"] = QtWidgets.QLineEdit(parts[0].alias if parts else row.alias)
             w["alias"].textChanged.connect(lambda t, o=row: self._alias(o, t.strip()))
@@ -543,6 +545,7 @@ class ExtraTable(QtWidgets.QTableWidget):
         else:
             alias_memory.remember({row.code}, text.strip())
             self._set(row, "alias", text)
+            self._store(row)
 
     def _material(self, row: ExtraRow, name: str):
         parts = row_parts(self.asm, row)
@@ -551,8 +554,19 @@ class ExtraTable(QtWidgets.QTableWidget):
                 p.material = name
         else:
             row.material = name
+            self._store(row)
         self.show_values()
         self.restyled.emit()
+
+    def _store(self, row: ExtraRow):
+        """Dòng gõ tay có mã: nhớ vào kho linh kiện phụ (mã mới thì thêm, đã có thì cập nhật tên / vật liệu)."""
+        if not row.block and row.code and extra_store.remember(row.code, row.alias, row.material):
+            self.stored.emit()
+
+    def learn(self):
+        """Dòng gõ tay đã có sẵn trong bản vẽ (file lưu) cũng được thêm vào kho."""
+        if any([extra_store.remember(r.code, r.alias, r.material) for r in self.asm.extra if not r.block and r.code]):
+            self.stored.emit()
 
     def _remove(self, row: ExtraRow):
         remove_row(self.asm, row)
@@ -563,6 +577,46 @@ class ExtraTable(QtWidgets.QTableWidget):
         if rows:
             parts = row_parts(self.asm, self.asm.extra[rows[0].row()])
             self.picked.emit(parts[0] if parts else None)
+
+
+class ExtraStoreTable(QtWidgets.QTableWidget):
+    """Kho linh kiện phụ: mọi dòng đã gõ ở bảng phụ (mọi bản vẽ); chọn rồi thêm vào bảng phụ hoặc xoá khỏi kho."""
+    add_requested = QtCore.Signal(list)        # các mục kho (dict code/alias/material)
+
+    def __init__(self):
+        super().__init__(0, 3)
+        self.setHorizontalHeaderLabels([tr("Linh kiện"), tr("Tên thay thế"), tr("Vật liệu")])
+        self.verticalHeader().setVisible(False)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        hh = self.horizontalHeader()
+        hh.setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        self.setMinimumHeight(130)
+        self.setMaximumHeight(220)
+        self.cellDoubleClicked.connect(lambda *_: self.request())
+        self.items: list[dict] = []
+        self.refill()
+
+    def refill(self):
+        self.items = extra_store.entries()
+        self.setRowCount(len(self.items))
+        for r, d in enumerate(self.items):
+            for c, text in enumerate((d["code"], d["alias"], material_label(d["material"]) if d["material"] else "")):
+                self.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+
+    def selected(self) -> list[dict]:
+        return [self.items[i.row()] for i in self.selectionModel().selectedRows()]
+
+    def request(self):
+        sel = self.selected()
+        if sel:
+            self.add_requested.emit(sel)
+
+    def delete_selected(self):
+        for d in self.selected():
+            extra_store.forget(d["code"])
+        self.refill()
 
 
 def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float) -> str:
@@ -892,6 +946,22 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.extra.removed.connect(self._regroup)
         self.extra.picked.connect(lambda p: self._picked(self.extra, p))
         tables.addWidget(self.extra)
+        title("Kho linh kiện phụ")
+        self.store = ExtraStoreTable()
+        self.store.add_requested.connect(self._add_from_store)
+        tables.addWidget(self.store)
+        row = QtWidgets.QHBoxLayout()
+        b_add = QtWidgets.QPushButton(tr("Thêm vào bảng phụ"))
+        b_add.setToolTip(tr("Chọn linh kiện trong kho rồi bấm (hoặc bấm đúp): thêm 1 dòng vào bảng phụ, không cần chèn vào bản vẽ 2D"))
+        b_add.clicked.connect(self.store.request)
+        b_del = QtWidgets.QPushButton(tr("Xoá khỏi kho"))
+        b_del.clicked.connect(self.store.delete_selected)
+        row.addWidget(b_add)
+        row.addWidget(b_del)
+        row.addStretch(1)
+        tables.addLayout(row)
+        self.extra.stored.connect(self.store.refill)
+        self.extra.learn()
         tables.addStretch(1)
         self._align_columns()
 
@@ -959,6 +1029,11 @@ class AssemblyEditor(QtWidgets.QWidget):
 
     def _add_row(self):
         self.asm.extra.append(ExtraRow(qty=1))
+        self._regroup()
+
+    def _add_from_store(self, items: list):
+        for d in items:
+            self.asm.extra.append(ExtraRow(qty=1, code=d["code"], alias=d["alias"], material=d["material"]))
         self._regroup()
 
     def _sets_changed(self, value: int):
