@@ -289,10 +289,10 @@ Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ C
   đang xem, bấm lại dòng đó để sang vị trí kế. Lỗi ở mặt sau thì mũi tên chỉ từ dưới lên.
 - **Khối lượng** chi tiết (góc dưới, thanh trạng thái) = thể tích sau phay × khối lượng riêng vật liệu đang chọn:
   nhôm 2.70 · durostone 1.90 · FR4 1.85 · bakelite 1.40 · thép 7.85 g/cm³.
-- **Vật liệu chỉ lấy từ CAD** (bộ lắp ghép): block linh kiện có thuộc tính (ATTDEF/ATTRIB) tag **`Vật-liệu`** (không
-  phân biệt dấu, hoa thường, `-`/`_`/khoảng trắng: `VAT-LIEU`, `VAT_LIEU`…) thì vật liệu lấy theo thuộc tính đó. Ô
-  Vật liệu trên bảng BOM luôn bị khoá, không chọn trên giao diện (sửa trong CAD rồi **Cập nhật bản vẽ**) và không lưu
-  vào `.lapghep.json`. Thứ tự lấy chữ: giá trị thuộc tính của lần chèn → giá trị mặc định của ATTDEF → dòng
+- **Vật liệu mặc định lấy từ CAD** (bộ lắp ghép): block linh kiện có thuộc tính (ATTDEF/ATTRIB) tag **`Vật-liệu`** (không
+  phân biệt dấu, hoa thường, `-`/`_`/khoảng trắng: `VAT-LIEU`, `VAT_LIEU`…) thì vật liệu mặc định lấy theo thuộc tính đó. Ô
+  Vật liệu trên bảng BOM vẫn chọn được: chọn khác thì dùng vật liệu đã chọn, lưu vào `.lapghep.json` kèm chữ CAD lúc
+  chọn – sau đó sửa chữ Vật-liệu trong CAD thì lựa chọn cũ bị bỏ, lại theo CAD. Thứ tự lấy chữ: giá trị thuộc tính của lần chèn → giá trị mặc định của ATTDEF → dòng
   **Prompt** của ATTDEF (chỉ khi trùng tên 1 vật liệu) → **lần chèn khác cùng tên block** ở bất kỳ đâu trong bản vẽ
   (vd bản trong khung bản vẽ, khi bản nằm trong block cụm ở khung `lapghep` để trống; các bản ghi khác nhau thì lấy
   chữ ghi nhiều nhất và có cảnh báo). Tên đối chiếu với danh sách Cài đặt → Vật liệu bỏ dấu, hoa thường
@@ -300,7 +300,7 @@ Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ C
   2.70 g/cm³ và có cảnh báo. Linh kiện mã `KTD…` và khối STEP chưa ghi thì ô hiện *(chưa ghi trong CAD)*, BOM để
   trống, khối lượng ghi "≥"; block khác (tiêu chuẩn `lktc_`…) chưa ghi giữ vật liệu mặc định theo loại.
 - Trong hộp thoại xuất hàng loạt và bộ lắp ghép, **mỗi linh kiện chọn vật liệu riêng** (mặc định nhôm; còn lại:
-  bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Linh kiện thuộc bộ lắp ghép thì không chọn được (vật liệu lấy từ CAD, xem trên).
+  bakelite 1.40 · FR4 1.85 · durostone 1.90 · SUS304 7.93 g/cm³), khối lượng tự tính lại ngay. Linh kiện thuộc bộ lắp ghép mặc định theo CAD (xem trên), chọn khác thì lưu vào `<tên DXF>.lapghep.json`.
 
 ## Trợ giúp & Tuỳ chỉnh quy tắc đặt tên
 

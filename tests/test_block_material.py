@@ -1,4 +1,4 @@
-"""Vật liệu chỉ lấy từ thuộc tính 'Vật-liệu' của block trong CAD, không chọn ở bảng BOM."""
+"""Vật liệu mặc định lấy từ thuộc tính 'Vật-liệu' của block trong CAD; chọn khác ở bảng BOM thì ghi đè."""
 import json
 
 import ezdxf
@@ -55,17 +55,25 @@ def test_material_from_block_attribute(tmp_path):
     assert cad["A04_Tren1_3"] == "" and cad["A02_Tren1_3"] == "Bakelite"
 
 
-def test_material_not_saved_from_table(tmp_path):
-    """Vật liệu chỉ lấy từ CAD: chọn trên bảng không lưu vào .lapghep.json, mở lại vẫn theo CAD."""
+def test_table_choice_overrides_cad_until_cad_changes(tmp_path):
+    """CAD chỉ là mặc định: chọn khác trên bảng thì lưu và dùng; sửa chữ trong CAD thì lại theo CAD."""
     path = tmp_path / "bo.dxf"
-    _doc().saveas(path)
+    doc = _doc()
+    doc.saveas(path)
     asm = _build(path)
     for p in asm.parts:
-        p.material = "Thép"
+        if p.block in ("A01_BASE", "A04_Tren1_3"):
+            p.material = "Thép"
     save_positions(asm)
-    assert not (tmp_path / "bo.lapghep.json").exists()
+    saved = json.loads((tmp_path / "bo.lapghep.json").read_text(encoding="utf-8"))
+    assert saved["A01_BASE#0"] == {"material": "Thép", "cad": "nhom anode den"}
     again = {p.block: p.material for p in _build(path).parts}
-    assert again["A02_Tren1_3"] == "Bakelite" and again["A04_Tren1_3"] == "Nhôm"
+    assert again["A01_BASE"] == "Thép" and again["A04_Tren1_3"] == "Thép" and again["A02_Tren1_3"] == "Bakelite"
+    for ins in doc.modelspace().query("INSERT"):
+        if ins.dxf.name == "A01_BASE":
+            ins.get_attrib("VAT-LIEU").dxf.text = "FR4"          # sửa trong CAD sau khi đã chọn trên bảng
+    doc.saveas(path)
+    assert next(p for p in _build(path).parts if p.block == "A01_BASE").material == "FR4"
 
 
 def test_material_from_other_insert_of_same_block(tmp_path):

@@ -82,20 +82,16 @@ class MaterialBox(QtWidgets.QComboBox):
     """Ô chọn vật liệu của 1 linh kiện; bỏ qua con lăn để cuộn trang không đổi nhầm vật liệu."""
 
     def __init__(self, current: str, cad: str = "", locked: bool = False):
-        """locked: linh kiện là block trong CAD – vật liệu chỉ lấy từ thuộc tính Vật-liệu, không chọn ở đây."""
+        """cad: chữ ghi ở thuộc tính Vật-liệu của block (giá trị mặc định); locked: linh kiện là block trong CAD.
+        Vẫn chọn được – chọn khác thì ghi đè riêng cho bản vẽ này (core/assembly.save_positions)."""
         super().__init__()
-        self._empty = tr("(chưa ghi trong CAD)") if locked and not cad and not current else tr("(để trống)")
+        self._empty = tr("(chưa ghi trong CAD)") if locked and not cad else tr("(để trống)")
         self.reload(current)
-        if cad:                                         # vật liệu ghi trong CAD: chỉ xem, sửa ở block
-            self.setEnabled(False)
-            self.setToolTip(tr("Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ",
+        if cad:
+            self.setToolTip(tr("Mặc định lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); chọn khác ở đây thì dùng vật liệu đã chọn",
                                m=cad))
-        elif locked:                                    # block chưa ghi Vật-liệu: chỉ xem
-            self.setEnabled(False)
-            if current:                                 # block chưa ghi: vật liệu mặc định theo loại
-                self.setToolTip(tr("Vật liệu mặc định theo loại linh kiện; muốn đổi thì ghi thuộc tính Vật-liệu của block trong CAD"))
-            else:
-                self.setToolTip(tr("Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): ghi vào block rồi cập nhật bản vẽ"))
+        elif locked:
+            self.setToolTip(tr("Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): chọn ở đây hoặc ghi vào block rồi cập nhật bản vẽ"))
 
     def reload(self, current: str):
         """Nạp lại danh sách (sau khi đổi tên vật liệu) mà không phát tín hiệu."""
@@ -991,8 +987,6 @@ class AssemblyEditor(QtWidgets.QWidget):
         """Đặt vật liệu / màu cho các linh kiện (chọn ở thẻ linh kiện), cập nhật bảng, 3D và file lưu."""
         for q in parts:
             for attr, value in values.items():
-                if attr == "material" and q.mat_cad:     # vật liệu ghi trong CAD thắng
-                    continue
                 setattr(q, attr, value)
         for t in self.tables:
             t.show_values()

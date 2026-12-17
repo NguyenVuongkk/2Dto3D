@@ -121,7 +121,8 @@ class AsmPart:
     sheet: bool = False                  # tích 'In': xuất khung bản vẽ (chỉ linh kiện mã KTDxxxxxx-xx)
     side: str = ""                       # hướng tách người dùng chọn: "up" | "down", rỗng = tự xác định
     lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
-    mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py), thắng ô chọn
+    mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py)
+    mat_default: str = ""                # vật liệu mặc định (theo CAD / loại linh kiện); chọn khác thì lưu ghi đè
 
     @property
     def mass_g(self) -> float:
@@ -312,8 +313,10 @@ def build_assembly(base: JigModel) -> Assembly:
     asm.tag = getattr(base, "asm_set", "")
     for p in asm.parts:
         p.material = default_material(p.block)
-    load_positions(asm)
     apply_cad_materials(asm)
+    for p in asm.parts:
+        p.mat_default = p.material
+    load_positions(asm)
     alias_memory.recall(asm)
     read_view_heights(asm, base.view_inserts)
     restack(asm)
@@ -364,8 +367,9 @@ def _check_cad_material(asm: Assembly, add, asm_doc=None):
 
 
 def apply_cad_materials(asm: Assembly):
-    """Vật liệu chỉ lấy từ CAD (thuộc tính 'Vật-liệu' của block); linh kiện mã KTD hoặc khối STEP chưa ghi thì để trống,
-    block khác (tiêu chuẩn lktc_…) chưa ghi giữ vật liệu mặc định theo loại.
+    """Vật liệu mặc định lấy từ CAD (thuộc tính 'Vật-liệu' của block); linh kiện mã KTD hoặc khối STEP chưa ghi thì
+    để trống, block khác (tiêu chuẩn lktc_…) chưa ghi giữ vật liệu mặc định theo loại. Người dùng chọn khác trên bảng
+    thì load_positions ghi đè (chỉ khi chữ trong CAD chưa đổi kể từ lúc chọn).
     Tên chưa có trong danh sách vẫn ghi nguyên lên BOM, khối lượng tính tạm và báo cảnh báo."""
     from .drawing_sheet import part_code
     unknown: dict[str, list[str]] = {}
@@ -613,10 +617,14 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
+        if p.material != p.mat_default:
+            entry["material"] = p.material
+            if p.mat_cad:
+                entry["cad"] = p.mat_cad           # CAD sửa thành chữ khác thì bỏ lựa chọn này, theo CAD
         if p.color:
             entry["color"] = p.color
         if p.alias:
@@ -691,7 +699,13 @@ def load_positions(asm: Assembly):
                 p.sheet = bool(d.get("sheet", False))
                 if d.get("side") in ("up", "down"):
                     p.side = d["side"]
-                # 'material' của bản cũ bỏ qua: vật liệu chỉ lấy từ thuộc tính Vật-liệu trong CAD
+                if "material" in d and str(d.get("cad", "")) == p.mat_cad:
+                    if d["material"] in PART_DENSITY or d["material"] == "":
+                        p.material = d["material"]
+                    else:
+                        asm.read_issues.append(Issue(
+                            "warning", f"Vật liệu '{d['material']}' của {p.block} không còn trong danh sách "
+                                       f"(Cài đặt → Vật liệu), dùng vật liệu mặc định '{p.material or '-'}'."))
         if old:
             asm.read_issues.append(Issue(
                 "warning", f"Vị trí từng đổi trong bảng lắp ghép không còn dùng ({', '.join(sorted(set(old)))}): "

@@ -189,6 +189,10 @@ ZH = {
         "材质取自 CAD 中块的 Vật-liệu 属性（{m}）；请在 CAD 中修改后更新图纸",
     "Mức tách các chi tiết: {p}%": "零件分离程度：{p}%",
     "(chưa ghi trong CAD)": "（CAD 中未填写）",
+    "Mặc định lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); chọn khác ở đây thì dùng vật liệu đã chọn":
+        "默认取自 CAD 中块的 Vật-liệu 属性（{m}）；在此选择其他材质则使用所选材质",
+    "Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): chọn ở đây hoặc ghi vào block rồi cập nhật bản vẽ":
+        "块在 CAD 中未填写 Vật-liệu 属性（命令 ABH）：可在此选择，或填写到块中后更新图纸",
     "Vật liệu mặc định theo loại linh kiện; muốn đổi thì ghi thuộc tính Vật-liệu của block trong CAD":
         "按零件类型的默认材质；如需修改请在 CAD 中填写块的 Vật-liệu 属性",
     "Block chưa ghi thuộc tính Vật-liệu trong CAD (lệnh ABH): ghi vào block rồi cập nhật bản vẽ":

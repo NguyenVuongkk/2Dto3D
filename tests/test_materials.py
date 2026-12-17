@@ -107,7 +107,8 @@ def test_removed_material_in_saved_positions_warns_not_crashes(tmp_path):
     mt.save_config(cfg)                                                   # xoá vật liệu đang dùng
     asm2 = build_assembly(JigModel(str(p)))
     load_positions(asm2)
-    assert asm2.parts[0].material == mt.default_name()                    # vật liệu đã chọn không còn lưu
+    assert asm2.parts[0].material == mt.default_name()
+    assert any("Tam" in i.message for i in asm2.read_issues)
     assert asm2.parts[0].mass_g > 0                                       # vẫn tính được khối lượng
 
 

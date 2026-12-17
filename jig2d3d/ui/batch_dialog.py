@@ -39,8 +39,8 @@ class Built:
     volume: float = 0.0          # mm³
     image: QtGui.QImage | None = None
     material: str = field(default_factory=default_name)
-    mat_cad: str = ""            # vật liệu ghi ở thuộc tính block (theo bộ lắp ghép): không cho chọn
-    in_asm: bool = False         # linh kiện có trong bộ lắp ghép: vật liệu chỉ lấy từ CAD
+    mat_cad: str = ""            # vật liệu ghi ở thuộc tính block (theo bộ lắp ghép): giá trị mặc định
+    in_asm: bool = False         # linh kiện có trong bộ lắp ghép: vật liệu mặc định lấy từ CAD
     name: str = ""               # tên file người dùng đã sửa (trống = tên tự đặt)
     selected: bool = True        # đánh dấu có xuất STEP hay bỏ qua trong hộp thoại hàng loạt
     color: str = ""              # màu người dùng chọn "#rrggbb", rỗng = tự động
