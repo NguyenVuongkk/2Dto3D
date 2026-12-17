@@ -227,6 +227,18 @@ ZH = {
     "Bản vẽ có {s} bộ lắp ghép. Chọn bộ muốn mở (1 hoặc nhiều):": "图纸中有 {s} 套装配。请选择要打开的套数（1 套或多套）：",
     "Mở các bộ đã chọn": "打开所选套",
     "Mở hết": "全部打开",
+    "Lưu trạng thái": "保存状态",
+    "Lưu mọi thông số đã điền (vật liệu, tên thay thế, bảng phụ, thời gian gia công, lỗi đã bỏ qua…) vào 1 file cạnh bản vẽ. Lần sau mở bản vẽ sẽ được hỏi có khôi phục để làm tiếp.":
+        "将已填写的所有参数（材料、替换名称、附加表、加工时间、已忽略的错误…）保存到图纸旁的 1 个文件。下次打开图纸时会询问是否恢复以继续工作。",
+    "Không lưu được trạng thái:\n{e}": "无法保存状态：\n{e}",
+    "Đã lưu trạng thái ({t}):\n{fn}\n\nLần sau mở bản vẽ này (hoặc mở thẳng file trên) sẽ được hỏi có khôi phục để làm tiếp.":
+        "已保存状态（{t}）：\n{fn}\n\n下次打开此图纸（或直接打开上述文件）时会询问是否恢复以继续工作。",
+    "Bản vẽ DXF hoặc bản lưu trạng thái": "DXF 图纸或状态存档", "Bản lưu trạng thái": "状态存档",
+    "Không đọc được bản lưu trạng thái.": "无法读取状态存档。",
+    "Không thấy file DXF của bản lưu:\n{fn}": "找不到存档对应的 DXF 文件：\n{fn}",
+    "Có bản lưu trạng thái lúc {t} khác với thông số hiện tại.\nKhôi phục để làm tiếp từ chỗ đã lưu?":
+        "存在 {t} 保存的状态存档，与当前参数不同。\n是否恢复并从保存处继续？",
+    "Không khôi phục được trạng thái:\n{e}": "无法恢复状态：\n{e}",
     "Kho linh kiện phụ": "附加件库", "Thêm vào bảng phụ": "添加到附加表", "Xoá khỏi kho": "从库中删除",
     "Chọn linh kiện trong kho rồi bấm (hoặc bấm đúp): thêm 1 dòng vào bảng phụ, không cần chèn vào bản vẽ 2D":
         "在库中选择零件后点击（或双击）：向附加表添加一行，无需插入 2D 图纸",

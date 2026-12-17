@@ -831,7 +831,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_dialog(self):
         d = self.settings.value("last_dir", "")
-        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Mở bản vẽ DXF"), d, "DXF (*.dxf)")
+        fn, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, tr("Mở bản vẽ DXF"), d,
+            tr("Bản vẽ DXF hoặc bản lưu trạng thái") + " (*.dxf *.trangthai.json);;DXF (*.dxf);;"
+            + tr("Bản lưu trạng thái") + " (*.trangthai.json)")
         if fn:
             self.settings.setValue("last_dir", os.path.dirname(fn))
             self.open_file(fn)
@@ -919,6 +922,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._busy():
             return
         self._clear_state()      # mở đè lên file cũ: dọn sạch trạng thái cũ trước
+        fn = self._offer_snapshot(fn, overrides)
+        if not fn:
+            return
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         multi = None
         try:
@@ -953,6 +959,32 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.restoreOverrideCursor()
         if multi:
             self._offer_batch(*multi)
+
+    def _offer_snapshot(self, fn, overrides):
+        """Mở file '.trangthai.json' thì khôi phục luôn; mở DXF có bản lưu khác thông số hiện tại thì hỏi.
+        Trả về đường dẫn DXF cần mở (None = không mở)."""
+        from ..core import snapshot
+        self._snap_ui = None
+        direct = fn.lower().endswith(snapshot.EXT)
+        if direct:
+            try:
+                fn = snapshot.dxf_of(fn)
+            except (OSError, ValueError):
+                QtWidgets.QMessageBox.warning(self, APP, tr("Không đọc được bản lưu trạng thái."))
+                return None
+            if not os.path.exists(fn):
+                QtWidgets.QMessageBox.warning(self, APP, tr("Không thấy file DXF của bản lưu:\n{fn}", fn=fn))
+                return None
+        elif overrides is not None or not snapshot.differs(fn):
+            return fn
+        if direct or self._ask(tr("Có bản lưu trạng thái lúc {t} khác với thông số hiện tại.\n"
+                                  "Khôi phục để làm tiếp từ chỗ đã lưu?", t=snapshot.saved_at(fn))):
+            try:
+                snap = snapshot.restore_snapshot(fn)
+                self._snap_ui = (snap or {}).get("giao_dien")
+            except OSError as e:
+                QtWidgets.QMessageBox.warning(self, APP, tr("Không khôi phục được trạng thái:\n{e}", e=e))
+        return fn
 
     # ======================================================== xuất hàng loạt
     def _offer_batch(self, base, sel):
@@ -1217,6 +1249,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_watch.watch(base.path)   # CAD lưu lại DXF (kể cả lúc đang dựng) -> cửa sổ xem trước báo
         try:
             items, sets, asms = self._build_batch(base, parts)
+            ui, self._snap_ui = getattr(self, "_snap_ui", None), None     # thiết lập đang xem lúc lưu trạng thái
+            if ui:
+                names = [s.name for s in sets]
+                if ui.get("bo") in names:
+                    current = names.index(ui["bo"])
+                state = (ui.get("pham_vi"), ui.get("muc_tach"), None)
             return self._batch_loop(base, items, sets, asms, note, state, current, exported, warn, reload_now)
         finally:
             self._batch_watch.stop()

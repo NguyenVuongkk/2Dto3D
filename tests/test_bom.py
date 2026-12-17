@@ -170,3 +170,24 @@ def test_old_material_file_gets_plastic(tmp_path):
                                 "materials": [{"name": "Nhôm", "density": 2.7, "color": "#c3c8cf"}]}), encoding="utf-8")
     cfg, warn = materials.load_from_file(str(path))
     assert not warn and [m.name for m in cfg.materials] == ["Nhôm", "Nhựa"]
+
+
+def test_snapshot_saves_and_restores_all_sidecars(tmp_path):
+    """Lưu trạng thái chép mọi file thông số của bản vẽ (mọi bộ); khôi phục ghi trả đúng như lúc lưu."""
+    from jig2d3d.core import snapshot
+    dxf = tmp_path / "bv.dxf"
+    dxf.write_text("x")
+    (tmp_path / "bv.Bo1.lapghep.json").write_text('{"_sets": 5}', encoding="utf-8")
+    (tmp_path / "bv_Bo1.chiphi.json").write_text('{"a": 1}', encoding="utf-8")
+    (tmp_path / "bv2.lapghep.json").write_text('{"khac": 1}', encoding="utf-8")    # bản vẽ khác: không đụng
+    assert not snapshot.differs(str(dxf)) and snapshot.load_snapshot(str(dxf)) is None
+    snapshot.save_snapshot(str(dxf), {"bo": "Bo1"})
+    assert not snapshot.differs(str(dxf))
+    (tmp_path / "bv.Bo1.lapghep.json").write_text('{"_sets": 1}', encoding="utf-8")   # lỡ đổi
+    (tmp_path / "bv.boqua.json").write_text("[]", encoding="utf-8")                    # file mới sau khi lưu
+    assert snapshot.differs(str(dxf))
+    snap = snapshot.restore_snapshot(str(dxf))
+    assert snap["giao_dien"] == {"bo": "Bo1"}
+    assert (tmp_path / "bv.Bo1.lapghep.json").read_text(encoding="utf-8") == '{"_sets": 5}'
+    assert not (tmp_path / "bv.boqua.json").exists() and (tmp_path / "bv2.lapghep.json").exists()
+    assert snapshot.dxf_of(snapshot.snapshot_path(str(dxf))) == str(dxf)

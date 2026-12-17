@@ -595,6 +595,12 @@ class BatchDialog(MinimizableDialog):
         self.cb_scope.setMinimumWidth(max(self.cb_scope.fontMetrics().horizontalAdvance(self.cb_scope.itemText(i))
                                           for i in range(self.cb_scope.count())) + 70)
         row.addWidget(self.cb_scope)
+        if self.base_model is not None and getattr(self.base_model, "path", ""):
+            b_save = QtWidgets.QPushButton(tr("Lưu trạng thái"))
+            b_save.setToolTip(tr("Lưu mọi thông số đã điền (vật liệu, tên thay thế, bảng phụ, thời gian gia công, lỗi đã bỏ qua…) "
+                                 "vào 1 file cạnh bản vẽ. Lần sau mở bản vẽ sẽ được hỏi có khôi phục để làm tiếp."))
+            b_save.clicked.connect(self._save_state)
+            row.addWidget(b_save)
         ok = QtWidgets.QPushButton(tr("Xuất STEP"))
         theme.set_prop(ok, primary=True)
         if self.asm is not None:
@@ -723,6 +729,21 @@ class BatchDialog(MinimizableDialog):
         """(phạm vi xuất, mức tách, thẻ đang mở) để mở lại y như cũ sau khi đổi ngôn ngữ."""
         return (self.cb_scope.currentData(), self.view.sl.value() if self.view else None,
                 self.tabs.currentIndex() if self.tabs else None)
+
+    def _save_state(self):
+        """Lưu bản trạng thái tạm thời cạnh file DXF (core/snapshot.py)."""
+        from ..core import snapshot
+        ui = {"bo": self.cb_set.currentText() if self.cb_set is not None else "",
+              "muc_tach": self.view.sl.value() if self.view else None,
+              "pham_vi": self.cb_scope.currentData()}
+        try:
+            path = snapshot.save_snapshot(self.base_model.path, ui)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, self.windowTitle(), tr("Không lưu được trạng thái:\n{e}", e=e))
+            return
+        QtWidgets.QMessageBox.information(self, self.windowTitle(), tr(
+            "Đã lưu trạng thái ({t}):\n{fn}\n\nLần sau mở bản vẽ này (hoặc mở thẳng file trên) sẽ được hỏi có khôi phục để làm tiếp.",
+            t=snapshot.saved_at(self.base_model.path), fn=path))
 
     def restore_state(self, state: tuple):
         scope, explode, tab = state
