@@ -110,7 +110,7 @@ class SheetItem:
     code: str                 # KTDxxxxxx-xx
     item: str                 # KTDxxxxxx
     material: str = ""        # 'vật liệu' (không kèm bề mặt)
-    finish: str = ""          # phương pháp xử lý bề mặt
+    finish: str = "-"         # phương pháp xử lý bề mặt (không có thì "-")
     qty: int = 1              # tổng số lượng (cột SL tổng)
 
 
@@ -131,7 +131,7 @@ def collect_items(asm, selected=None) -> list[SheetItem]:
     items = []
     for (code, _a, _w, _h, _t, material), same in groups.items():
         items.append(SheetItem(same[0].block, code, item_code(code), material_label(material) if material else "",
-                               finish_of(material), len(same) * max(1, int(getattr(asm, "sets", 1) or 1))))
+                               finish_of(material) or "-", len(same) * max(1, int(getattr(asm, "sets", 1) or 1))))
     return sorted(items, key=lambda i: code_order(i.code))
 
 
