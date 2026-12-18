@@ -939,12 +939,15 @@ class JigModel:
 
     def chamfer_rules(self) -> list[tuple[str, LayerRule]]:
         """[(layer, quy tắc vát)]: layer VAT, và layer phay F/B có ghi vát chung tên ('B0.4 vat C0.3' vát mép
-        phay ở mặt của chính layer đó). Quy tắc trả về luôn có loại VAT để dùng chung đường xử lý vát."""
+        phay ở mặt của chính layer đó), và 'THR vat 1.0+C1 BOT' (mặt và độ sâu mép đúng như tên ghi).
+        Quy tắc trả về luôn có loại VAT để dùng chung đường xử lý vát."""
         out = []
-        for n in self.layers_of("VAT", "F", "B"):
+        for n in self.layers_of("VAT", "F", "B", "THR"):
             r = self.rule(n)
             if r.kind == "VAT":
                 out.append((n, r))
+            elif r.chamfer and r.kind == "THR":
+                out.append((n, LayerRule("VAT", chamfer=r.chamfer, offset=r.offset, side=r.side, fixed_offset=True)))
             elif r.chamfer:
                 out.append((n, LayerRule("VAT", chamfer=r.chamfer, side=r.kind)))
         return out
@@ -1086,6 +1089,9 @@ class JigModel:
                 self.issues.append(Issue("error", f"Layer '{n}': không đọc được cạnh vát (vd 'VAT C1').", n))
                 continue
             paths = self.open_paths.get(n, [])
+            if r.fixed_offset:
+                self._check_thr_chamfer(n, r, paths)
+                continue
             bad = [pts for pts in paths if path_rule(self, pts, r) is None]
             if self.rule(n).kind == "VAT":
                 for pts in bad:
@@ -1095,6 +1101,37 @@ class JigModel:
                 self.issues.append(Issue("warning", f"Layer '{n}': không nét nào nằm trên mép phay để vát "
                                                     f"C{fmt(r.chamfer)} -> bỏ qua khi dựng 3D.", n,
                                          tuple(paths[0][0]), paths[:1]))
+
+    def _check_thr_chamfer(self, n: str, r: LayerRule, paths):
+        """'THR vat …': cảnh báo khi độ sâu mép ghi trong tên khác mép lỗ thật (không tự sửa theo đáy hốc)."""
+        o, c = r.offset, r.chamfer
+        above, partial, missed = [], [], []     # [(độ sâu mép thật, nét)]
+        for pts in paths:
+            depths = []
+            for a, b in zip(pts[:-1], pts[1:]):
+                d = b - a
+                L = np.linalg.norm(d)
+                if L < 1e-9:
+                    continue
+                nrm = np.array([-d[1], d[0]]) / L * 0.05
+                m = (a + b) / 2
+                lo = min(self.depth_at(*(m + nrm), r.side), self.depth_at(*(m - nrm), r.side))
+                if lo < float("inf"):
+                    depths.append(lo)
+            if not depths:
+                continue
+            if min(depths) < o - 0.005:
+                above.append((min(depths), pts))
+            if max(depths) > o + 0.005:
+                (partial if min(depths) < o + c - 0.005 else missed).append((max(depths), pts))
+        for found, msg in (
+                (above, "Layer '{n}': vát chém vào khối phía trên mép vát (mép lỗ ở sâu {d}, tên ghi {o})."),
+                (partial, "Layer '{n}': mép lỗ ở sâu {d}, tên ghi {o} -> vát không trọn cạnh C{c}."),
+                (missed, "Layer '{n}': mép lỗ ở sâu {d}, vát C{c} từ sâu {o} không chạm tới -> không có vát.")):
+            for depth in sorted({round(d, 3) for d, _ in found}):
+                hit = [pts for d, pts in found if round(d, 3) == depth]
+                self.issues.append(Issue("warning", msg.format(n=n, d=fmt(depth), o=fmt(o), c=fmt(c)),
+                                         n, tuple(hit[0][0]), hit))
 
     def laser_paths(self, layer: str) -> list[np.ndarray]:
         """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""
@@ -1250,6 +1287,8 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
     """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None)."""
     side = rule.side
     eps = 0.05
+    # 'THR vat': mép ghi lệch mép thật vẫn vát, miễn nón vát (offset .. offset + C) còn chạm vật liệu
+    lim = rule.offset + (rule.chamfer - 1e-3 if rule.fixed_offset else 1e-6)
     normals = []
     ok = 0
     for a, b in zip(pts[:-1], pts[1:]):
@@ -1262,7 +1301,6 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
         m = (a + b) / 2
         dl = model.depth_at(*(m + nrm * eps), side)
         dr = model.depth_at(*(m - nrm * eps), side)
-        lim = rule.offset + 1e-6
         if dl <= lim < dr:
             normals.append(nrm)
             ok += 1
@@ -1280,8 +1318,8 @@ def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | 
     Trả về None nếu nét không nằm trên mép phay nào."""
     if chamfer_sides(model, pts, rule) is not None:
         return rule
-    if rule.offset:
-        return None          # đã ghi rõ độ sâu mép -> không đoán
+    if rule.offset or rule.fixed_offset:
+        return None          # đã ghi rõ độ sâu mép (hoặc 'THR vat') -> không đoán
     eps = 0.05
     count: dict[float, int] = {}
     for a, b in zip(pts[:-1], pts[1:]):
@@ -1527,7 +1565,7 @@ def issue_points_3d(model: "JigModel", iss: Issue):
     side = None
     if r is not None and r.kind in ("F", "B"):
         side = r.kind
-    elif r is not None and r.kind in ("VAT", "DAO", "VTOOL"):
+    elif r is not None and (r.kind in ("VAT", "DAO", "VTOOL") or (r.kind == "THR" and r.chamfer)):
         side = r.side
     x0, y0, _, _ = model.plate.bounds
     out = []

@@ -1,7 +1,7 @@
 """File 3D (STEP) -> bản vẽ 2D gia công theo đúng quy ước layer của phần mềm.
 
 Mỗi khối thành 1 linh kiện: viền phôi (layer 'PHOI <dày>'), hốc mặt trước 'F<sâu>', hốc mặt sau 'B<sâu>',
-lỗ thủng 'THR', vát 45° ghi chung layer phay ('B2 vat C1';
+lỗ thủng 'THR', vát 45° ghi chung layer phay ('B2 vat C1', 'THR vat C1 BOT';
 vát không gộp được thì ở layer 'VAT C…' – xem _merge_chamfers). Các vị trí cùng độ sâu nằm chung 1 layer, mỗi biên dạng là 1 nét kín,
 cung/tròn là cung/tròn thật (kể cả khi file 3D chia chúng thành nhiều đoạn thẳng).
 
@@ -558,7 +558,8 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
             if outer is None:
                 continue
             if depth < 0.005:
-                skins[side].append(outer.polygon())
+                # trừ lỗ trong mặt: điểm đại diện phải nằm trên vật liệu, không thì lỗ giữa phôi bị coi là đảo
+                skins[side].append(outer.polygon().difference(unary_union([h.polygon() for h in inner])))
             elif depth < T - 0.005:
                 if visible_only and covered(face, side == "F", lo, depth + 1):
                     skipped += 1
@@ -664,11 +665,13 @@ def _needs_inside(part: PartDrawing, loops) -> bool:
 
 
 def _merge_chamfers(part: PartDrawing):
-    """Gộp vát vào layer phay ('B2 vat C1'). Trả về ({(mặt, độ sâu, C hoặc None): [Loop]}, vát còn lại).
+    """Gộp vát vào layer phay ('B2 vat C1', 'THR vat 1+C1 BOT').
+
+    Trả về ({(mặt, độ sâu, C hoặc None): [Loop]}, khoá vát của từng lỗ thủng hoặc None, vát còn lại).
 
     Layer phay ghi 'vat' thì vát MỌI nét của nó, còn quy tắc lồng nhau (đảo) tính trong từng layer. Vì vậy
-    chỉ chuyển cả cụm nét chạm / lồng nhau khi nét nào trong cụm cũng có đúng 1 cỡ vát đó; còn lại (và vát
-    mép lỗ thủng) vẫn ghi ở layer VAT riêng."""
+    chỉ chuyển cả cụm nét chạm / lồng nhau khi nét nào trong cụm cũng có đúng 1 cỡ vát đó; còn lại vẫn ghi ở
+    layer VAT riêng. Lỗ thủng vát cả 2 mặt: 1 mặt ghi vào tên, mặt kia ở layer VAT."""
     hit: dict[tuple, tuple] = {}        # (khoá hốc, số thứ tự nét) -> (C, khoá vát, số thứ tự nét vát)
     for key, chains in sorted(part.chamfers.items()):
         side, c, offset = key
@@ -698,8 +701,19 @@ def _merge_chamfers(part: PartDrawing):
             if c is not None:
                 moved.update(hit[pk, j][1:] for j in group)
             layers.setdefault((*pk, c), []).extend(loops[j] for j in sorted(group))
+    holes = [lp.polygon().boundary for lp in part.thr]
+    thr: list = [None] * len(part.thr)          # khoá vát gộp vào tên 'THR vat …' của từng lỗ (tối đa 1)
+    for key, chains in sorted(part.chamfers.items()):
+        for i, (segs, closed) in enumerate(chains):
+            if not closed or (key, i) in moved:
+                continue
+            ring = Loop(segs).polygon().boundary
+            j = next((j for j, h in enumerate(holes) if thr[j] is None and ring.hausdorff_distance(h) <= 0.02), None)
+            if j is not None:
+                thr[j] = key
+                moved.add((key, i))
     rest = {k: [ch for i, ch in enumerate(v) if (k, i) not in moved] for k, v in part.chamfers.items()}
-    return layers, {k: v for k, v in rest.items() if v}
+    return layers, thr, {k: v for k, v in rest.items() if v}
 
 
 def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None = None) -> list[str]:
@@ -727,15 +741,19 @@ def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None =
         dx, dy = left - x0, bottom - y0
         for lp in part.outline:
             _add_path(msp, lp.segs, True, layer(f"PHOI {fmt(part.T)}", 7), dx, dy)
-        pockets, chamfers = _merge_chamfers(part)
+        pockets, thr_cham, chamfers = _merge_chamfers(part)
         for key in sorted(pockets, key=lambda k: (k[0], k[1], k[2] or 0.0)):
             side, depth, c = key
             name = f"{side}{fmt(depth)}" + (" TRONG" if (side, depth) in inside else "") \
                 + (f" vat C{fmt(c)}" if c else "")
             for lp in pockets[key]:
                 _add_path(msp, lp.segs, True, layer(name, colors[side, depth]), dx, dy)
-        for lp in part.thr:
-            _add_path(msp, lp.segs, True, layer("THR", 2), dx, dy)
+        for lp, key in zip(part.thr, thr_cham):
+            name = "THR"
+            if key:
+                side, c, offset = key
+                name += " vat " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
+            _add_path(msp, lp.segs, True, layer(name, 2), dx, dy)
         for (side, c, offset), chains in sorted(chamfers.items()):
             name = "VAT " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
             for segs, closed in chains:

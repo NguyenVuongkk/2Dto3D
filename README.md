@@ -120,7 +120,7 @@ File này mở lại bằng phần mềm là dựng được 3D.
 | Biên ngoài, chiều dày | layer `PHOI <dày>` |
 | Hốc mặt trước / mặt sau | `F<sâu>` / `B<sâu>`; mọi vị trí cùng độ sâu chung 1 layer |
 | Lỗ thủng | `THR` |
-| Vát 45° | ghi chung layer phay: `B2 vat C1`, `F1.2 vat C0.5`. Vát mép lỗ thủng, hoặc cụm nét (hốc + đảo) chỉ vát một phần: layer `VAT C…` riêng (mặt sau thêm `BOT`) |
+| Vát 45° | ghi chung layer phay: `B2 vat C1`, `F1.2 vat C0.5`. Vát mép lỗ thủng: `THR vat C1`, `THR vat 1+C1 BOT`. Cụm nét (hốc + đảo) chỉ vát một phần, hoặc mặt thứ hai của lỗ vát 2 mặt: layer `VAT C…` riêng (mặt sau thêm `BOT`) |
 
 Hốc nông bị hốc sâu hơn cắt ngang (vd hình tròn vắt qua mép hốc sâu) được vẽ lại **trọn hình tròn / trọn góc chữ
 nhật** cho dễ phay; phần vẽ thêm nằm trong hốc sâu nên khối sau gia công không đổi.
@@ -349,6 +349,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 | | `F3 VIEN` / `F3 TRONG` | Ép nét kín lớn sát mép phôi là phay viền ngoài / phay bên trong | |
 | Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5 TRONG` | Như mặt trước, tính từ mặt sau | Đường kín |
 | Phay + vát cùng layer | `B2.0 vat C1.0`, `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
+| Phay thủng + vát mép lỗ | `THR vat C1`, `THR vat C1 BOT`, `THR vat 1.0+C1`, `THR vat 1.0+C1 BOT` | Số trước `+` là độ sâu mép lỗ tính từ mặt được vát; không ghi = 0 (phần mềm **không** tự lấy đáy hốc). Ghi lệch mép thật thì có cảnh báo (vát chém vào khối phía trên, vát không trọn cạnh, hoặc không chạm tới). Mọi lỗ trong layer đều được vát | Đường kín |
 | Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
 | Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |

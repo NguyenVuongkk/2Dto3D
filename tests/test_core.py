@@ -995,6 +995,44 @@ def test_laser_text_engraved_in_solid_and_step(tmp_path):
 
 
 
+def test_parse_thr_with_chamfer():
+    for name, side, off in (("THR vat C1", "F", 0.0), ("THR vat C1 BOT", "B", 0.0),
+                            ("THR vat 1.0+C1", "F", 1.0), ("THR vat 1.0+C1 BOT", "B", 1.0)):
+        r = parse_layer(name)
+        assert (r.kind, r.side, r.offset, r.chamfer) == ("THR", side, off, 1.0), name
+    assert parse_layer("THR").chamfer is None
+
+
+@pytest.mark.parametrize("layer, removed, warn", [
+    ("THR vat 2+C1", True, ""),                      # đúng đáy hốc F2
+    ("THR vat C1", False, "không chạm tới"),          # không ghi sâu: KHÔNG tự lấy đáy hốc
+    ("THR vat 1.5+C1", True, "không trọn cạnh"),
+    ("THR vat 3+C1", True, "chém vào khối"),
+])
+def test_thr_chamfer_uses_written_depth(tmp_path, layer, removed, warn):
+    from jig2d3d.core.solid import mesh_volume
+    from jig2d3d.core.step import build_step_shape, shape_volume
+
+    def make(name):
+        doc = ezdxf.new("R2018", units=4)
+        msp = doc.modelspace()
+        rect(msp, "PHOI 6", 0, 0, 60, 60)
+        msp.add_circle((30, 30), 20, dxfattribs={"layer": "F2"})
+        msp.add_circle((30, 30), 8, dxfattribs={"layer": name})
+        path = str(tmp_path / f"{len(name)}.dxf")
+        doc.saveas(path)
+        model = JigModel(path)
+        verts, tris, _ = build_solid(model)
+        return model, mesh_volume(verts, tris), shape_volume(build_step_shape(model))
+    _, plain, _ = make("THR")
+    model, mesh, step = make(layer)
+    assert (plain - mesh > 1) is removed
+    assert step == pytest.approx(mesh, rel=1e-3)
+    msgs = [i for i in model.issues if i.layer == layer]
+    assert [i.level for i in msgs] == (["warning"] if warn else [])
+    assert not warn or warn in msgs[0].message
+
+
 def test_parse_mill_with_chamfer_in_name():
     """'B0.4 vat C0.3': phay + vát mép phay ghi chung 1 layer; tên không có 'vat' thì không vát."""
     for name, side, depth, c in (("B0.4 vat C0.3", "B", 0.4, 0.3), ("b0.4 VAT c0.3", "B", 0.4, 0.3),

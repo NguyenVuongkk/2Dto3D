@@ -278,6 +278,9 @@ def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: Layer
     z0, dz = (T - rule.offset, -1.0) if rule.side == "F" else (rule.offset, 1.0)
     d = 0.02
     prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
+    ring = _revolved_chamfer(o, pts, normals, prof)
+    if ring is not None:
+        return _bool(o, "BRepAlgoAPI_Cut", [shape], [ring]), 1
     prisms = []
     for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
         if n is None:
@@ -297,6 +300,29 @@ def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: Layer
     for pr in prisms:
         shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [pr])
     return shape, len(prisms)
+
+
+def _revolved_chamfer(o, pts: np.ndarray, normals: list, prof):
+    """Nét vát là đường tròn trọn: 1 vành nón tròn xoay. Cắt lần lượt hàng chục lăng trụ chồng nhau dọc các dây
+    cung thì OpenCascade cho khối rỗng."""
+    if len(pts) < 12 or not np.allclose(pts[0], pts[-1]) or any(n is None for n in normals):
+        return None
+    center = (pts[:-1].max(axis=0) + pts[:-1].min(axis=0)) / 2
+    radii = np.linalg.norm(pts - center, axis=1)
+    R = float(radii.mean())
+    if np.abs(radii - R).max() > 0.01:
+        return None
+    out = 1.0 if float(np.dot(normals[0], (pts[0] + pts[1]) / 2 - center)) > 0 else -1.0     # phía vật liệu
+    if min(R + out * s for s, _ in prof) <= 0:
+        return None
+    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+    poly = BB.BRepBuilderAPI_MakePolygon()
+    for s, z in prof:
+        poly.Add(gp.gp_Pnt(float(center[0]) + R + out * s, float(center[1]), float(z)))
+    poly.Close()
+    face = BB.BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
+    axis = gp.gp_Ax1(gp.gp_Pnt(float(center[0]), float(center[1]), 0.0), gp.gp_Dir(0.0, 0.0, 1.0))
+    return BP.BRepPrimAPI_MakeRevol(face, axis).Shape()
 
 
 def _chamfers(o, model: JigModel, shape):

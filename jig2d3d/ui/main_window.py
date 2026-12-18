@@ -171,6 +171,7 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.resize(420, 290)
         self.result_rule: LayerRule | None = None
         self.reset_requested = False
+        self._rule = rule
 
         form = QtWidgets.QFormLayout(self)
         self.cb_kind = QtWidgets.QComboBox()
@@ -253,6 +254,8 @@ class LayerRuleDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, APP, tr("Giá trị phải lớn hơn 0."))
             return
         r = LayerRule(kind=k)
+        if k in ("F", "B", "THR") and self._rule.kind == k:      # giữ vát ghi chung trong tên layer
+            r.chamfer, r.offset, r.side = self._rule.chamfer, self._rule.offset, self._rule.side
         if k in ("PHOI", "F", "B"):
             r.depth = v
             if k in ("F", "B"):

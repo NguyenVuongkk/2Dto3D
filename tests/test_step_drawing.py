@@ -90,7 +90,7 @@ def test_chamfer_becomes_vat_layer(tmp_path):
         msp.add_circle((30, 30), 10, dxfattribs={"layer": "THR"})
         msp.add_circle((30, 30), 10, dxfattribs={"layer": "VAT C1"})
     _, b, va, vb = round_trip(tmp_path, draw)
-    assert "VAT C1" in b.layers
+    assert "THR vat C1" in b.layers
     assert vb == pytest.approx(va, rel=1e-5)
 
 
@@ -115,6 +115,17 @@ def test_chamfer_stays_separate_when_island_is_not_chamfered(tmp_path):
     _, b, va, vb = round_trip(tmp_path, draw)
     assert {"B2", "VAT C1 BOT"} <= {n for n in b.layers if b.layers[n].count}
     assert vb == pytest.approx(va, rel=1e-5)
+
+
+def test_countersink_in_pocket_keeps_depth_in_thr_name(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 60, 60, "PHOI 6")
+        msp.add_circle((30, 30), 20, dxfattribs={"layer": "B2"})
+        msp.add_circle((30, 30), 8, dxfattribs={"layer": "THR vat 2+C1 BOT"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert "THR vat 2+C1 BOT" in b.layers
+    assert vb == pytest.approx(va, rel=1e-4)
+    assert not [i for i in b.issues if "THR" in i.layer]
 
 
 def test_faceted_circle_is_restored(tmp_path):

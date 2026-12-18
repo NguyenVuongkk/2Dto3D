@@ -9,6 +9,7 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   VAT C1            : vát C1 ở mặt trước, phía trong phần phay
   VAT 0.5+C1        : vát C1, mép vát thấp hơn mặt phôi 0.5
   VAT C1 BOT        : vát ở mặt sau
+  THR vat 1.0+C1 BOT: phay thủng + vát mép lỗ; mép ở sâu 1.0 từ mặt sau (không ghi = 0, không tự đoán)
   VAT V60 sau 5     : dao vát khác 90° (60°, 120°…) ghi theo đường tâm dao như dưới; chữ C chỉ dành cho dao 90°
   BOT V120 sau 3.0  : đường TÂM dao vát 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau
   V90 sau 1.0       : như trên, dao 90°, mặt trước
@@ -36,12 +37,13 @@ class LayerRule:
     kind: str = "IGNORE"
     depth: float | None = None      # F/B: tổng độ sâu; PHOI: chiều dày
     start: float | None = None      # F1.47+... -> 1.47 (đã phay trước)
-    chamfer: float | None = None    # VAT/DAO: cạnh vát C; F/B: vát mép phay ghi chung tên ('B0.4 vat C0.3')
-    offset: float = 0.0             # VAT: mép vát thấp hơn mặt phôi
+    chamfer: float | None = None    # VAT/DAO: cạnh vát C; F/B/THR: vát mép phay ghi chung tên ('B0.4 vat C0.3')
+    offset: float = 0.0             # VAT/THR: mép vát thấp hơn mặt phôi
     angle: float | None = None      # VTOOL: góc dao (độ)
     side: str = "F"                 # VAT/DAO: mặt F hoặc B
     rim: bool | None = None         # F/B: True = phay viền ngoài (ghi VIEN), False = phay trong (ghi TRONG)
     notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
+    fixed_offset: bool = False      # vát của THR: độ sâu mép đúng như tên ghi, không tự lấy theo đáy hốc
 
     def describe(self) -> str:
         k = self.kind
@@ -55,6 +57,12 @@ class LayerRule:
                 s += tr(", phay viền ngoài")
             if self.chamfer:
                 s += tr(", vát mép C{c}", c=fmt(self.chamfer))
+            return s
+        if k == "THR" and self.chamfer:
+            s = tr(KINDS[k]) + tr(", vát mép C{c} mặt sau" if self.side == "B" else ", vát mép C{c} mặt trước",
+                                  c=fmt(self.chamfer))
+            if self.offset:
+                s += tr(", thấp hơn mặt {o}", o=fmt(self.offset))
             return s
         if k == "VAT":
             s = tr("Vát C{c} mặt sau" if self.side == "B" else "Vát C{c} mặt trước", c=fmt(self.chamfer))
@@ -115,7 +123,12 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
     if comp.phoi_re and (m := comp.phoi_re.match(n)):
         return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
     if comp.thr_re and comp.thr_re.match(n):
-        return LayerRule("THR")
+        r = LayerRule("THR")
+        if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n)):
+            r.chamfer = float(mv.group(1))
+            r.offset = float(m2.group(1)) if (m2 := _OFF_C.search(n)) else 0.0
+            r.side = "B" if re.search(r"\bBOT\b", n) else "F"
+        return r
     if comp.vtool_angle_re:
         mv = comp.vtool_angle_re.search(n)
         md = comp.vtool_depth_re.search(n)

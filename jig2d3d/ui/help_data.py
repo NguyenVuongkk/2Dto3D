@@ -61,9 +61,11 @@ LAYER_RULES: list[LayerRuleDoc] = [
                   "与 F 相同，但从背面铣削。`B2.0 vat C1.0` = 背面铣深 2.0，并在该铣削边缘倒 C1，同一图层。"),
                  "B2.0 vat C1.0 · B4.2 · B1.8+0.3--2.1 · B2.5 TRONG",
                  ("B2.0 vat C1.0", "B4.2", "B1.8+0.3--2.1", "B2.5 TRONG")),
-    LayerRuleDoc("THR", "THR · THONG",
-                 ("Phay thủng hết chiều dày (đường kín).", "铣穿整个厚度（封闭线）。"),
-                 "THR · THONG", ("THR", "THONG", "Thông")),
+    LayerRuleDoc("THR", ("THR · THONG · THR vat <sâu mép>+C<cỡ> · … BOT", "THR · THONG · THR vat <边缘深>+C<尺寸> · … BOT"),
+                 ("Phay thủng hết chiều dày (đường kín). Thêm `vat C<cỡ>` để vát mép lỗ (BOT = mặt sau); số trước `+` là "
+                  "độ sâu mép lỗ, không ghi = 0 (không tự lấy đáy hốc).",
+                  "铣穿整个厚度（封闭线）。加 `vat C<尺寸>` 可给孔口倒角（BOT = 背面）；`+` 前的数字是孔边深度，不写 = 0（不会自动取槽底）。"),
+                 "THR · THR vat C1 · THR vat 1.0+C1 BOT", ("THR", "THONG", "Thông", "THR vat C1", "THR vat 1.0+C1 BOT")),
     LayerRuleDoc("VAT",
                  ("VAT C<cỡ> · VAT <sâu mép>+C<cỡ> · … BOT", "VAT C<尺寸> · VAT <边缘深>+C<尺寸> · … BOT"),
                  ("Vát 45° cạnh C tại mép phay; nét vát phải trùng mép phay. Số trước `+C` là độ sâu của mép vát; "
