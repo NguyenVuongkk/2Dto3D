@@ -94,6 +94,29 @@ def test_chamfer_becomes_vat_layer(tmp_path):
     assert vb == pytest.approx(va, rel=1e-5)
 
 
+@pytest.mark.parametrize("side", ["F", "B"])
+def test_chamfer_is_merged_into_mill_layer(tmp_path, side):
+    def draw(msp):
+        rect(msp, 0, 0, 90, 60, "PHOI 6")
+        rect(msp, 10, 10, 40, 40, f"{side}2 vat C1")
+        msp.add_circle((65, 30), 8, dxfattribs={"layer": f"{side}2"})      # cùng sâu, không vát
+    _, b, va, vb = round_trip(tmp_path, draw)
+    used = {n for n in b.layers if b.layers[n].count}
+    assert used == {"PHOI 6", f"{side}2", f"{side}2 vat C1"}
+    assert vb == pytest.approx(va, rel=1e-5)
+
+
+def test_chamfer_stays_separate_when_island_is_not_chamfered(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 80, 80, "PHOI 6")
+        rect(msp, 10, 10, 70, 70, "B2")
+        msp.add_circle((40, 40), 10, dxfattribs={"layer": "B2"})           # đảo
+        rect(msp, 10, 10, 70, 70, "BOT VAT C1")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert {"B2", "VAT C1 BOT"} <= {n for n in b.layers if b.layers[n].count}
+    assert vb == pytest.approx(va, rel=1e-5)
+
+
 def test_faceted_circle_is_restored(tmp_path):
     """File 3D chia đường tròn thành nhiều đoạn thẳng -> bản vẽ xuất ra là đường tròn thật."""
     def draw(msp):

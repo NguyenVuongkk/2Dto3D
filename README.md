@@ -118,7 +118,7 @@ File này mở lại bằng phần mềm là dựng được 3D.
 | Biên ngoài, chiều dày | layer `PHOI <dày>` |
 | Hốc mặt trước / mặt sau | `F<sâu>` / `B<sâu>`; mọi vị trí cùng độ sâu chung 1 layer |
 | Lỗ thủng | `THR` |
-| Vát 45° | `VAT C…` (mặt sau thêm `BOT`) |
+| Vát 45° | ghi chung layer phay: `B2 vat C1`, `F1.2 vat C0.5`. Vát mép lỗ thủng, hoặc cụm nét (hốc + đảo) chỉ vát một phần: layer `VAT C…` riêng (mặt sau thêm `BOT`) |
 
 Hốc nông bị hốc sâu hơn cắt ngang (vd hình tròn vắt qua mép hốc sâu) được vẽ lại **trọn hình tròn / trọn góc chữ
 nhật** cho dễ phay; phần vẽ thêm nằm trong hốc sâu nên khối sau gia công không đổi.
