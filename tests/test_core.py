@@ -841,15 +841,16 @@ def test_assembly_height_is_top_above_base(tmp_path):
 
 
 def test_pdf_label_layout():
-    """Nhãn chia 2 cột theo vị trí linh kiện, cùng cột không đè nhau và không tràn trang."""
-    from jig2d3d.ui.asm_pdf import layout_labels
-    anchors = [(100, 500), (110, 500), (120, 505), (900, 990), (910, 995), (920, 1000)]
-    out = layout_labels(anchors, 0, 1000, 80)
-    assert [left for left, _ in out] == [True, True, True, False, False, False]
-    for side in (True, False):
-        ys = sorted(y for left, y in out if left == side)
-        assert ys[0] >= 0 and ys[-1] <= 1000
-        assert all(b - a >= 80 - 1e-6 for a, b in zip(ys, ys[1:]))
+    """Mọi nhãn ở cột bên phải: không đè nhau, không tràn khung, đường dẫn không cắt nhau."""
+    from jig2d3d.ui.asm_pdf import _cross, layout_right
+    # xếp theo chiều cao thì 2 đường dẫn cắt nhau (linh kiện thấp hơn lại nằm xa hơn về bên trái)
+    anchors = [(100, 500), (800, 520), (300, 200), (850, 210), (500, 900), (200, 950)]
+    ys = layout_right(anchors, 0, 1000, 80, 1000)
+    assert min(ys) >= 0 and max(ys) <= 1000
+    s = sorted(ys)
+    assert all(b - a >= 80 - 1e-6 for a, b in zip(s, s[1:]))
+    seg = [((1000, y), a) for y, a in zip(ys, anchors)]
+    assert not any(_cross(*seg[i], *seg[j]) for i in range(len(seg)) for j in range(i + 1, len(seg)))
 
 
 def test_assembly_pin_hits_plate_without_hole(tmp_path):

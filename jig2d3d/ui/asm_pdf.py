@@ -44,7 +44,9 @@ FRAME = 50                  # khung bản vẽ cách mép giấy
 M = 70                      # nội dung cách mép giấy
 PAD_X, PAD_Y = 14, 4        # lề trong ô bảng
 LEAD = 40                   # đoạn dẫn ngắn nhất giữa cột nhãn và hình
-LABEL_W = 420               # nhãn rộng hơn thì xuống dòng
+LABEL_W = 360               # nhãn rộng hơn thì xuống dòng
+LABEL_K = 0.85              # chữ chú thích linh kiện nhỏ hơn chữ bảng chừng này
+SPREAD = 1.5                # khoảng cách 2 nhãn liền nhau, theo chiều cao 1 nhãn (hết chỗ thì co lại)
 MIN_PIC_H = 1200            # vùng hình 3D cao ít nhất chừng này, bảng dài hơn thì phải thu nhỏ
 MIN_PIC_W = 940             # vùng hình hẹp hơn thì giảm cỡ chữ để cột nhãn bớt rộng
 # tiêu đề cột; bảng gọn gộp Dài/Rộng/Cao thành 1 cột (khổ dọc, hoặc bảng đặt bên phải)
@@ -165,29 +167,62 @@ def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, fl
     return out
 
 
-def layout_labels(anchors, top: float, bottom: float, row_h: float):
-    """Chia nhãn ra 2 cột trái/phải theo vị trí linh kiện, xếp theo chiều cao để mũi tên không cắt nhau.
+def _spread(desired: list[float], top: float, bottom: float, gap: float) -> list[float]:
+    """y các nhãn theo thứ tự đã chọn: gần y mong muốn nhất, cách nhau ít nhất gap, nằm trong top..bottom."""
+    gap = min(gap, (bottom - top) / max(len(desired) - 1, 1))
+    ys: list[float] = []
+    for d in desired:
+        ys.append(max(d, ys[-1] + gap if ys else top))
+    limit = bottom
+    for k in range(len(ys) - 1, -1, -1):          # đẩy ngược lên nếu tràn đáy
+        ys[k] = min(ys[k], limit)
+        limit = ys[k] - gap
+    return ys
 
-    Trả về [(bên trái?, y của nhãn)] theo đúng thứ tự anchors; hai nhãn cùng cột cách nhau ít nhất row_h
-    (cột quá đông thì co lại cho vừa khoảng top..bottom).
-    """
-    order = sorted(range(len(anchors)), key=lambda i: anchors[i][0])
-    half = (len(anchors) + 1) // 2
-    out: list = [None] * len(anchors)
-    for left, idx in ((True, order[:half]), (False, order[half:])):
-        idx = sorted(idx, key=lambda i: anchors[i][1])
-        if not idx:
-            continue
-        gap = min(row_h, (bottom - top) / max(len(idx) - 1, 1))
-        ys = []
-        for i in idx:
-            ys.append(max(anchors[i][1], ys[-1] + gap if ys else top))
-        limit = bottom
-        for k in range(len(ys) - 1, -1, -1):      # đẩy ngược lên nếu tràn đáy
-            ys[k] = min(ys[k], limit)
-            limit = ys[k] - gap
-        for i, y in zip(idx, ys):
-            out[i] = (left, y)
+
+def _cross(a, b, c, d) -> bool:
+    """Đoạn ab và cd cắt nhau (không tính chạm đầu mút)."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def layout_right(anchors, top: float, bottom: float, row_h: float, elbow: float) -> list[float]:
+    """Tất cả nhãn ở 1 cột bên phải: y của từng nhãn (theo thứ tự anchors).
+
+    Đường dẫn đi từ (elbow, y nhãn) tới đầu mũi tên. Bắt đầu xếp theo chiều cao linh kiện, rồi thử đổi chỗ
+    từng cặp nhãn gần nhau, giữ cách nào ít đường dẫn cắt nhau nhất (hoà thì lấy tổng đường dẫn ngắn hơn)."""
+    n = len(anchors)
+    if not n:
+        return []
+
+    gap = row_h * SPREAD                           # còn chỗ thì giãn nhãn ra cho dễ đọc
+
+    def cost(order):
+        want = [anchors[i][1] for i in order]
+        span = gap * (n - 1)                        # cả cột nhãn đặt quanh giữa các linh kiện, không dồn 1 phía
+        first = min(max(sum(want) / n - span / 2, top), max(bottom - span, top))
+        ys = _spread([max(w, first + k * gap * 0.5) for k, w in enumerate(want)], top, bottom, gap)
+        seg = [((elbow, y), anchors[i]) for i, y in zip(order, ys)]
+        hits = sum(_cross(*seg[a], *seg[b]) for a in range(n) for b in range(a + 1, n))
+        length = sum(math.hypot(e[0] - t[0], e[1] - t[1]) for e, t in seg)
+        return (hits, length), ys
+
+    order = sorted(range(n), key=lambda i: (anchors[i][1], -anchors[i][0]))
+    best, ys = cost(order)
+    better = True
+    while better:
+        better = False
+        for a in range(n - 1):
+            for b in range(a + 1, min(a + 4, n)):
+                trial = order[:]
+                trial[a], trial[b] = trial[b], trial[a]
+                c, t_ys = cost(trial)
+                if c < best:
+                    order, best, ys, better = trial, c, t_ys, True
+    out = [0.0] * n
+    for i, y in zip(order, ys):
+        out[i] = y
     return out
 
 
@@ -572,7 +607,8 @@ def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tupl
         top += len(parts) * math.ceil(fm.lineSpacing())
     top += 20
     left_w, right_w, label_h, n_side = labels
-    area = QtCore.QRectF(M + left_w + LEAD, top, right - M - left_w - right_w - 2 * LEAD, bottom - top)
+    lead_l = left_w + LEAD if left_w else 0          # không có cột nhãn trái: hình sát lề trái
+    area = QtCore.QRectF(M + lead_l, top, right - M - lead_l - right_w - LEAD, bottom - top)
     if area.width() < 200 or area.height() < MIN_PIC_H:
         return None
     scale = min(area.width() / pic[0], area.height() / pic[1])
@@ -651,28 +687,24 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     pdf.setTitle(title)
 
     pdf.setPageOrientation(QtGui.QPageLayout.Portrait)
-    # nhãn chia 2 cột theo vị trí trái/phải của linh kiện trên hình (như layout_labels)
-    order = sorted(range(len(anchors)), key=lambda i: anchors[i][0])
-    half = (len(anchors) + 1) // 2
-
+    # mọi nhãn dồn về 1 cột bên phải hình (layout_right xếp thứ tự cho đường dẫn ít cắt nhau)
     def labels_at(px: int):
-        """(font metrics, chữ từng nhãn, độ rộng 2 cột, số dòng nhiều nhất trên / dưới đường dẫn, cao 1 nhãn)."""
-        fm = QtGui.QFontMetricsF(_font(px, True), pdf)
+        """(font metrics, chữ từng nhãn, độ rộng cột nhãn, số dòng nhiều nhất trên / dưới đường dẫn, cao 1 nhãn)."""
+        fm = QtGui.QFontMetricsF(_font(round(px * LABEL_K), True), pdf)
         texts = [label_lines(fm, asm.parts[i], qty) for i, qty in lbl]
-        widths = [max((fm.horizontalAdvance(t) for i in idx for half_ in texts[i] for t in half_), default=0) + 12
-                  for idx in (order[:half], order[half:])]
+        width = max((fm.horizontalAdvance(t) for t2 in texts for half_ in t2 for t in half_), default=0) + 12
         n_above, n_below = (max(len(t[k]) for t in texts) for k in (0, 1))
-        label_h = (n_above + n_below + 0.4) * fm.lineSpacing() + 16          # chừa khe giữa 2 nhãn
-        return fm, texts, widths, n_above, n_below, label_h
+        label_h = (n_above + n_below + 0.4) * fm.lineSpacing() + 12          # chừa khe giữa 2 nhãn
+        return fm, texts, width, n_above, n_below, label_h
 
     def measure(px: int):
-        _, _, widths, _, _, label_h = labels_at(px)
-        return widths[0], widths[1], label_h, half
+        _, _, width, _, _, label_h = labels_at(px)
+        return 0, width, label_h, len(anchors)
 
     heading = (*heading_text(asm, title), order_info(asm), asm.qr)
     page = choose_page(pdf, (cw, ch), bom_sections(asm), heading, measure)
     px = page.px
-    fm, texts, widths, n_above, n_below, label_h = labels_at(px)
+    fm, texts, width, n_above, n_below, label_h = labels_at(px)
     line_h = fm.lineSpacing()
     W, H = page.size
 
@@ -712,13 +744,13 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
                 pt.drawLine(QtCore.QPointF(*on_page(*a)), QtCore.QPointF(*on_page(*b)))
 
         pts = [on_page(x, y) for x, y in anchors]
-        places = layout_labels(pts, area.top() + n_above * line_h + 10,
-                               area.bottom() - n_below * line_h - 6, label_h)
-        pt.setFont(_font(px, True))
-        for (above, below), (ax, ay), (left, ly) in zip(texts, pts, places):
+        elbow = page.right - width - 20
+        places = layout_right(pts, area.top() + n_above * line_h + 10,
+                              area.bottom() - n_below * line_h - 6, label_h, elbow)
+        pt.setFont(_font(round(px * LABEL_K), True))
+        for (above, below), (ax, ay), ly in zip(texts, pts, places):
             tw = max(fm.horizontalAdvance(t) for t in above + below)
-            tx = M + 4 if left else page.right - 4 - tw
-            elbow = M + widths[0] + 20 if left else page.right - widths[1] - 20
+            tx = page.right - 4 - tw
             pt.setPen(QtGui.QPen(black, 3))
             # mã bản vẽ nằm trên đường dẫn, tên linh kiện nằm dưới, đều canh giữa
             y_top = ly - 10 - fm.descent() - (len(above) - 1) * line_h
@@ -726,7 +758,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
             for lines, y0_ in ((above, y_top), (below, y_bottom)):
                 for j, t in enumerate(lines):
                     pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, y0_ + j * line_h), t)
-            start = tx if left else tx + tw
+            start = tx + tw
             pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
             _arrow_head(pt, (elbow, ly), (ax, ay), black)
 
