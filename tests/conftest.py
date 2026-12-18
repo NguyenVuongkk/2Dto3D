@@ -6,6 +6,7 @@ import pytest
 from jig2d3d.core import alias_memory, extra_store
 from jig2d3d.core import cost
 from jig2d3d.core import materials as mt
+from jig2d3d.core import step_cache
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,15 @@ def _isolated_cost(tmp_path_factory):
         yield
     finally:
         cost.set_config_dir(None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_step_cache(tmp_path_factory):
+    step_cache.set_cache_dir(str(tmp_path_factory.mktemp("stepcache")))
+    try:
+        yield
+    finally:
+        step_cache.set_cache_dir(None)
 
 
 @pytest.fixture(autouse=True)

@@ -109,6 +109,8 @@ Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
 Block nhớ đường dẫn file STEP; nếu chuyển file đi, hãy đặt file STEP cùng tên cạnh bản vẽ lắp ghép. Block từ file 3D chỉ
 dùng được trong khung `lapghep`.
 
+File STEP lớn (từ 1 MB, vd bảng mạch) được nhớ đệm ở `~/.jig2d3d/step_cache`: lần đọc đầu như bình thường, các lần sau gần như tức thì. Sửa hoặc thay file STEP thì phần mềm tự đọc lại; xoá thư mục này bất cứ lúc nào cũng được.
+
 ## Xuất file 3D thành bản vẽ 2D gia công
 Bấm **3D → bản vẽ 2D**, chọn file `.step`/`.stp`, chọn hướng (mặt trên = mặt trước khi gia công), lưu `..._2d.dxf`.
 File này mở lại bằng phần mềm là dựng được 3D.

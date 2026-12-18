@@ -283,3 +283,35 @@ def build_assembly_of(tmp_path, block_dxf, name):
     doc.saveas(path)
     asm = build_assembly(JigModel(str(path)))
     return {p.block: p for p in asm.parts}[name]
+
+
+def test_bo_nho_dem_step(tmp_path, monkeypatch):
+    """Lần 2 đọc từ đệm (không đọc lại file STEP), kết quả như lần đầu; file STEP đổi thì đọc lại."""
+    import os
+
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    from jig2d3d.core import step_cache, step_part
+    from jig2d3d.core.step import shape_volume
+
+    path = str(tmp_path / "hop.step")
+    w = STEPControl_Writer()
+    w.Transfer(BRepPrimAPI_MakeBox(10, 20, 5).Shape(), STEPControl_AsIs)
+    w.Write(path)
+    monkeypatch.setattr(step_cache, "MIN_SIZE", 0)
+    reads = []
+    real = step_part.read_step_shape
+    monkeypatch.setattr(step_part, "read_step_shape", lambda p: reads.append(p) or real(p))
+
+    a = step_part.load_step_part(path)
+    b = step_part.load_step_part(path)
+    assert len(reads) == 1
+    assert (a.verts == b.verts).all() and (a.tris == b.tris).all()
+    assert b.outline.equals(a.outline)
+    assert shape_volume(b.shape) == pytest.approx(1000.0)
+
+    st = os.stat(path)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    step_part.load_step_part(path)
+    assert len(reads) == 2

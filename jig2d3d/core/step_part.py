@@ -23,6 +23,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from . import step_cache
 from .batch import safe_name, unique_names
 from .step import _fn, _occ
 
@@ -178,6 +179,9 @@ def read_step_planar(path: str):
 
 def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     """Đọc file STEP, xoay theo hướng đã chọn, chia lưới 1 lần và dời góc bao về gốc toạ độ."""
+    cached = step_cache.load(path, orient, MESH_TOL)
+    if cached is not None:
+        return StepPart(*cached)
     gp = _occ()["gp"]
     shape = orient_shape(read_step_shape(path), orient)
     verts, tris = _mesh(shape)
@@ -186,7 +190,9 @@ def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     t.SetTranslation(gp.gp_Vec(*(float(-v) for v in low)))
     shape = _move(shape, t, False)
     verts = verts - low
-    return StepPart(shape, verts, tris, _silhouette(verts, tris))
+    part = StepPart(shape, verts, tris, _silhouette(verts, tris))
+    step_cache.save(path, orient, MESH_TOL, part.shape, part.verts, part.tris, part.outline)
+    return part
 
 
 def _sharp_pairs(verts, tris) -> list[tuple]:
