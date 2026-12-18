@@ -346,7 +346,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 | | `F1.2+1.1` | Không ghi tổng → tự cộng = 2.3 | |
 | | `F3 VIEN` / `F3 TRONG` | Ép nét kín lớn sát mép phôi là phay viền ngoài / phay bên trong | |
 | Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5 TRONG` | Như mặt trước, tính từ mặt sau | Đường kín |
-| Phay + vát cùng layer | `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
+| Phay + vát cùng layer | `B2.0 vat C1.0`, `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
 | Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
 | Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |
