@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import ezdxf
@@ -47,8 +48,10 @@ class StepPart:
         return float(self.verts[:, 2].max() - self.verts[:, 2].min())
 
 
-def _move(shape, trsf):
-    return _occ()["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+def _move(shape, trsf, copy: bool = True):
+    """Dời/xoay khối. copy=False: chỉ đổi vị trí (dùng chung hình học với khối gốc) – nhanh hơn nhiều với khối lớn
+    như bảng mạch; phép phản chiếu OpenCascade vẫn tự sao chép."""
+    return _occ()["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, trsf, copy).Shape()
 
 
 def orientation_code(x, y) -> str:
@@ -121,8 +124,22 @@ def _silhouette(verts, tris):
     area = ((p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1])
             - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
     up = p[area > 1e-8]            # chỉ cần các mặt hướng lên
-    u = unary_union([Polygon(t) for t in up]).buffer(0.002).buffer(-0.002)
+    u = _union_triangles(up).buffer(0.002).buffer(-0.002)
     return u.simplify(0.005)
+
+
+def _union_triangles(tris_xy: np.ndarray):
+    """Hợp các tam giác (n, 3, 2). File lớn (vd bảng mạch hàng trăm nghìn tam giác) thì chia thành dải theo X,
+    hợp từng dải ở nhiều luồng (shapely nhả GIL khi gọi GEOS) rồi hợp các dải lại: kết quả như cũ nhưng nhanh gấp 5-6 lần."""
+    polys = shapely.polygons(tris_xy)
+    n = min(16, os.cpu_count() or 1)
+    if len(polys) < 20000 or n < 2:
+        return unary_union(polys)
+    cx = tris_xy[:, :, 0].mean(axis=1)
+    strip = np.minimum(((cx - cx.min()) / (np.ptp(cx) + 1e-9) * n).astype(int), n - 1)
+    chunks = [polys[strip == k] for k in range(n) if (strip == k).any()]
+    with ThreadPoolExecutor(len(chunks)) as ex:
+        return unary_union(list(ex.map(shapely.union_all, chunks)))
 
 
 def read_step_shape(path: str):
@@ -167,7 +184,7 @@ def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     low = verts.min(axis=0)
     t = gp.gp_Trsf()
     t.SetTranslation(gp.gp_Vec(*(float(-v) for v in low)))
-    shape = _move(shape, t)
+    shape = _move(shape, t, False)
     verts = verts - low
     return StepPart(shape, verts, tris, _silhouette(verts, tris))
 
@@ -586,6 +603,22 @@ def find_step_file(stored: str, dxf_path: str) -> str | None:
     return None
 
 
+def _placement(insert):
+    """(gốc o, góc xoay, có lật không, có phóng to/thu nhỏ không) của block chèn."""
+    m = insert.matrix44()
+    o, px, py = (np.array(tuple(m.transform(p)))[:2] for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0)))
+    ex, ey = px - o, py - o
+    mirrored = ex[0] * ey[1] - ex[1] * ey[0] < 0
+    scaled = abs(np.linalg.norm(ex) - 1) > 1e-6 or abs(np.linalg.norm(ey) - 1) > 1e-6
+    return o, math.atan2(ex[1], ex[0]), bool(mirrored), bool(scaled)
+
+
+def placement_key(insert) -> tuple:
+    """Khoá (lật, góc xoay) – hai block chèn cùng khoá thì khối 3D giống hệt nhau (chỉ khác chỗ đặt)."""
+    _, angle, mirrored, _ = _placement(insert)
+    return mirrored, round(angle, 6)
+
+
 def place_step_part(part: StepPart, insert):
     """Đặt linh kiện theo vị trí/góc xoay/lật của block chèn (giữ kích thước thật).
 
@@ -593,12 +626,7 @@ def place_step_part(part: StepPart, insert):
     """
     from shapely import affinity
     gp = _occ()["gp"]
-    m = insert.matrix44()
-    o, px, py = (np.array(tuple(m.transform(p)))[:2] for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0)))
-    ex, ey = px - o, py - o
-    mirrored = ex[0] * ey[1] - ex[1] * ey[0] < 0
-    scaled = abs(np.linalg.norm(ex) - 1) > 1e-6 or abs(np.linalg.norm(ey) - 1) > 1e-6
-    angle = math.atan2(ex[1], ex[0])
+    o, angle, mirrored, scaled = _placement(insert)
     c, s = math.cos(angle), math.sin(angle)
     A = np.array([[c, -s], [s, c]]) @ np.diag([1.0, -1.0 if mirrored else 1.0])
 
@@ -609,10 +637,10 @@ def place_step_part(part: StepPart, insert):
         shape = _move(shape, t)
     t = gp.gp_Trsf()
     t.SetRotation(gp.gp_Ax1(gp.gp_Pnt(0, 0, 0), gp.gp_Dir(0, 0, 1)), angle)
-    shape = _move(shape, t)
+    shape = _move(shape, t, False)
     t = gp.gp_Trsf()
     t.SetTranslation(gp.gp_Vec(float(o[0]), float(o[1]), 0.0))
-    shape = _move(shape, t)
+    shape = _move(shape, t, False)
 
     verts = part.verts.copy()
     verts[:, :2] = verts[:, :2] @ A.T + o

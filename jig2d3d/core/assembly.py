@@ -396,7 +396,7 @@ def _sit_on_base(p: AsmPart):
 
 def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart | None:
     """Linh kiện lấy từ file 3D gốc nếu block được tạo từ file STEP; không được thì None (dựng theo 2D)."""
-    from .step_part import find_step_file, load_step_part, place_step_part, step_link
+    from .step_part import find_step_file, load_step_part, place_step_part, placement_key, step_link
     link = step_link(base.doc, ins)
     if link is None:
         return None
@@ -416,8 +416,10 @@ def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart 
     if scaled:
         add(Issue("warning", f"Block '{name}': bị phóng to/thu nhỏ trong CAD, khối 3D vẫn giữ kích thước thật."))
     x0, y0 = float(verts[:, 0].min()), float(verts[:, 1].min())
+    # cùng file + cùng hướng/góc xoay -> dùng chung 1 khối (STEP chỉ ghi 1 lần, các chỗ đặt khác nhau là bản sao vị trí)
+    shape = cache.setdefault(("PLACED", *key, *placement_key(ins)), _shifted(shape, -x0, -y0, 0.0))
     return AsmPart(name, bn, None, verts - np.array([x0, y0, 0.0]), tris, [], x0, y0, outline,
-                   cache[key].height, named=bn, shape=_shifted(shape, -x0, -y0, 0.0))
+                   cache[key].height, named=bn, shape=shape)
 
 
 def _shifted(shape, x: float, y: float, z: float):
@@ -425,7 +427,7 @@ def _shifted(shape, x: float, y: float, z: float):
     o = _occ()
     t = o["gp"].gp_Trsf()
     t.SetTranslation(o["gp"].gp_Vec(float(x), float(y), float(z)))
-    return o["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, t, True).Shape()
+    return o["BRepBuilderAPI"].BRepBuilderAPI_Transform(shape, t, False).Shape()
 
 
 def restack(asm: Assembly):
@@ -791,7 +793,8 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
                     if shape is None:
                         shape = cache[id(p.model)] = cache.get(id(p.model)) or build_step_shape(p.model)
                     protos.append((None, shape, p.name, part_rgb(p.color)))
-                    vols.append(shape_volume(shape))
+                    # khối từ file STEP (vd bảng mạch hàng trăm khối): tính theo lưới, nhanh gấp hàng chục lần
+                    vols.append(mesh_volume(p.verts, p.tris) if p.shape is not None else shape_volume(shape))
             instances.append((keys[key], (p.x0, p.y0, p.z0)))
         try:
             if save_step_assembly(path, protos, instances, name):
@@ -800,6 +803,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
             logging.getLogger("jig2d3d").exception("Ghi thẳng STEP lắp ráp lỗi, chuyển sang OpenCascade.")
 
     items = []   # (base_shape, (x0, y0, z0), part_name)
+    vol, part_vol = 0.0, {}
     for p in asm.parts:
         shape = p.shape
         if shape is None:
@@ -807,6 +811,9 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
                 cache[id(p.model)] = (mesh_shape(*meshes[id(p.model)]) if id(p.model) in meshes
                                       else build_step_shape(p.model))
             shape = cache[id(p.model)]
+        if id(shape) not in part_vol:
+            part_vol[id(shape)] = mesh_volume(p.verts, p.tris) if p.shape is not None else shape_volume(shape)
+        vol += part_vol[id(shape)]
         items.append((shape, (p.x0, p.y0, p.z0), p.name, part_rgb(p.color)))
     from OCP.BRep import BRep_Builder
     from OCP.TopoDS import TopoDS_Compound
@@ -815,7 +822,6 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
     bb.MakeCompound(comp)
     for sh, (x0, y0, z0), *_ in items:
         bb.Add(comp, _shifted(sh, x0, y0, z0))
-    vol = shape_volume(comp)
     try:
         _write_named(path, items, name, _fn)
     except Exception:

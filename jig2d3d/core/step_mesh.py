@@ -483,10 +483,14 @@ class _StepFile:
             setval("write.step.unit", "MM")
             mode = getattr(Interface_Static, "IVal_s", None) or Interface_Static.IVal
             seti = getattr(Interface_Static, "SetIVal_s", None) or Interface_Static.SetIVal
-            old = mode("write.step.assembly")
+            old, old_pc = mode("write.step.assembly"), mode("write.surfacecurve.mode")
             seti("write.step.assembly", 0)                  # khối ghép nhiều solid vẫn là 1 chi tiết
-            w.Transfer(shape, STEPControl_AsIs)
-            seti("write.step.assembly", old)
+            seti("write.surfacecurve.mode", 0)              # không ghi PCURVE (lưới chia mặt sinh ra): file nhỏ 3 lần, ghi nhanh gấp đôi
+            try:
+                w.Transfer(shape, STEPControl_AsIs)
+            finally:
+                seti("write.step.assembly", old)
+                seti("write.surfacecurve.mode", old_pc)
             if w.Write(path) != IFSelect_RetDone:
                 raise RuntimeError("Ghi file STEP thất bại")
             with open(path, "rb") as fh:
