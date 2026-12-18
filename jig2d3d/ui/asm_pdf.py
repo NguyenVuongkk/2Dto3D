@@ -37,6 +37,7 @@ VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.0       # mức tách đặt sẵn mỗi lần mở: chưa phân tách (lắp khít)
 PRIORITY_CODE = "KTD"       # linh kiện có chữ này trong tên đứng trước trong bảng
 ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy ít nhất chừng này (theo khung RENDER)
+ANCHOR_GAP = 140            # 2 đầu mũi tên cố cách nhau ít nhất chừng này (theo khung RENDER)
 DPMM = 10                   # đơn vị vẽ trên 1 mm giấy (254 dpi)
 CAPS_MM = (3.5, 3.1, 2.7, 2.4, 2.1, 1.8)     # chiều cao chữ (chữ hoa / số) khi in, thử từ to xuống nhỏ
 A4 = (210 * DPMM, 297 * DPMM)               # khổ dọc
@@ -147,11 +148,26 @@ def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, fl
     """Điểm đặt đầu mũi tên của từng linh kiện: điểm NHÌN THẤY ĐƯỢC gần trọng tâm phần nhìn thấy nhất,
     lùi vào cách mép ANCHOR_INSET (phần hẹp hơn thì lấy chỗ sâu nhất) để không nhầm sang linh kiện che nó."""
     out = []
-    for i, (ys, xs) in enumerate(_pixels_by_part(ids, n)):
-        if not len(xs):
+    for i, c in enumerate(_candidates(ids, n)):
+        if c is None:
             out.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
             continue
+        xs, ys, cx, cy, _ = c
+        k = np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)
+        out.append((float(xs[k]), float(ys[k])))
+    return out
+
+
+def _candidates(ids: np.ndarray, n: int, keep: int = 600):
+    """Từng linh kiện: (xs, ys, cx, cy, r) – các điểm có thể đặt đầu mũi tên (đã lùi vào cách mép ANCHOR_INSET,
+    lấy thưa tối đa keep điểm), trọng tâm phần nhìn thấy và bán kính cỡ của nó; không nhìn thấy thì None."""
+    out = []
+    for i, (ys, xs) in enumerate(_pixels_by_part(ids, n)):
+        if not len(xs):
+            out.append(None)
+            continue
         cx, cy = xs.mean(), ys.mean()
+        r = max(np.sqrt(len(xs) / np.pi), 1.0)
         left, top = xs.min(), ys.min()
         inner = np.pad(ids[top:ys.max() + 1, left:xs.max() + 1] == i + 1, 1)
         for _ in range(ANCHOR_INSET):                    # gọt dần mép phần nhìn thấy
@@ -162,9 +178,52 @@ def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, fl
             inner = np.pad(e, 1)
         ys, xs = np.nonzero(inner)
         ys, xs = ys + top - 1, xs + left - 1
-        k = np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)
-        out.append((float(xs[k]), float(ys[k])))
+        k = np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)  # luôn giữ điểm gần trọng tâm nhất
+        pick = np.unique(np.r_[np.linspace(0, len(xs) - 1, min(keep, len(xs))).astype(int), k])
+        out.append((xs[pick].astype(float), ys[pick].astype(float), cx, cy, r))
     return out
+
+
+def spread_anchors(ids: np.ndarray, n: int, groups: list[list[int]], hidden: dict,
+                   gap: float = ANCHOR_GAP) -> list[tuple[float, float]]:
+    """Đầu mũi tên của từng nhóm nhãn (groups: chỉ số các linh kiện cùng 1 nhãn) – vẫn ưu tiên gần trọng tâm
+    phần nhìn thấy, nhưng dời đi (trong linh kiện đó, hoặc sang linh kiện khác cùng nhóm) cho cách các đầu
+    mũi tên khác ít nhất gap điểm ảnh khung RENDER khi được."""
+    cand = _candidates(ids, n)
+    default = []
+    for i, c in enumerate(cand):
+        if c is None:
+            default.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
+        else:
+            k = np.argmin((c[0] - c[2]) ** 2 + (c[1] - c[3]) ** 2)
+            default.append((float(c[0][k]), float(c[1][k])))
+    opts = []                                             # mỗi nhóm: (xs, ys, phạt xa trọng tâm)
+    for g in groups:
+        seen = [cand[i] for i in g if cand[i] is not None]
+        if not seen:
+            opts.append(None)
+            continue
+        opts.append((np.concatenate([c[0] for c in seen]), np.concatenate([c[1] for c in seen]),
+                     np.concatenate([np.hypot(c[0] - c[2], c[1] - c[3]) / c[4] for c in seen])))
+    pts = [default[next((i for i in g if cand[i] is not None), g[0])] for g in groups]
+    for _ in range(4):
+        moved = False
+        for k, o in enumerate(opts):
+            if o is None or len(pts) < 2:
+                continue
+            others = np.array([p for j, p in enumerate(pts) if j != k])
+            xs, ys, far = o
+            d = np.sqrt(((xs[:, None] - others[None, :, 0]) ** 2
+                         + (ys[:, None] - others[None, :, 1]) ** 2).min(axis=1))
+            score = np.minimum(d, gap) / gap - 0.25 * far
+            best = int(np.argmax(score))
+            cur = (pts[k][0] - xs) ** 2 + (pts[k][1] - ys) ** 2
+            if score[best] > score[int(np.argmin(cur))] + 1e-9:
+                pts[k] = (float(xs[best]), float(ys[best]))
+                moved = True
+        if not moved:
+            break
+    return pts
 
 
 def _spread(desired: list[float], top: float, bottom: float, gap: float) -> list[float]:
@@ -663,9 +722,12 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
     img, ids, hidden, axes = _render(asm, explode, colors)
-    anchors_all = anchor_points(ids, len(asm.parts), hidden)
     lbl = label_groups(asm, hidden)                       # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
-    anchors = [anchors_all[i] for i, _ in lbl]
+    members: dict[tuple, list[int]] = {}
+    for i, p in enumerate(asm.parts):
+        members.setdefault(group_key(p), []).append(i)
+    anchors = spread_anchors(ids, len(asm.parts),         # đầu mũi tên không chụm vào nhau
+                             [members[group_key(asm.parts[i])] for i, _ in lbl], hidden)
 
     # cắt bỏ viền trắng quanh hình
     ys, xs = np.nonzero(ids)

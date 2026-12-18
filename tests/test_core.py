@@ -967,6 +967,28 @@ def test_arrow_tip_stays_away_from_covering_part():
     assert np.all(ids[y - r:y + r + 1, x] == 1) and np.all(ids[y, x - r:x + r + 1] == 1)
 
 
+def test_arrow_tips_spread_apart():
+    """2 linh kiện sát nhau: đầu mũi tên không chụm vào chỗ giáp nhau; nhóm nhiều linh kiện giống nhau
+    thì chỉ vào cái xa đầu mũi tên khác."""
+    import numpy as np
+    from jig2d3d.ui.asm_pdf import ANCHOR_GAP, anchor_points, spread_anchors
+    ids = np.zeros((600, 1200), int)
+    ids[100:500, 100:300] = 1          # thanh dọc
+    ids[100:500, 300:1100] = 2         # tấm lớn ngay cạnh, trọng tâm gần thanh dọc khi bị che 1 phần
+    ids[150:450, 500:1100] = 3         # che phần lớn tấm lớn
+    ids[260:300, 350:390] = 4          # ốc gần thanh dọc
+    ids[520:560, 1100:1140] = 5        # ốc giống hệt, nằm xa
+    base = anchor_points(ids, 5, {})
+    pts = spread_anchors(ids, 5, [[0], [1], [2], [3, 4]], {})
+    d = lambda a, b: np.hypot(a[0] - b[0], a[1] - b[1])
+    near = min(d(a, b) for k, a in enumerate(pts) for b in pts[k + 1:])
+    assert near >= min(d(a, b) for k, a in enumerate(base[:4]) for b in base[k + 1:4])
+    assert near >= ANCHOR_GAP * 0.5
+    assert ids[int(pts[3][1]), int(pts[3][0])] in (4, 5)
+    for k, g in enumerate([1, 2, 3]):
+        assert ids[int(pts[k][1]), int(pts[k][0])] == g
+
+
 def test_laser_text_engraved_in_solid_and_step(tmp_path):
     """Chữ (cả trong block) và nét trên layer khắc laser (KHAC) khắc chìm 0.1 mm, lưới và STEP khớp nhau."""
     from jig2d3d.core.model import ENGRAVE_DEPTH, ENGRAVE_WIDTH

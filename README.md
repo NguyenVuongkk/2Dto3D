@@ -213,7 +213,7 @@ phóng bằng chuột) với:
 - thanh **mức tách** (nổ) theo trục Z: nấc N đi xa đúng N lần nấc 1 (xem ở trên); chốt rút lên trên cùng. Mỗi lần mở luôn ở **0% (chưa phân tách)**;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
-- chú thích linh kiện dồn hết về 1 cột bên phải hình (chữ nhỏ hơn chữ bảng một chút), thứ tự chú thích chọn sao cho mũi tên ít cắt nhau nhất, còn chỗ thì giãn cách cho dễ đọc; hình 3D phóng to hết phần còn lại của trang
+- chú thích linh kiện dồn hết về 1 cột bên phải hình (chữ nhỏ hơn chữ bảng một chút), thứ tự chú thích chọn sao cho mũi tên ít cắt nhau nhất, còn chỗ thì giãn cách cho dễ đọc; đầu mũi tên được dời trong linh kiện (nhóm linh kiện giống nhau thì chỉ vào cái nằm thoáng nhất) cho không chụm vào nhau; hình 3D phóng to hết phần còn lại của trang
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
