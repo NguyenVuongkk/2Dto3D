@@ -191,3 +191,17 @@ def test_snapshot_saves_and_restores_all_sidecars(tmp_path):
     assert (tmp_path / "bv.Bo1.lapghep.json").read_text(encoding="utf-8") == '{"_sets": 5}'
     assert not (tmp_path / "bv.boqua.json").exists() and (tmp_path / "bv2.lapghep.json").exists()
     assert snapshot.dxf_of(snapshot.snapshot_path(str(dxf))) == str(dxf)
+
+
+def test_excel_lists_only_machined_parts(tmp_path):
+    import openpyxl
+    from jig2d3d.ui.bom_excel import export_bom_excel
+    _app()
+    asm = load(make_dxf(tmp_path))
+    asm.sets = 10
+    out = tmp_path / "bom.xlsx"
+    export_bom_excel(asm, str(out))
+    rows = list(openpyxl.load_workbook(out).active.iter_rows(values_only=True))
+    assert rows[0] == ("Mã linh kiện", "Vật liệu", "Số lượng")
+    assert [(r[0], r[2]) for r in rows[1:]] == [("KTD1-01", 10), ("KTD1-02", 20)]     # không có lktc_
+    assert all(r[1] for r in rows[1:])

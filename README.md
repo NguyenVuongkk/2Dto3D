@@ -72,6 +72,9 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   - **Lưu trạng thái** (cạnh nút Xuất STEP): chép mọi thông số đã điền của bản vẽ (mọi bộ: vật liệu, màu, tên thay thế, bảng phụ,
     thời gian gia công, lỗi đã bỏ qua…) vào `<tên DXF>.trangthai.json` (phím tắt Ctrl+S). Lần sau mở DXF mà thông số khác bản lưu thì được hỏi
     có khôi phục không; mở thẳng file `.trangthai.json` (Ctrl+O) thì khôi phục luôn rồi làm tiếp.
+  - **Xuất BOM Excel** (dưới bảng lắp ghép): file `.xlsx` chỉ gồm **linh kiện gia công**, 3 cột **Mã linh kiện**,
+    **Vật liệu**, **Số lượng** (tổng = SL 1 bộ × số bộ). Cùng mã và vật liệu gộp 1 dòng.
+    Không gồm linh kiện tiêu chuẩn, bảng phụ và linh kiện đã bỏ tích.
   - PDF lắp ráp in đủ các bảng tách riêng, ghi số bộ. Số bộ và bảng phụ được nhớ trong `<tên DXF>.lapghep.json`.
 - **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.
 - Ổn thì chọn phạm vi ở ô **Xuất** rồi bấm **Xuất STEP**, chọn thư mục:

@@ -282,6 +282,10 @@ ZH = {
     "Chiều cao lắp lấy theo hình chiếu đứng (block HC_…) trong bản vẽ; không có thì theo tên block.":
         "装配高度按图中的主视图（HC_… 块）；没有则按块名称。",
     "Xuất hình chiếu đứng": "导出主视图",
+    "Xuất BOM Excel": "导出 BOM Excel",
+    "Mã linh kiện": "零件编号",
+    "Số lượng": "数量",
+    "File Excel chỉ gồm linh kiện gia công: mã linh kiện, vật liệu, số lượng": "Excel 文件仅含加工件：零件编号、材质、数量",
     "DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao": "DXF 中每个零件一个块，在 CAD 中上下拖动即可改变高度",
     "Không được ghi đè lên bản vẽ gốc, hãy chọn tên khác.": "不能覆盖原图，请另选文件名。",
     "Chiều cao theo hình chiếu đứng": "高度按主视图",
@@ -649,6 +653,7 @@ PATTERNS = [
     ("Khung 'lapghep' trống: không có block nào.", "'lapghep' 框内为空：没有任何块。"),
     ("Khung 'lapghep' chưa khép kín nên không nhận được bộ lắp ghép.",
      "'lapghep' 框未闭合，无法识别装配体。"),
+    ("Lỗi xuất Excel:\n{e}", "导出 Excel 出错：\n{e}"),
     ("Lỗi xuất hình chiếu:\n{e}", "导出视图出错：\n{e}"),
     ("Đã lưu: {fn}\n\nMở trong CAD, chép các block HC_… vào bản vẽ gốc (ngoài khung 'lapghep'), kéo lên / "
      "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.",

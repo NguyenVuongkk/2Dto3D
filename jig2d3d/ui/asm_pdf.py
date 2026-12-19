@@ -414,14 +414,19 @@ def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> tuple[list[str], list[s
     return wrap_text(fm, drawing_code(p), LABEL_W), wrap_text(fm, p.alias + times, LABEL_W)
 
 
+def table_order(asm: Assembly, parts: list) -> list:
+    """Thứ tự trong bảng BOM: theo bảng trên màn hình nếu đã có, không thì theo default_key."""
+    rank = {id(p): i for i, p in enumerate(asm.order)}
+    return sorted(sorted(parts, key=default_key), key=lambda p: rank.get(id(p), len(rank)))
+
+
 def bom_rows(asm: Assembly, parts: list | None = None) -> list[list[str]]:
     """Dòng bảng thông số theo COLUMNS (mặc định: bảng linh kiện gia công); linh kiện giống nhau (mã, tên,
     kích thước, vật liệu) gộp lại, trọng lượng là của 1 bộ."""
     if parts is None:
         parts = machined_parts(asm)
     groups: dict[tuple, list] = {}
-    rank = {id(p): i for i, p in enumerate(asm.order)}          # theo bảng trên màn hình nếu đã có
-    for p in sorted(sorted(parts, key=default_key), key=lambda p: rank.get(id(p), len(rank))):
+    for p in table_order(asm, parts):
         groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, same in enumerate(groups.values(), start=1):

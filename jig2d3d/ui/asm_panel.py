@@ -27,6 +27,7 @@ from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
 from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
                       total_mass_text)
+from .bom_excel import export_bom_excel
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
 
@@ -651,6 +652,24 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
             QtWidgets.QMessageBox.information(parent, "PDF", tr("Đã lưu: {fn}", fn=path))
 
 
+def ask_export_excel(parent, asm: Assembly):
+    """Hỏi nơi lưu rồi xuất Excel bảng linh kiện gia công."""
+    settings = QtCore.QSettings("jig2d3d", "jig2d3d")
+    stem = os.path.splitext(os.path.basename(asm.source))[0] + (f"_{asm.tag}" if asm.tag else "")
+    start = os.path.join(str(settings.value("excel_dir", "") or os.path.dirname(asm.source)), stem + "_BOM.xlsx")
+    path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất BOM Excel"), start, "Excel (*.xlsx)")
+    if not path:
+        return
+    try:
+        export_bom_excel(asm, path)
+    except Exception as e:          # hay gặp: file đang mở trong Excel
+        traceback.print_exc()
+        QtWidgets.QMessageBox.warning(parent, "Excel", tr("Lỗi xuất Excel:\n{e}", e=str(e)))
+        return
+    settings.setValue("excel_dir", os.path.dirname(path))
+    QtWidgets.QMessageBox.information(parent, "Excel", tr("Đã lưu: {fn}", fn=path))
+
+
 def ask_export_views(parent, asm: Assembly):
     """Hỏi nơi lưu rồi xuất DXF hình chiếu đứng (block HC_…) để chỉnh chiều cao trong CAD."""
     stem = os.path.splitext(asm.source)[0] + (f"_{asm.tag}" if asm.tag else "")
@@ -973,7 +992,11 @@ class AssemblyEditor(QtWidgets.QWidget):
         v.addWidget(self.scroll, 3)
         names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
         names.clicked.connect(self._rename_materials)
+        self.btn_excel = QtWidgets.QPushButton(tr("Xuất BOM Excel"))
+        self.btn_excel.setToolTip(tr("File Excel chỉ gồm linh kiện gia công: mã linh kiện, vật liệu, số lượng"))
+        self.btn_excel.clicked.connect(lambda: ask_export_excel(self, self.asm))
         row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.btn_excel)
         row.addStretch(1)
         row.addWidget(names)
         v.addLayout(row)
