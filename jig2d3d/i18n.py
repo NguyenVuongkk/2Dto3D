@@ -119,9 +119,6 @@ ZH = {
     "Mặt sau": "背面",
     "Độ sâu mép vát": "倒角边深度",
     "Góc dao V": "V 刀角度",
-    "Kiểu nét viền": "轮廓类型",
-    "Phay viền ngoài (VIEN)": "铣外缘 (VIEN)",
-    "Phay bên trong (TRONG)": "铣内侧 (TRONG)",
     "Trả về mặc định": "恢复默认",
     "Áp dụng": "应用",
     "Giá trị phải lớn hơn 0.": "数值必须大于 0。",
@@ -142,7 +139,6 @@ ZH = {
     "Mặt trước sâu {d}": "正面深 {d}",
     "Mặt sau sâu {d}": "背面深 {d}",
     " (từ {s})": "（自 {s} 起）",
-    ", phay viền ngoài": "，铣外缘",
     ", vát mép C{c}": "，边缘倒角 C{c}",
     ", vát mép C{c} mặt sau": "，背面边缘倒角 C{c}",
     ", vát mép C{c} mặt trước": "，正面边缘倒角 C{c}",
@@ -515,7 +511,7 @@ ZH = {
     "Gõ thử 1 tên layer hoặc tên block vào ô bên trái để xem kết quả nhận dạng ngay.":
         "在左侧输入框中试填 1 个图层名或块名，即可立即查看识别结果。",
     "{k} <dày>  (vd: {k} 6)": "{k} <厚度>  （如：{k} 6）",
-    "{k}<sâu>  (vd: {k}1.2, {k}3 VIEN)": "{k}<深度>  （如：{k}1.2、{k}3 VIEN）",
+    "{k}<sâu>  (vd: {k}1.2, {k}3)": "{k}<深度>  （如：{k}1.2、{k}3）",
     "{k}<sâu>  (vd: {k}4.2)": "{k}<深度>  （如：{k}4.2）",
     "{k} C<cỡ> [BOT]  (vd: {k} C1)": "{k} C<尺寸> [BOT]  （如：{k} C1）",
     "{k}<góc> sau <sâu>  (vd: {k}90 sau 1.0)": "{k}<角度> sau <深度>  （如：{k}90 sau 1.0）",
@@ -583,10 +579,10 @@ ZH = {
     # --- ghi chú mặc định trong bảng Cài đặt quy tắc tên
     "Biên dạng phôi, theo sau là chiều dày mm (vd: PHOI 6, PHOI6)":
         "毛坯外轮廓，后接厚度 mm（如：PHOI 6、PHOI6）",
-    "Phay mặt trước, theo sau là độ sâu mm (vd: F1.2, F1.5+1.0--2.5, F3 VIEN)":
-        "正面铣削，后接深度 mm（如：F1.2、F1.5+1.0--2.5、F3 VIEN）",
-    "Phay mặt sau, theo sau là độ sâu mm (vd: B4.2, B2.5 TRONG)":
-        "背面铣削，后接深度 mm（如：B4.2、B2.5 TRONG）",
+    "Phay mặt trước, theo sau là độ sâu mm (vd: F1.2, F1.5+1.0--2.5)":
+        "正面铣削，后接深度 mm（如：F1.2、F1.5+1.0--2.5）",
+    "Phay mặt sau, theo sau là độ sâu mm (vd: B4.2, B2.5)":
+        "背面铣削，后接深度 mm（如：B4.2、B2.5）",
     "Phay thủng hết chiều dày": "铣穿整个厚度",
     "Phay thủng (tiếng Việt có/không dấu: Thông, THONG)": "铣穿通孔（越南语有无声调均可：Thông、THONG）",
     "Vát 45° cạnh C, thêm BOT là mặt sau (vd: VAT C1, VAT 0.5+C1 BOT)":
@@ -699,13 +695,6 @@ PATTERNS = [
     ("Layer '{n}': mũi dao sâu {d} ≥ phôi {t}.", "图层 '{n}'：刀尖深度 {d} ≥ 毛坯厚度 {t}。"),
     ("Layer '{n}' có {c} nét trong phôi nhưng không nhận dạng -> bỏ qua. Cần gia công thì bấm dòng này để hiện layer rồi đổi loại.",
      "图层 '{n}' 在毛坯范围内有 {c} 条线但无法识别 -> 已忽略。如需加工，请点击此行显示该图层后更改类型。"),
-    ("Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi và nét) vì {why}. "
-     "Muốn phay bên trong thì thêm chữ TRONG vào tên layer.",
-     "图层 '{n}'：靠近毛坯边缘的大封闭线 -> 按“铣外缘”处理（毛坯边缘与该线之间），原因：{why}。"
-     "如需铣内侧，请在图层名中加上 TRONG。"),
-    ("Layer '{n}': nét ngoài cùng bao trùm cả phôi -> phay toàn bộ bên trong, các nét con là đảo giữ lại "
-     "(bỏ qua chữ VIEN).",
-     "图层 '{n}'：最外侧封闭线包住整个毛坯 -> 铣削其内部全部区域，内部的小封闭线为保留的凸台（忽略 VIEN）。"),
     ("Layer '{n}': tự nối {a} nét rời thành {b} đường kín.", "图层 '{n}'：已将 {a} 条分散线自动连接成 {b} 条封闭线。"),
     ("Layer '{n}': nét không kín, hở {g} mm.", "图层 '{n}'：线条未闭合，缺口 {g} mm。"),
     ("Layer '{n}': đường bao tự cắt nhau.", "图层 '{n}'：轮廓自相交。"),
@@ -746,7 +735,6 @@ _SIDE = {"mặt trước": "正面", "mặt sau": "背面"}
 
 _WHY = {
     "quy tắc mặc định": "默认规则",
-    "tên layer có chữ VIEN": "图层名含 VIEN",
 }
 
 

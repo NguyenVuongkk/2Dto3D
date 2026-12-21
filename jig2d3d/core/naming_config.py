@@ -145,8 +145,8 @@ def default_config() -> NamingConfig:
         version=CONFIG_VERSION,
         layer_rules=[
             LayerKeyword("PHOI", "PHOI", "Biên dạng phôi, theo sau là chiều dày mm (vd: PHOI 6, PHOI6)"),
-            LayerKeyword("F", "F", "Phay mặt trước, theo sau là độ sâu mm (vd: F1.2, F1.5+1.0--2.5, F3 VIEN)"),
-            LayerKeyword("B", "B", "Phay mặt sau, theo sau là độ sâu mm (vd: B4.2, B2.5 TRONG)"),
+            LayerKeyword("F", "F", "Phay mặt trước, theo sau là độ sâu mm (vd: F1.2, F1.5+1.0--2.5)"),
+            LayerKeyword("B", "B", "Phay mặt sau, theo sau là độ sâu mm (vd: B4.2, B2.5)"),
             LayerKeyword("THR", "THR", "Phay thủng hết chiều dày"),
             LayerKeyword("THONG", "THR", "Phay thủng (tiếng Việt có/không dấu: Thông, THONG)"),
             LayerKeyword("VAT", "VAT", "Vát 45° cạnh C, thêm BOT là mặt sau (vd: VAT C1, VAT 0.5+C1 BOT)"),

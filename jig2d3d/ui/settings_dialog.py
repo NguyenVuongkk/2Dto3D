@@ -64,7 +64,7 @@ def _layer_syntax_preview(kw: str, kind: str) -> str:
     if kind == "PHOI":
         return tr("{k} <dày>  (vd: {k} 6)", k=k)
     if kind == "F":
-        return tr("{k}<sâu>  (vd: {k}1.2, {k}3 VIEN)", k=k)
+        return tr("{k}<sâu>  (vd: {k}1.2, {k}3)", k=k)
     if kind == "B":
         return tr("{k}<sâu>  (vd: {k}4.2)", k=k)
     if kind == "VAT":

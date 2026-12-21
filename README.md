@@ -129,7 +129,7 @@ Hốc nông bị hốc sâu hơn cắt ngang (vd hình tròn vắt qua mép hố
 nhật** cho dễ phay; phần vẽ thêm nằm trong hốc sâu nên khối sau gia công không đổi.
 
 Mỗi biên dạng là 1 nét kín. Cung và đường tròn là cung/tròn thật, kể cả khi file 3D chia chúng thành nhiều đoạn
-thẳng. Layer có thêm chữ `TRONG` khi hốc lớn nằm sát mép phôi (để không bị hiểu là phay viền ngoài).
+thẳng. Hốc lớn sát mép phôi vẫn là phay bên trong nét (không tự hiểu là phay viền ngoài).
 
 **Không khôi phục được** (file 3D không lưu): tên layer gốc, chữ, kích thước, ghi chú, nét laser, đường dao V. Mặt cong
 3D và mặt nghiêng khác 45° bị bỏ qua, phần mềm báo số mặt đó sau khi xuất.
@@ -349,8 +349,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 | Phay mặt trước | `F1.2` | Phay từ mặt trước sâu 1.2 | Đường kín |
 | | `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu **4.0** (lấy số sau `--`, `=` hoặc `-`). Tổng cộng sai sẽ bị cảnh báo | |
 | | `F1.2+1.1` | Không ghi tổng → tự cộng = 2.3 | |
-| | `F3 VIEN` / `F3 TRONG` | Ép nét kín lớn sát mép phôi là phay viền ngoài / phay bên trong | |
-| Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5 TRONG` | Như mặt trước, tính từ mặt sau | Đường kín |
+| Phay mặt sau | `B4.2`, `B1.8+0.3--2.1`, `B2.5` | Như mặt trước, tính từ mặt sau | Đường kín |
 | Phay + vát cùng layer | `B2.0 vat C1.0`, `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
 | Phay thủng + vát mép lỗ | `THR vat C1`, `THR vat C1 BOT`, `THR vat 1.0+C1`, `THR vat 1.0+C1 BOT` | Số trước `+` là độ sâu mép lỗ tính từ mặt được vát; không ghi = 0 (phần mềm **không** tự lấy đáy hốc). Ghi lệch mép thật thì có cảnh báo (vát chém vào khối phía trên, vát không trọn cạnh, hoặc không chạm tới). Mọi lỗ trong layer đều được vát | Đường kín |
 | Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
@@ -376,9 +375,8 @@ Lưu ý khi đặt tên vát:
 
 Quy tắc nét kín cùng layer:
 - 1 đường kín → phay bên trong. 2 lồng nhau → phay giữa. 3 lồng nhau → phay trong cùng và giữa 2 nét ngoài. 1 nét bao nhiều nét con → phay trong nét ngoài, các nét con là **đảo** giữ lại.
-- **Nét viền** (đường kín lớn sát mép phôi, layer F/B) → mặc định **phay viền ngoài** (dải giữa mép phôi và nét viền); nét trong viền vẫn theo các quy tắc trên, nét ngoài viền không ảnh hưởng. Nếu bên trong có nét chiếm ≥ 50% diện tích thì coi là cụm nét lồng nhau, không phải viền. Ghi `VIEN` / `TRONG` để chỉ định.
-- Nét kín **bao trùm cả phôi** (vẽ to hơn phôi) → phay toàn bộ bên trong, các nét con là **đảo** giữ lại. Đây là cách vẽ "phay hết mặt, chừa đảo"; không cần ghi `VIEN`.
-- Ghi `VIEN` mà không có nét viền lớn (chỉ vẽ các đảo) → mép phôi là viền: phay hết, các nét là đảo.
+- Không có quy tắc "nét viền" riêng: nét kín lớn sát mép phôi vẫn theo quy tắc nét kín bình thường (1 nét → phay bên trong). Muốn hạ bậc phần rìa thì vẽ nét ngoài bao trùm cả phôi + nét trong là đảo (xem dòng dưới).
+- Nét kín **bao trùm cả phôi** (vẽ to hơn phôi) → phay toàn bộ bên trong, các nét con là **đảo** giữ lại. Đây là cách vẽ "phay hết mặt, chừa đảo".
 - Nét nông nằm gọn trong vùng phay sâu hơn cùng mặt (vd `B0.9` trong `B1.8`) → **bậc giữ lại** ở độ sâu nông.
 - Nét trùng khít nhau ở layer nông và layer phay tiếp sâu hơn (vd cùng lỗ Ø4 ở `F1.2+1.1--2.3` và `F1.2+1.1+2.1--4.4`) → phay hết độ sâu lớn, không tính là bậc.
 - Chỉ xét nét nằm trong biên phôi, nên nét mẫu chú thích ở ngoài bị bỏ qua.

@@ -46,21 +46,20 @@ LAYER_RULES: list[LayerRuleDoc] = [
                  ("PHOI 6 (phôi dày 6 mm)", "PHOI 6（毛坯厚 6 mm）"),
                  ("PHOI 6", "PHOI6", "PHOI_6")),
     LayerRuleDoc("F",
-                 ("F<sâu> · F<sâu> vat C<cỡ> · F<trước>+<thêm>--<tổng> · F<sâu> VIEN / TRONG",
-                  "F<深度> · F<深度> vat C<尺寸> · F<前深>+<追加>--<总深> · F<深度> VIEN / TRONG"),
-                 ("Phay mặt trước từ mặt phôi xuống sâu <sâu> mm (đường kín). `+` là cộng độ sâu, `--` ghi tổng; "
-                  "VIEN / TRONG ép phay viền ngoài / phay bên trong. "
+                 ("F<sâu> · F<sâu> vat C<cỡ> · F<trước>+<thêm>--<tổng>",
+                  "F<深度> · F<深度> vat C<尺寸> · F<前深>+<追加>--<总深>"),
+                 ("Phay mặt trước từ mặt phôi xuống sâu <sâu> mm (đường kín). `+` là cộng độ sâu, `--` ghi tổng. "
                   "Ghi thêm `vat C<cỡ>` để vát 45° luôn mép phay (không cần layer VAT riêng).",
-                  "从正面向下铣 <深度> mm（封闭线）。`+` 表示深度相加，`--` 后写总深；VIEN / TRONG 强制铣外缘 / 铣内部。"
+                  "从正面向下铣 <深度> mm（封闭线）。`+` 表示深度相加，`--` 后写总深。"
                   "加写 `vat C<尺寸>` 可同时在铣削边缘倒 45° 角（无需单独的 VAT 图层）。"),
-                 "F1.2 · F1.2 vat C1 · F1.47+2.53--4.0 · F3 VIEN",
-                 ("F1.2", "F1.2 vat C1", "F1.47+2.53--4.0", "F3 VIEN", "F1.2+1.1")),
+                 "F1.2 · F1.2 vat C1 · F1.47+2.53--4.0",
+                 ("F1.2", "F1.2 vat C1", "F1.47+2.53--4.0", "F1.2+1.1")),
     LayerRuleDoc("B",
                  ("B<sâu> · B<sâu> vat C<cỡ> · B<trước>+<thêm>--<tổng>", "B<深度> · B<深度> vat C<尺寸> · B<前深>+<追加>--<总深>"),
                  ("Như F nhưng phay từ mặt sau. `B2.0 vat C1.0` = phay mặt sau sâu 2.0 và vát C1 mép phay đó, chung 1 layer.",
                   "与 F 相同，但从背面铣削。`B2.0 vat C1.0` = 背面铣深 2.0，并在该铣削边缘倒 C1，同一图层。"),
-                 "B2.0 vat C1.0 · B4.2 · B1.8+0.3--2.1 · B2.5 TRONG",
-                 ("B2.0 vat C1.0", "B4.2", "B1.8+0.3--2.1", "B2.5 TRONG")),
+                 "B2.0 vat C1.0 · B4.2 · B1.8+0.3--2.1 · B2.5",
+                 ("B2.0 vat C1.0", "B4.2", "B1.8+0.3--2.1", "B2.5")),
     LayerRuleDoc("THR", ("THR · THONG · THR vat <sâu mép>+C<cỡ> · … BOT", "THR · THONG · THR vat <边缘深>+C<尺寸> · … BOT"),
                  ("Phay thủng hết chiều dày (đường kín). Thêm `vat C<cỡ>` để vát mép lỗ (BOT = mặt sau); số trước `+` là "
                   "độ sâu mép lỗ, không ghi = 0 (không tự lấy đáy hốc).",
@@ -229,13 +228,13 @@ def layer_rules(cfg: NamingConfig | None = None) -> list[LayerRuleDoc]:
             pat: Pair | str = " · ".join([f"{k0} 6 · {k0}6 · {k0}_6"] + [f"{x} 6" for x in kws[1:]])
             ex: Pair | str = " · ".join(f"{x} 6" for x in kws)
         elif k == "F":
-            pat = (" · ".join([f"{x}<sâu>" for x in kws] + [f"{k0}<trước>+<thêm>--<tổng>", f"{k0}<sâu> VIEN / TRONG"]),
-                   " · ".join([f"{x}<深度>" for x in kws] + [f"{k0}<前深>+<追加>--<总深>", f"{k0}<深度> VIEN / TRONG"]))
-            ex = " · ".join([f"{x}1.2" for x in kws] + [f"{k0}3 VIEN"])
+            pat = (" · ".join([f"{x}<sâu>" for x in kws] + [f"{k0}<trước>+<thêm>--<tổng>"]),
+                   " · ".join([f"{x}<深度>" for x in kws] + [f"{k0}<前深>+<追加>--<总深>"]))
+            ex = " · ".join([f"{x}1.2" for x in kws])
         elif k == "B":
             pat = (" · ".join([f"{x}<sâu>" for x in kws] + [f"{k0}<trước>+<thêm>--<tổng>"]),
                    " · ".join([f"{x}<深度>" for x in kws] + [f"{k0}<前深>+<追加>--<总深>"]))
-            ex = " · ".join([f"{x}4.2" for x in kws] + [f"{k0}2.5 TRONG"])
+            ex = " · ".join([f"{x}4.2" for x in kws] + [f"{k0}2.5"])
         elif k == "THR":
             pat = " · ".join(kws)
             ex = " · ".join(kws)

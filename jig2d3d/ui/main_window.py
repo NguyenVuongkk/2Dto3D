@@ -206,13 +206,6 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.sp_angle = dspin(10.0, 179.0, rule.angle or 90.0, "°", 1)
         form.addRow(tr("Góc dao V"), self.sp_angle)
 
-        self.cb_rim = QtWidgets.QComboBox()
-        self.cb_rim.addItem(tr("Tự động"), None)
-        self.cb_rim.addItem(tr("Phay viền ngoài (VIEN)"), True)
-        self.cb_rim.addItem(tr("Phay bên trong (TRONG)"), False)
-        self.cb_rim.setCurrentIndex(1 if rule.rim is True else 2 if rule.rim is False else 0)
-        form.addRow(tr("Kiểu nét viền"), self.cb_rim)
-
         btns = QtWidgets.QHBoxLayout()
         if has_override:
             b_rst = QtWidgets.QPushButton(tr("Trả về mặc định"))
@@ -241,7 +234,6 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.cb_side.setEnabled(k in ("VAT", "DAO", "VTOOL"))
         self.sp_offset.setEnabled(k == "VAT")
         self.sp_angle.setEnabled(k == "VTOOL")
-        self.cb_rim.setEnabled(k in ("F", "B"))
 
     def _do_reset(self):
         self.reset_requested = True
@@ -258,8 +250,6 @@ class LayerRuleDialog(QtWidgets.QDialog):
             r.chamfer, r.offset, r.side = self._rule.chamfer, self._rule.offset, self._rule.side
         if k in ("PHOI", "F", "B"):
             r.depth = v
-            if k in ("F", "B"):
-                r.rim = self.cb_rim.currentData()
         elif k == "VAT":
             r.chamfer = v
             r.offset = self.sp_offset.value()

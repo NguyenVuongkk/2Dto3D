@@ -201,23 +201,6 @@ def test_mesh_shape_direct(dxf, monkeypatch):
     assert step_mesh._direct_shape(boxes[0], step_mesh._faces(boxes[0], boxes[1][1:])) is None
 
 
-def test_rim_contour_mills_outside(tmp_path):
-    doc = ezdxf.new()
-    msp = doc.modelspace()
-    rect(msp, "PHOI 5", 0, 0, 200, 150)
-    rect(msp, "B2.5", 6, 6, 188, 138)     # nét viền sát mép phôi -> phay viền ngoài
-    rect(msp, "F2.3", 50, 50, 40, 40)
-    p = tmp_path / "rim.dxf"
-    doc.saveas(p)
-    m = JigModel(str(p))
-    assert m.depth_at(3, 3, "B") == 2.5
-    assert m.depth_at(100, 75, "B") == 0.0
-    assert not any("Đế mỏng" in i.message for i in m.issues)
-    v, t, _ = build_solid(m)
-    expect = 200 * 150 * 5 - (200 * 150 - 188 * 138) * 2.5 - 40 * 40 * 2.3
-    assert abs(_vol(v, t) - expect) / expect < 1e-3
-
-
 def test_shallow_step_inside_deep_pocket(tmp_path):
     doc = ezdxf.new()
     msp = doc.modelspace()
@@ -272,26 +255,6 @@ def test_thin_rib_warning(tmp_path):
     assert len(ribs) == 1 and "0.4" in ribs[0].message and "1 vị trí" in ribs[0].message
 
 
-def _rim_dxf(tmp_path, f_name, b_name):
-    doc = ezdxf.new()
-    msp = doc.modelspace()
-    rect(msp, "PHOI 5", 0, 0, 200, 150)
-    rect(msp, f_name, 6, 6, 188, 138)
-    rect(msp, b_name, 6, 6, 188, 138)
-    p = tmp_path / "kw.dxf"
-    doc.saveas(p)
-    return JigModel(str(p))
-
-
-def test_rim_default_and_keywords(tmp_path):
-    m = _rim_dxf(tmp_path, "F1.2 TRONG", "B1")       # TRONG -> phay trong; B1 mặc định -> viền ngoài
-    assert m.depth_at(100, 75, "F") == 1.2 and m.depth_at(3, 3, "F") == 0.0
-    assert m.depth_at(3, 3, "B") == 1.0 and m.depth_at(100, 75, "B") == 0.0
-    m = _rim_dxf(tmp_path, "F1.2 VIEN", "B1 TRONG")
-    assert m.depth_at(3, 3, "F") == 1.2 and m.depth_at(100, 75, "F") == 0.0
-    assert m.depth_at(100, 75, "B") == 1.0 and m.depth_at(3, 3, "B") == 0.0
-
-
 def test_region_rules_all_cases(tmp_path):
     """5 quy tắc nhận dạng vùng phay."""
     doc = ezdxf.new()
@@ -311,18 +274,15 @@ def test_region_rules_all_cases(tmp_path):
     assert d(65, 15) == 2 and d(80, 30) == 0               # 2: giữa có, trong cùng không
     assert d(122, 12) == 3 and d(127, 27) == 0 and d(145, 35) == 3   # 3
     assert d(15, 85) == 4 and d(30, 100) == 0 and d(70, 100) == 0     # 4: đảo giữ lại
-    # 5: nét viền + nét trong viền + nét ngoài viền (trong dải viền)
+    # 5: 1 nét lớn sát mép phôi vẫn là 1 nét -> phay bên trong (không có quy tắc "nét viền")
     doc = ezdxf.new()
     msp = doc.modelspace()
     rect(msp, "PHOI 6", 0, 0, 300, 200)
-    rect(msp, "B2", 8, 8, 284, 184)                        # viền
-    rect(msp, "B2", 100, 80, 40, 40)                       # trong viền: phay trong
-    rect(msp, "B2", 2, 2, 3, 3)                            # ngoài viền (đã nằm trong dải phay)
-    p = tmp_path / "rim5.dxf"
+    rect(msp, "F2", 10, 10, 280, 180)
+    p = tmp_path / "near_edge.dxf"
     doc.saveas(p)
     m = JigModel(str(p))
-    b = lambda x, y: m.depth_at(x, y, "B")
-    assert b(3, 3) == 2 and b(150, 10) == 0 and b(120, 100) == 2 and b(50, 100) == 0
+    assert m.depth_at(150, 100, "F") == 2 and m.depth_at(5, 100, "F") == 0
     assert not any(i.level == "error" for i in m.issues)
 
 
@@ -478,9 +438,9 @@ def test_vat_layer_bot_first_and_auto_edge_depth(tmp_path):
     assert abs((make(False) - make(True)) - expect) / expect < 0.01
 
 
-@pytest.mark.parametrize("layer", ["F1.5", "F1.5 VIEN"])
+@pytest.mark.parametrize("layer", ["F1.5"])
 def test_outer_contour_bigger_than_plate_keeps_islands(tmp_path, layer):
-    """Nét bao ngoài vẽ to hơn phôi + các đảo bên trong -> phay hết, giữ lại tất cả đảo (kể cả khi ghi VIEN)."""
+    """Nét bao ngoài vẽ to hơn phôi + các đảo bên trong -> phay hết, giữ lại tất cả đảo."""
     doc = ezdxf.new()
     doc.header["$INSUNITS"] = 4
     msp = doc.modelspace()
@@ -497,20 +457,6 @@ def test_outer_contour_bigger_than_plate_keeps_islands(tmp_path, layer):
     v, t, _ = build_solid(m)
     expect = 100 * 40 * 4 - (100 * 40 - 3 * 100) * 1.5
     assert abs(_vol(v, t) - expect) / expect < 1e-3
-
-
-def test_vien_without_rim_contour_keeps_islands(tmp_path):
-    """Ghi VIEN nhưng chỉ vẽ các đảo -> mép phôi là viền: phay hết, giữ lại các đảo."""
-    doc = ezdxf.new()
-    msp = doc.modelspace()
-    rect(msp, "PHOI 4", 0, 0, 100, 40)
-    for x in (10, 40, 70):
-        rect(msp, "F1.5 VIEN", x, 10, 10, 10)
-    p = tmp_path / "isl2.dxf"
-    doc.saveas(p)
-    m = JigModel(str(p))
-    assert [m.depth_at(x, 15, "F") for x in (15, 45, 75)] == [0, 0, 0]
-    assert m.depth_at(5, 5, "F") == 1.5
 
 
 def test_mass_and_volume(tmp_path):

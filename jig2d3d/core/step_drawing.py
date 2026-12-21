@@ -655,15 +655,6 @@ def _add_path(msp, segs, closed, layer, dx, dy):
     msp.add_lwpolyline([(R(x), R(y), b) for x, y, b in pts], format="xyb", close=closed, dxfattribs=attr)
 
 
-def _needs_inside(part: PartDrawing, loops) -> bool:
-    """Nét lớn sát mép phôi sẽ bị hiểu là phay viền ngoài -> phải ghi TRONG vào tên layer."""
-    plate = max((lp.polygon() for lp in part.outline), key=lambda p: p.area)
-    big = max((lp.polygon() for lp in loops), key=lambda p: p.area)
-    x0, y0, x1, y1 = plate.bounds
-    return (big.area >= 0.5 * plate.area
-            and big.exterior.hausdorff_distance(plate.exterior) <= 0.1 * min(x1 - x0, y1 - y0) + 0.01)
-
-
 def _merge_chamfers(part: PartDrawing):
     """Gộp vát vào layer phay ('B2 vat C1', 'THR vat 1+C1 BOT').
 
@@ -720,7 +711,6 @@ def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None =
     """Ghi các linh kiện thành 1 file DXF, tên ghi dưới từng cái. Trả về tên layer đã tạo.
 
     places: góc trái-dưới (x, y) của từng linh kiện; không có thì xếp thành 1 hàng."""
-    inside = {key for p in parts for key, loops in p.pockets.items() if loops and _needs_inside(p, loops)}
     doc = ezdxf.new("R2018", units=4)
     msp = doc.modelspace()
     used: list[str] = []
@@ -744,7 +734,7 @@ def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None =
         pockets, thr_cham, chamfers = _merge_chamfers(part)
         for key in sorted(pockets, key=lambda k: (k[0], k[1], k[2] or 0.0)):
             side, depth, c = key
-            name = f"{side}{fmt(depth)}" + (" TRONG" if (side, depth) in inside else "") \
+            name = f"{side}{fmt(depth)}" \
                 + (f" vat C{fmt(c)}" if c else "")
             for lp in pockets[key]:
                 _add_path(msp, lp.segs, True, layer(name, colors[side, depth]), dx, dy)

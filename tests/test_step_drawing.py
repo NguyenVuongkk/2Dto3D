@@ -78,10 +78,10 @@ def test_rim_pocket(tmp_path):
 def test_large_pocket_near_edge_stays_inside(tmp_path):
     def draw(msp):
         rect(msp, 0, 0, 100, 80, "PHOI 6")
-        rect(msp, 4, 4, 96, 76, "F2 TRONG")
+        rect(msp, 4, 4, 96, 76, "F2")
     _, b, va, vb = round_trip(tmp_path, draw)
     assert vb == pytest.approx(va, rel=1e-5)
-    assert "F2 TRONG" in b.layers
+    assert "F2" in b.layers
 
 
 def test_chamfer_becomes_vat_layer(tmp_path):

@@ -522,7 +522,6 @@ class JigModel:
         self.segs: dict[str, list] = {}           # đoạn gốc tương ứng từng polygon (hoặc None)
         self.plate_segs = None
         self.open_paths: dict[str, tuple] = {}   # VAT, LASER
-        self._rim: dict[str, bool] = {}
         self._bands: dict[str, list] = {}
         self._laser_cache: dict[str, tuple] = {}
         self.open_lines: list = []   # [(layer, LineString)] nét hở
@@ -571,14 +570,11 @@ class JigModel:
             info.count = sum(1 for s in self.shapes.get(n, []) if inside(s))
 
         # --- vùng gia công
-        rim_cands = []
         for n in self.layers_of(*CLOSED_KINDS):
             r = self.rule(n)
             if r.kind == "PHOI":
                 continue
             polys, segs = self._closed_polys(n, filt=inside)
-            if r.kind in ("F", "B") and (r.rim or (r.rim is None and self._is_rim(polys))):
-                rim_cands.append(n)
             self.polys[n] = polys
             self.segs[n] = segs
             for i, a in enumerate(polys):
@@ -591,7 +587,6 @@ class JigModel:
             reg = nested_region(polys)
             if reg is not None and not reg.is_empty:
                 self.regions[n] = reg
-        self._decide_rims(rim_cands, T)
         for n in {*self.layers_of("VAT", "LASER"), *(n for n, _ in self.chamfer_rules())}:
             self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
         self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
@@ -639,70 +634,6 @@ class JigModel:
             closed, segs = self._closed_polys(n, report=False)
             cands += [(p, n, sg) for p, sg in zip(closed, segs)]
         return cands
-
-    def _decide_rims(self, cands, T):
-        """Layer F/B có nét viền (nét kín lớn bao gần hết phôi, sát mép phôi) -> mặc định phay VIỀN NGOÀI.
-
-        Vùng phay = phần giữa mép phôi và nét viền; các nét nằm trong viền xử lý theo cấp lồng nhau như
-        bình thường (1 nét -> phay trong, 2 nét lồng -> phay giữa, ...). Nét nằm ngoài viền (trong dải viền)
-        đã được phay sẵn nên không ảnh hưởng. Ghi 'TRONG' vào tên layer để phay bên trong nét viền.
-        """
-        for n in cands:
-            r = self.rule(n)
-            polys, segs = self.polys[n], self.segs[n]
-            if not polys:
-                continue
-            rim = max(range(len(polys)), key=lambda k: polys[k].area)
-            shell = Polygon(polys[rim].exterior)
-            if shell.buffer(1e-6).contains(self.plate):
-                # nét ngoài cùng bao trùm cả phôi -> không có dải viền: theo quy tắc lồng nhau thường
-                self.issues.append(Issue(
-                    "info", f"Layer '{n}': nét ngoài cùng bao trùm cả phôi -> phay toàn bộ bên trong, "
-                            "các nét con là đảo giữ lại (bỏ qua chữ VIEN).", n))
-                continue
-            if shell.area < 0.5 * self.plate.area:
-                # ghi VIEN nhưng không có nét viền lớn -> mép phôi là viền: phay hết, các nét là đảo
-                rim = None
-                shell = self.plate
-            grown = shell.buffer(1e-6)
-            keep = [k for k in range(len(polys)) if k == rim or grown.contains(Polygon(polys[k].exterior))]
-            for k in range(len(polys)):
-                if k not in keep and Polygon(polys[k].exterior).intersection(shell).area > 1e-4:
-                    c = polys[k].representative_point()
-                    self.issues.append(Issue(
-                        "warning", f"Layer '{n}': nét cắt qua nét viền -> bỏ qua nét này.", n,
-                        (c.x, c.y), _outline(polys[k])))
-            keep.sort(key=lambda k: k != rim)
-            if rim is None:     # không có nét viền: các nét là đảo nằm thẳng trong vùng phay
-                keep.sort(key=lambda k: -polys[k].area)
-            big = self.plate.buffer(1.0, join_style=2)
-            r_polys = [big] + [polys[k] for k in keep]
-            self.polys[n], self.segs[n] = r_polys, [None] + [segs[k] for k in keep]
-            self.regions[n] = nested_region(r_polys)
-            self._rim[n] = True
-            why = "tên layer có chữ VIEN" if r.rim else "quy tắc mặc định"
-            self.issues.append(Issue(
-                "info", f"Layer '{n}': nét kín lớn sát mép phôi -> hiểu là phay viền ngoài (giữa mép phôi "
-                        f"và nét) vì {why}. Muốn phay bên trong thì thêm chữ TRONG vào tên layer.", n))
-
-    def _is_rim(self, polys) -> bool:
-        """Biên dạng ngoài cùng của layer chạy song song, sát mép phôi (phay viền)."""
-        if not polys:
-            return False
-        p = max(polys, key=lambda q: q.area)
-        shell = Polygon(p.exterior)
-        x0, y0, x1, y1 = self.plate.bounds
-        lim = 0.1 * min(x1 - x0, y1 - y0)
-        if shell.area < 0.5 * self.plate.area or not self.plate.buffer(0.01).contains(shell):
-            return False
-        if shell.exterior.hausdorff_distance(self.plate.exterior) > lim:
-            return False
-        # có nét trong chiếm >= 50% diện tích nét ngoài -> là cụm nét lồng nhau (quy tắc 2/3 nét), không phải viền
-        grown = shell.buffer(1e-6)
-        for q in polys:
-            if q is not p and grown.contains(Polygon(q.exterior)) and Polygon(q.exterior).area >= 0.5 * shell.area:
-                return False
-        return True
 
     def _closed_polys(self, layer, filt=None, report=True):
         shapes = [s for s in self.shapes.get(layer, []) if filt is None or filt(s)]
@@ -789,8 +720,6 @@ class JigModel:
                     if m == n or dm >= dn:
                         continue
                     for j, q in enumerate(self.polys.get(m, [])):
-                        if j == 0 and getattr(self, "_rim", {}).get(m):
-                            continue
                         sh = Polygon(q.exterior)
                         if not sh.within(zone):
                             continue
@@ -1032,8 +961,6 @@ class JigModel:
             areas = [s.area for s in shells]
             bad_spots: list[tuple[float, float, float]] = []
             for idx, (p, sg) in enumerate(zip(polys, segs_list)):
-                if idx == 0 and self._rim.get(n):
-                    continue
                 lv = sum(1 for j in range(len(shells)) if j != idx and areas[j] > areas[idx]
                          and bnds[j][0] <= bnds[idx][0] + 1e-5 and bnds[j][1] <= bnds[idx][1] + 1e-5
                          and bnds[j][2] >= bnds[idx][2] - 1e-5 and bnds[j][3] >= bnds[idx][3] - 1e-5
