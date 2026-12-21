@@ -90,6 +90,7 @@ _NUM = r"\d+(?:\.\d+)?|\.\d+"
 _FB = re.compile(
     rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(--|=|-)\s*({_NUM}))?"
 )
+_PHOI_T = re.compile(rf"^({_NUM})T\b")      # "5T", "6.5T": số chiều dày liền chữ T
 _C = re.compile(rf"C\s*({_NUM})")
 _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
 _TOOL = re.compile(rf"\bV\s*({_NUM})")
@@ -108,9 +109,21 @@ def is_gerber_layer(name: str) -> bool:
     return bool(_GERBER.match(normalize(name)))
 
 
+def _phoi_rule(comp, n: str, m, thickness) -> LayerRule:
+    r = LayerRule("PHOI", depth=float(thickness) if thickness else None)
+    if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n, m.end())):
+        # 'PHOI 5 vat C1' / '5T vat C1' (mặt trước) · '… BOT' (mặt sau) · '… TOPBOT' (cả hai)
+        r.chamfer = float(mv.group(1))
+        r.side = ("FB" if re.search(r"TOP\s*BOT|BOT\s*TOP", n)
+                  else "B" if re.search(r"\bBOT\b", n) else "F")
+    return r
+
+
 def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> LayerRule:
     comp = _ensure_compiled(cfg)
     n = normalize(name)
+    if mt := _PHOI_T.match(n):                 # chỉ ghi chiều dày liền chữ T: '5T' = 'PHOI 5' (trước cả luật bỏ qua: '0.8T')
+        return _phoi_rule(comp, n, mt, mt.group(1))
     if comp.ignore_re and comp.ignore_re.match(n):
         return LayerRule("IGNORE")
     if (any(ck in n for ck in comp.laser_cjk)
@@ -121,14 +134,9 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
         return LayerRule("LAPGHEP")
     if comp.xuat_re and comp.xuat_re.match(n):
         return LayerRule("XUAT")
-    if comp.phoi_re and (m := comp.phoi_re.match(n)):
-        r = LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
-        if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n, m.end())):
-            # 'PHOI 5 vat C1' (mặt trước) · 'PHOI 5 vat C1 BOT' (mặt sau) · 'PHOI 5 vat C1 TOPBOT' (cả hai)
-            r.chamfer = float(mv.group(1))
-            r.side = ("FB" if re.search(r"TOP\s*BOT|BOT\s*TOP", n)
-                      else "B" if re.search(r"\bBOT\b", n) else "F")
-        return r
+    m = comp.phoi_re.match(n) if comp.phoi_re else None
+    if m:
+        return _phoi_rule(comp, n, m, m.group(1))
     if comp.thr_re and comp.thr_re.match(n):
         r = LayerRule("THR")
         if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n)):

@@ -253,7 +253,7 @@ def compile_config(cfg: NamingConfig) -> CompiledNaming:
     xuat_re = re.compile(rf"^(?:{xu_alt})\b") if xu_alt else None
 
     ph_alt = _alt_sorted(by_kind["PHOI"])
-    phoi_re = re.compile(rf"^(?:{ph_alt})(?:[\s_]*({_NUM})(?:\s*T\b)?|\b)") if ph_alt else None
+    phoi_re = re.compile(rf"^(?:{ph_alt})(?:[\s_]*({_NUM})|\b)") if ph_alt else None
 
     th_alt = _alt_sorted(by_kind["THR"])
     thr_re = re.compile(rf"^(?:{th_alt})(?:[\s_\-\d]|$)") if th_alt else None

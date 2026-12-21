@@ -1089,11 +1089,14 @@ def test_plate_chamfer_name_parse():
     assert parse_layer("PHOI 5").chamfer is None
 
 
-def test_phoi_thickness_accepts_t_suffix():
-    """'PHOI 5T' = 'PHOI 5' (chữ T sau số chiều dày), kể cả khi ghi thêm vát."""
-    for name, d in (("PHOI 5T", 5), ("PHOI5T", 5), ("phoi_6.5t", 6.5), ("PHOI 5 T", 5), ("Phôi 12T", 12)):
+def test_thickness_with_t_suffix_means_phoi():
+    """Layer chỉ ghi '<dày>T' (số liền chữ T, không có chữ PHOI) = 'PHOI <dày>', kể cả khi ghi thêm vát."""
+    for name, d in (("5T", 5), ("12T", 12), ("6.5t", 6.5), ("0.8T", 0.8)):
         r = parse_layer(name)
         assert (r.kind, r.depth) == ("PHOI", d), name
-    r = parse_layer("PHOI 5T vat C1 TOPBOT")
-    assert (r.depth, r.chamfer, r.side) == (5, 1, "FB")
+    r = parse_layer("5T vat C1 TOPBOT")
+    assert (r.kind, r.depth, r.chamfer, r.side) == ("PHOI", 5, 1, "FB")
+    assert parse_layer("5T vat C1 BOT").side == "B"
     assert parse_layer("PHOI 5").depth == 5
+    # số không liền chữ T thì không phải phôi
+    assert parse_layer("5").kind == "IGNORE" and parse_layer("5 T").kind == "IGNORE" and parse_layer("5TX").kind == "IGNORE"
