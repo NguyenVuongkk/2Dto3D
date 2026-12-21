@@ -1048,3 +1048,52 @@ def test_block_name_with_own_height_suffix():
         if old:
             assert (new.pos, new.level, new.gap, new.code) == (old.pos, old.level, old.gap, old.code + "_H3.8")
     assert parse_block_name("lktc_kep_H5") is None       # H không phải vị trí lắp
+
+
+def _plate_chamfer_dxf(tmp_path, name, plate, extra=()):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, plate, 0, 0, 100, 60)
+    for layer in extra:
+        rect(msp, layer, 0, 0, 100, 60)
+    p = tmp_path / name
+    doc.saveas(p)
+    return JigModel(str(p))
+
+
+@pytest.mark.parametrize("plate,ref_layers", [
+    ("PHOI 10 vat C1", ["VAT C1"]),                           # mặt trước
+    ("PHOI 10 vat C1 BOT", ["VAT C1 BOT"]),                   # mặt sau
+    ("PHOI 10 vat C1 TOPBOT", ["VAT C1", "VAT C1 BOT"]),      # cả hai mặt
+])
+def test_plate_outline_chamfer_in_name(tmp_path, plate, ref_layers):
+    """'PHOI <dày> vat C… [BOT|TOPBOT]' vát biên dạng phôi, giống hệt vẽ thêm layer VAT trùng nét phôi."""
+    m = _plate_chamfer_dxf(tmp_path, "a.dxf", plate)
+    assert m.rule(plate).kind == "PHOI" and m.rule(plate).depth == 10
+    ref = _plate_chamfer_dxf(tmp_path, "b.dxf", "PHOI 10", ref_layers)
+    v, t, _ = build_solid(m)
+    v2, t2, _ = build_solid(ref)
+    assert _vol(v, t) < 60000 - 100 * len(ref_layers)
+    assert _vol(v, t) == pytest.approx(_vol(v2, t2), rel=1e-6)
+    assert not any(i.level == "error" or "vát" in i.message for i in m.issues if i.level != "info")
+    pytest.importorskip("OCP")
+    from jig2d3d.core.step import build_step_shape, shape_volume
+    assert shape_volume(build_step_shape(m)) == pytest.approx(shape_volume(build_step_shape(ref)), rel=1e-4)
+
+
+def test_plate_chamfer_name_parse():
+    r = parse_layer("PHOI 5 vat C1")
+    assert (r.kind, r.depth, r.chamfer, r.side) == ("PHOI", 5, 1, "F")
+    assert parse_layer("PHOI 5 vat C1 BOT").side == "B"
+    assert parse_layer("PHOI 5 VAT C0.5 topbot").side == "FB"
+    assert parse_layer("PHOI 5").chamfer is None
+
+
+def test_phoi_thickness_accepts_t_suffix():
+    """'PHOI 5T' = 'PHOI 5' (chữ T sau số chiều dày), kể cả khi ghi thêm vát."""
+    for name, d in (("PHOI 5T", 5), ("PHOI5T", 5), ("phoi_6.5t", 6.5), ("PHOI 5 T", 5), ("Phôi 12T", 12)):
+        r = parse_layer(name)
+        assert (r.kind, r.depth) == ("PHOI", d), name
+    r = parse_layer("PHOI 5T vat C1 TOPBOT")
+    assert (r.depth, r.chamfer, r.side) == (5, 1, "FB")
+    assert parse_layer("PHOI 5").depth == 5

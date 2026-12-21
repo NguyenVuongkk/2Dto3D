@@ -867,13 +867,16 @@ class JigModel:
                            f"({where}).", "", (c.x, c.y), [m for p in ps for m in _outline(p)], _spots(ps)))
 
     def chamfer_rules(self) -> list[tuple[str, LayerRule]]:
-        """[(layer, quy tắc vát)]: layer VAT, và layer phay F/B có ghi vát chung tên ('B0.4 vat C0.3' vát mép
+        """[(layer, quy tắc vát)]: layer VAT, layer PHOI ghi 'vat C…' (1 hoặc 2 mặt, mỗi mặt 1 mục), và layer phay F/B có ghi vát chung tên ('B0.4 vat C0.3' vát mép
         phay ở mặt của chính layer đó), và 'THR vat 1.0+C1 BOT' (mặt và độ sâu mép đúng như tên ghi).
         Quy tắc trả về luôn có loại VAT để dùng chung đường xử lý vát."""
         out = []
-        for n in self.layers_of("VAT", "F", "B", "THR"):
+        for n in self.layers_of("VAT", "F", "B", "THR", "PHOI"):
             r = self.rule(n)
-            if r.kind == "VAT":
+            if r.kind == "PHOI":       # 'PHOI 5 vat C1 [BOT|TOPBOT]': vát biên dạng phôi (mép ngoài)
+                if r.chamfer:
+                    out += [(n, LayerRule("VAT", chamfer=r.chamfer, side=sd)) for sd in ("F", "B") if sd in r.side]
+            elif r.kind == "VAT":
                 out.append((n, r))
             elif r.chamfer and r.kind == "THR":
                 out.append((n, LayerRule("VAT", chamfer=r.chamfer, offset=r.offset, side=r.side, fixed_offset=True)))

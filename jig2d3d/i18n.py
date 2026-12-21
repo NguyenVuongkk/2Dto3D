@@ -136,6 +136,9 @@ ZH = {
     # --- mô tả quy tắc (LayerRule.describe)
     "Phôi dày {d}": "毛坯厚 {d}",
     "Phôi (chưa có chiều dày)": "毛坯（未标注厚度）",
+    ", vát C{c} mặt trước": "，正面倒角 C{c}",
+    ", vát C{c} mặt sau": "，背面倒角 C{c}",
+    ", vát C{c} cả mặt trước và mặt sau": "，正反两面倒角 C{c}",
     "Mặt trước sâu {d}": "正面深 {d}",
     "Mặt sau sâu {d}": "背面深 {d}",
     " (từ {s})": "（自 {s} 起）",

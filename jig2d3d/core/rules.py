@@ -47,7 +47,11 @@ class LayerRule:
     def describe(self) -> str:
         k = self.kind
         if k == "PHOI":
-            return tr("Phôi dày {d}", d=fmt(self.depth)) if self.depth else tr("Phôi (chưa có chiều dày)")
+            s = tr("Phôi dày {d}", d=fmt(self.depth)) if self.depth else tr("Phôi (chưa có chiều dày)")
+            if self.chamfer:
+                s += tr(", vát C{c} cả mặt trước và mặt sau" if self.side == "FB"
+                        else ", vát C{c} mặt sau" if self.side == "B" else ", vát C{c} mặt trước", c=fmt(self.chamfer))
+            return s
         if k in ("F", "B"):
             s = tr("Mặt trước sâu {d}" if k == "F" else "Mặt sau sâu {d}", d=fmt(self.depth))
             if self.start:
@@ -118,7 +122,13 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
     if comp.xuat_re and comp.xuat_re.match(n):
         return LayerRule("XUAT")
     if comp.phoi_re and (m := comp.phoi_re.match(n)):
-        return LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
+        r = LayerRule("PHOI", depth=float(m.group(1)) if m.group(1) else None)
+        if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n, m.end())):
+            # 'PHOI 5 vat C1' (mặt trước) · 'PHOI 5 vat C1 BOT' (mặt sau) · 'PHOI 5 vat C1 TOPBOT' (cả hai)
+            r.chamfer = float(mv.group(1))
+            r.side = ("FB" if re.search(r"TOP\s*BOT|BOT\s*TOP", n)
+                      else "B" if re.search(r"\bBOT\b", n) else "F")
+        return r
     if comp.thr_re and comp.thr_re.match(n):
         r = LayerRule("THR")
         if comp.vat_inline_re and (mv := comp.vat_inline_re.search(n)):
