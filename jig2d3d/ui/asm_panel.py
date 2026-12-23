@@ -26,7 +26,7 @@ from . import cost_dialog, sheet_ui
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
 from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
-                      total_mass_text)
+                      project_code, project_codes, total_mass_text)
 from .bom_excel import export_bom_excel
 from .help_dialog import show_name_check_for
 from .view3d import _setting, fmt_mass
@@ -126,6 +126,27 @@ class _Date(QtWidgets.QDateEdit):
         self.setCalendarPopup(True)
         self.setDate(QtCore.QDate.fromString(iso, QtCore.Qt.ISODate) if iso else QtCore.QDate.currentDate())
         self.setMinimumWidth(140)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class _ItemCode(QtWidgets.QComboBox):
+    """Ô mã hạng mục in ở tiêu đề PDF: chọn mã KTD có trong bộ hoặc gõ mã bất kỳ; để trống = tự lấy (chữ mờ)."""
+
+    def __init__(self, codes: list[str], current: str):
+        super().__init__()
+        self.setEditable(True)
+        self.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        self.setCompleter(None)                          # gõ sao in vậy, không tự điền nốt thành mã khác
+        self.lineEdit().setClearButtonEnabled(True)      # bấm ✕ là trở về tự lấy
+        self.addItems(codes)
+        self.setCurrentIndex(-1)
+        self.setEditText(current)
+        self.setMinimumWidth(230)
+
+    def show_auto(self, code: str):
+        self.lineEdit().setPlaceholderText(tr("Tự động: {code}", code=code))
 
     def wheelEvent(self, e):
         e.ignore()
@@ -899,6 +920,13 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.sets.setMinimumWidth(110)
         self.sets.valueChanged.connect(self._sets_changed)
         row.addWidget(self.sets)
+        row.addSpacing(16)
+        row.addWidget(QtWidgets.QLabel(tr("Mã hạng mục trên PDF:")))
+        self.item_code = _ItemCode(project_codes(asm.parts), asm.item_code)
+        self.item_code.setToolTip(tr("Mã in ở tiêu đề bản vẽ PDF: chọn trong danh sách hoặc gõ mã khác. Để trống thì tự lấy "
+                                     "mã KTD có nhiều mã bản vẽ nhất trong bộ"))
+        self.item_code.editTextChanged.connect(self._item_code_changed)
+        row.addWidget(self.item_code)
         row.addStretch(1)
         v.addLayout(row)
 
@@ -1065,6 +1093,10 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.show_totals()
         self._material_changed()
 
+    def _item_code_changed(self, text: str):
+        self.asm.item_code = text.strip()
+        self._material_changed()
+
     def _date_changed(self, attr: str):
         check, edit = self.dates[attr]
         edit.setEnabled(check.isChecked())
@@ -1149,6 +1181,7 @@ class AssemblyEditor(QtWidgets.QWidget):
     def refresh(self):
         self.size_lb.setText(size_text(self.asm))
         self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=total_mass_text(self.asm.only_shown().parts) or "—"))
+        self.item_code.show_auto(project_code(self.asm.only_shown().parts) or self.view.name)
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))

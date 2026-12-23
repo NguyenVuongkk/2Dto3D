@@ -154,6 +154,7 @@ class Assembly:
     sets: int = 1                                             # số bộ jig cần sản xuất
     ordered: str = ""                                         # ngày khách đặt đơn 'YYYY-MM-DD', '' = chưa điền
     delivery: str = ""                                        # ngày giao hàng, cùng dạng
+    item_code: str = ""                                       # mã hạng mục tự ghi cho tiêu đề PDF, '' = tự lấy
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
 
@@ -620,7 +621,7 @@ def _part_keys(asm: Assembly):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, mã hạng mục, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
@@ -642,6 +643,8 @@ def save_positions(asm: Assembly):
         data["_sort"] = [*asm.sort, 3]           # 3: bảng không còn cột Vị trí / Cấp / Khe
     if asm.sets != 1:
         data["_sets"] = asm.sets
+    if asm.item_code:
+        data["_item"] = asm.item_code
     if asm.ordered or asm.delivery:
         data["_order"] = {"ordered": asm.ordered, "delivery": asm.delivery}
     if asm.extra:
@@ -676,6 +679,10 @@ def load_positions(asm: Assembly):
                 col = col - 3 if col >= 7 else None
             asm.sort = None if col is None else (col, bool(down))
         asm.sets = max(1, int(data.get("_sets", 1)))
+        code = str(data.get("_item", ""))
+        # file chung (ghi lúc bản vẽ còn 1 bộ): chỉ bộ có linh kiện mang mã đó mới giữ, bộ khác vẫn tự lấy mã của nó
+        if not shared or any(code.casefold() in p.block.casefold() for p in asm.parts):
+            asm.item_code = code
         dates = data.get("_order", {})
         for attr in ("ordered", "delivery"):
             value = str(dates.get(attr, ""))

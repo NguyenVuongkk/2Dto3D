@@ -223,6 +223,8 @@ def vi() -> list[tuple[str, str]]:
             "bảng thông số (mã, tên, dài × rộng × cao, vật liệu, SL, khối lượng). Xuất STEP lắp ráp thì tự xuất luôn PDF.",
             "Xuất BOM Excel: file .xlsx chỉ gồm linh kiện gia công (Mã linh kiện, Vật liệu, Số lượng).",
             "Lưu trạng thái (Ctrl+S): chép mọi thông số đã điền vào `<tên DXF>.trangthai.json`; lần sau mở được hỏi có khôi phục không.",
+            "Mã hạng mục trên PDF: chọn mã KTD trong danh sách hoặc gõ mã khác để in ở tiêu đề PDF. Để trống thì tự lấy mã KTD "
+            "có nhiều mã bản vẽ nhất trong bộ.",
             "Thông tin đơn hàng: ngày đặt, ngày giao (in ở đầu PDF).",
         ])))
 
@@ -457,6 +459,7 @@ def zh() -> list[tuple[str, str]]:
             "导出装配 STEP 时会自动同时导出 PDF。",
             "导出 BOM Excel：.xlsx 文件，仅含加工件（零件编号、材料、数量）。",
             "保存状态（Ctrl+S）：把已填写的全部参数保存到 `<DXF 名>.trangthai.json`；下次打开时询问是否恢复。",
+            "PDF 上的项目编号：从列表选择 KTD 编号或输入其他编号，打印在 PDF 标题中。留空则自动取本套中图号最多的 KTD 编号。",
             "订单信息：下单日期、交货日期（打印在 PDF 页头）。",
         ])))
 

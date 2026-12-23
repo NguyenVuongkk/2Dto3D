@@ -343,9 +343,9 @@ def total_mass_text(parts) -> str:
     return "≥ " + text if text and any(not p.material for p in parts) else text
 
 
-def project_code(parts) -> str:
-    """Mã hạng mục 'KTDxxxxxx' có nhiều mã bản vẽ nhất trong bộ (linh kiện dùng chung lấy từ hạng mục khác
-    không lấn át); bằng nhau thì theo tấm BASE, rồi theo số chi tiết. Không có mã KTD nào thì ''."""
+def project_codes(parts) -> list[str]:
+    """Các mã hạng mục 'KTDxxxxxx' có trong bộ, mã có nhiều mã bản vẽ nhất đứng đầu (linh kiện dùng chung lấy từ
+    hạng mục khác không lấn át); bằng nhau thì theo tấm BASE, rồi theo số chi tiết."""
     codes: dict[str, set] = {}
     count: dict[str, int] = {}
     base = set()
@@ -359,7 +359,12 @@ def project_code(parts) -> str:
         count[key] = count.get(key, 0) + 1
         if p.bn.pos == "BASE":
             base.add(key)
-    return max(codes, key=lambda k: (len(codes[k]), k in base, count[k]), default="")
+    return sorted(codes, key=lambda k: (len(codes[k]), k in base, count[k]), reverse=True)
+
+
+def project_code(parts) -> str:
+    """Mã hạng mục tự lấy khi người dùng không ghi (Assembly.item_code). Không có mã KTD nào thì ''."""
+    return next(iter(project_codes(parts)), "")
 
 
 def material_share(parts) -> str:
@@ -379,7 +384,7 @@ def material_share(parts) -> str:
 
 def heading_text(asm: Assembly, title: str) -> tuple[str, list[str]]:
     """(tiêu đề trang, các mục của dòng thông tin chung)."""
-    code = project_code(asm.parts)
+    code = asm.item_code or project_code(asm.parts)
     head = tr("BẢN VẼ LẮP GHÉP VÀ BOM HẠNG MỤC {code}", code=code or title)
     x, y, z = (f"{round(v, 2):g}" for v in asm.size)
     kg = f"{sum(p.mass_g for p in asm.parts) / 1000:.3f} kg"

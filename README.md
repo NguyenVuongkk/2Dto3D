@@ -220,7 +220,7 @@ phóng bằng chuột) với:
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
-  VÀ BOM HẠNG MỤC KTDxxxxxx** (số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
+  VÀ BOM HẠNG MỤC KTDxxxxxx** (mã ghi ở ô **Mã hạng mục trên PDF**, để trống thì lấy số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
@@ -228,6 +228,10 @@ phóng bằng chuột) với:
   càng nhỏ. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. Bấm **Xuất STEP** mà có xuất bộ lắp ghép thì
   phần mềm **tự xuất luôn PDF lắp ráp** `<tên>_lapghep.pdf` vào cùng thư mục với file STEP (đúng mức tách đang chọn),
   không cần bấm nút PDF riêng;
+- **Mã hạng mục trên PDF** (tab Lắp ghép, cạnh số bộ jig): chọn mã KTD có trong bộ hoặc gõ mã bất kỳ để in ở tiêu đề
+  PDF – dùng khi linh kiện của hạng mục khác nhiều mã hơn làm mã tự lấy bị sai. Để trống (bấm ✕ trong ô) thì tự lấy như
+  trên, mã đang được lấy hiện chữ mờ trong ô. Nhớ trong `<tên DXF>.lapghep.json`, bản vẽ nhiều bộ thì mỗi bộ ghi riêng.
+  Mã hạng mục trong khung bản vẽ từng linh kiện không đổi theo ô này;
 - **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
   (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
   sớm hơn ngày đặt thì có cảnh báo;

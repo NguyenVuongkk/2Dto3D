@@ -125,6 +125,9 @@ QToolButton[primary="true"]:disabled {{
     border-color: {BORDER};
     color: {TEXT_DISABLED};
 }}
+QLineEdit QToolButton {{     /* nút ✕ xoá nhanh trong ô nhập: theo cỡ mặc định, cao như nút thường thì bị lệch xuống */
+    min-height: 0;
+}}
 
 /* ==== nút bấm ==== */
 QPushButton {{

@@ -61,6 +61,27 @@ def test_settings_are_stored_per_set(tmp_path):
     assert [build_assembly(use_set(base, sets, k)).sets for k in range(2)] == [3, 7]
 
 
+def test_item_code_typed_before_second_frame_stays_with_its_set(tmp_path):
+    """Mã hạng mục tự ghi lúc bản vẽ còn 1 khung: thêm khung nữa thì chỉ bộ có linh kiện mang mã đó giữ lại."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    for k, code in enumerate(("KTD000111", "KTD000222")):
+        _rect(msp, "lapghep", 600 * k, 0, 500, 300)
+        msp.add_text(f"BO{k + 1}", height=10).set_placement((600 * k + 200, -30))
+        _rect(doc.blocks.new(f"{code}-01_BASE"), "PHOI 5", 0, 0, 200, 100)
+        msp.add_blockref(f"{code}-01_BASE", (600 * k + 50, 50))
+    path = tmp_path / "hai.dxf"
+    doc.saveas(path)
+    (tmp_path / "hai.lapghep.json").write_text('{"_item": "KTD000111"}', encoding="utf-8")
+    base = JigModel(str(path))
+    sets = asm_sets(base)
+    first, second = (build_assembly(use_set(base, sets, k)) for k in range(2))
+    assert (first.item_code, second.item_code) == ("KTD000111", "")
+    second.item_code = "KTD000333"                               # mỗi bộ ghi riêng, mã nào cũng được
+    save_positions(second)
+    assert [build_assembly(use_set(base, sets, k)).item_code for k in range(2)] == ["KTD000111", "KTD000333"]
+
+
 def test_front_view_of_one_set_does_not_disturb_other(tmp_path):
     base = _two(tmp_path, ("TRAI", "PHAI"))
     views = tmp_path / "hc.dxf"

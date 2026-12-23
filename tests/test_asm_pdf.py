@@ -142,7 +142,7 @@ def test_order_dates_saved_and_printed(tmp_path):
 def test_heading_project_code_and_materials():
     """Mã hạng mục theo số KTD nhiều mã bản vẽ nhất; 2 vật liệu nặng nhất, phần còn lại = 100 - phần đầu."""
     from types import SimpleNamespace as NS
-    from jig2d3d.ui.asm_pdf import material_share, project_code
+    from jig2d3d.ui.asm_pdf import material_share, project_code, project_codes
 
     def part(code, material="Nhôm", g=100.0, pos="TREN"):
         return NS(named=NS(code=code), bn=NS(pos=pos), block=code, material=material, mass_g=g)
@@ -150,10 +150,55 @@ def test_heading_project_code_and_materials():
     parts = [part("KTD002122-01", "Nhôm", 700, "BASE"), part("KTD002122-02", "SUS304", 200),
              *(part("KTD000999-07", "POM", 50) for _ in range(5)), part("CHOT3X15", "", 0)]
     assert project_code(parts) == "KTD002122"          # linh kiện dùng chung nhiều chiếc không lấn át
+    assert project_codes(parts) == ["KTD002122", "KTD000999"]
     text = material_share(parts)
     assert "(61%)" in text and "(39%)" in text          # 700 / 1150; POM 250 đứng thứ 2
     assert text.index("(61%)") < text.index("(39%)")
     assert project_code([part("CHOT3X15")]) == "" and material_share([part("A", "", 0)]) == "—"
+
+
+def test_item_code_chosen_by_user(tmp_path):
+    """Linh kiện của hạng mục khác có nhiều mã hơn thì mã tự lấy bị sai: chọn / gõ mã trên bảng lắp ghép, PDF ghi
+    đúng mã đó và nhớ theo file DXF; để trống thì tự lấy như cũ."""
+    from PySide6 import QtCore
+    from jig2d3d.core.assembly import build_assembly, positions_path
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView
+    from jig2d3d.ui.asm_pdf import heading_text
+    _device()
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0), (900, 0), (900, 400), (0, 400)], close=True, dxfattribs={"layer": "lapghep"})
+    for i, nm in enumerate(("KTD002122-01_BASE", "KTD000999-05_Tren1_0", "KTD000999-06_Tren1_0")):
+        w = 40 if i else 300
+        b = doc.blocks.new(nm)
+        b.add_lwpolyline([(0, 0), (w, 0), (w, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+        msp.add_blockref(nm, (10 + 60 * i, 10))
+    path = tmp_path / "hm.dxf"
+    doc.saveas(path)
+
+    def printed(a):
+        return heading_text(a.only_shown(), "hm")[0].split("HẠNG MỤC ")[1]
+
+    asm = build_assembly(JigModel(str(path)))
+    view = AssemblyView(asm, "hm")
+    ed = AssemblyEditor(asm, view)
+    box = ed.item_code
+    assert printed(asm) == "KTD000999" and box.currentText() == ""
+    assert box.lineEdit().placeholderText() == "Tự động: KTD000999"
+    box.setCurrentIndex(box.findText("KTD002122"))                      # chọn trong danh sách
+    assert printed(asm) == "KTD002122"
+    again = build_assembly(JigModel(str(path)))
+    assert again.item_code == "KTD002122" and printed(again) == "KTD002122"
+    box.setEditText(" KTD009999 ")                                      # gõ mã không có trong bộ
+    assert printed(asm) == "KTD009999"
+    box.clearEditText()
+    assert printed(asm) == "KTD000999" and not os.path.exists(positions_path(asm))
+    for row in range(ed.table.rowCount()):                              # bỏ tích linh kiện: mã tự lấy đổi theo
+        if "KTD000999" in ed.table.item(row, 0).text():
+            ed.table.item(row, 0).setCheckState(QtCore.Qt.Unchecked)
+    assert printed(asm) == "KTD002122" and box.lineEdit().placeholderText() == "Tự động: KTD002122"
+    view.close_plotter()
 
 
 def test_label_shows_code_and_name(monkeypatch):

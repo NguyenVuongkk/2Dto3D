@@ -325,6 +325,9 @@ ZH = {
     "Khối lượng riêng của '{n}' phải là số lớn hơn 0.": "“{n}”的密度必须是大于 0 的数字。",
     "SL tổng": "总数量", "SL/bộ": "每套数量", "Trọng lượng/bộ": "每套重量", "Tổng số lượng": "总数量",
     "Số bộ jig cần sản xuất:": "治具生产套数：", "Số bộ sản xuất: {n}": "生产套数：{n}", "Nội dung QR: {q}": "二维码内容：{q}",
+    "Mã hạng mục trên PDF:": "PDF 上的项目编号：", "Tự động: {code}": "自动：{code}",
+    "Mã in ở tiêu đề bản vẽ PDF: chọn trong danh sách hoặc gõ mã khác. Để trống thì tự lấy mã KTD có nhiều mã bản vẽ nhất trong bộ":
+        "打印在 PDF 图纸标题中的编号：可从列表选择或输入其他编号。留空则自动取本套中图号最多的 KTD 编号",
     "Ngày khách đặt đơn:": "客户下单日期：", "Ngày giao hàng:": "交货日期：",
     "Ngày khách đặt đơn: {d}": "客户下单日期：{d}", "Ngày giao hàng: {d}": "交货日期：{d}",
     "Tích để điền ngày; ngày đã điền được in ở đầu bản vẽ PDF": "勾选后填写日期；已填日期会打印在 PDF 图纸顶部",
