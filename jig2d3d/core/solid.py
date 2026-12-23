@@ -151,7 +151,7 @@ def _prism(geom, z0, z1, coarse: float = 0.0, circles=(), grid=None) -> Manifold
     return Manifold.extrude(cs, z1 - z0).translate((0, 0, z0))
 
 
-def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float, circles=()):
+def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float, circles=(), tol: float = 0.02):
     c = rule.chamfer or 0
     if c <= 0:
         return []
@@ -168,78 +168,151 @@ def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float,
     d = EPS
     # tam giác cắt (n, z): ngoài mép, phía trên mặt -> vát 45°
     prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
-    if circles and (swept := _mitred_sweep(pts, normals, circles, prof)) is not None:
-        return swept
+    return _chamfer_sweep(pts, normals, circles, prof, tol)
+
+
+def _seg_circles(pts, circles):
+    """Đường tròn gốc (tâm x, tâm y, bán kính) chứa từng đoạn của đường vát; None nếu là đoạn thẳng."""
+    c = np.asarray(circles, float).reshape(-1, 3)
     out = []
-    for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
-        if n is None:
-            continue
-        cloud = [(*(p + n * s), z) for p in (a, b) for s, z in prof]
-        out.append(Manifold.hull_points(np.array(cloud)))
-    # lấp khe hình nêm giữa 2 đoạn liền nhau (cung tròn chia đoạn, C lớn so với bán kính
-    # thì khe lớn, để lại các nêm vật liệu chưa vát): quạt pháp tuyến quanh đỉnh chung
-    closed = len(pts) > 2 and np.allclose(pts[0], pts[-1])
-    nseg = len(normals)
-    for i in range(nseg if closed else nseg - 1):
-        n1, n2 = normals[i], normals[(i + 1) % nseg]
-        if n1 is None or n2 is None:
-            continue
-        ang = np.arctan2(n1[0] * n2[1] - n1[1] * n2[0], float(n1 @ n2))
-        if abs(ang) < 1e-6:
-            continue
-        p = pts[i + 1]
-        k = max(1, int(np.ceil(abs(ang) / np.radians(10))))
-        cloud = []
-        for t in np.linspace(0, ang, k + 1):
-            c_, s_ = np.cos(t), np.sin(t)
-            nn = np.array([c_ * n1[0] - s_ * n1[1], s_ * n1[0] + c_ * n1[1]])
-            cloud += [(*(p + nn * s), z) for s, z in prof]
-        out.append(Manifold.hull_points(np.array(cloud)))
+    for a, b in zip(pts[:-1], pts[1:]):
+        dev = np.maximum(np.abs(np.hypot(*(a - c[:, :2]).T) - c[:, 2]), np.abs(np.hypot(*(b - c[:, :2]).T) - c[:, 2]))
+        ok = (dev < 4e-3) & (np.linalg.norm(b - a) < 2 * c[:, 2] * np.sin(np.radians(20)))
+        out.append(c[int(np.where(ok, dev, np.inf).argmin())] if ok.any() else None)
     return out
 
 
-def _mitred_sweep(pts, normals, circles, prof):
-    """Dải vát liền mạch: 2 đoạn kề nhau dùng chung đúng 1 tiết diện ở đỉnh, nên không có nêm chồng / khe vụn.
-    Trên cung, tiết diện đặt theo phương bán kính -> mọi đỉnh nằm đúng trên mặt côn (dùng khi xuất STEP).
-    Trả None nếu có góc quá nhọn (dùng cách quạt pháp tuyến)."""
+def _chamfer_sweep(pts, normals, circles, prof, tol):
+    """Dải vát liền mạch: 2 đoạn kề nhau dùng chung đúng 1 tiết diện ở đỉnh, nên không có nêm chồng / khe vụn
+    (khe vụn hiện thành nan quạt trên mặt vát của cung).
+
+    - Trên cung: tiết diện theo phương bán kính -> mọi đỉnh nằm đúng trên mặt côn. Cung lồi có bán kính nhỏ
+      hơn C thì mặt côn dừng ở đỉnh nón (tâm cung), phần sau tâm do 2 cạnh kề cắt.
+    - Góc gãy, vật liệu ở phía trong góc: vát 2 cạnh gặp nhau trên phân giác.
+    - Góc gãy, vật liệu ở phía ngoài góc: quạt hình nón quanh đỉnh (dao xoay quanh đỉnh)."""
+    keep = np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > 1e-9]
+    normals = [n for n, k in zip(normals, keep[1:]) if k]
+    pts = pts[keep]
     n = len(normals)
-    closed = len(pts) > 2 and np.allclose(pts[0], pts[-1])
-    nv = n if closed else n + 1
+    closed = n > 2 and np.allclose(pts[0], pts[-1])
+    (back, ztop), (reach, _), (_, zlow) = prof              # tiết diện tam giác, xem _chamfer_solids
+    arcs = _seg_circles(pts, circles)
 
-    c = np.asarray(circles, float).reshape(-1, 3)
+    # pháp tuyến thật ở 2 đầu mỗi đoạn (cung: phương bán kính), và giới hạn tới tâm nếu là cung lồi
+    ends, limit = [], [None] * n
+    for i, nr in enumerate(normals):
+        if nr is None:
+            ends.append(None)
+        elif arcs[i] is None:
+            ends.append([nr, nr])
+        else:
+            c, r = arcs[i][:2], arcs[i][2]
+            v = [(p - c) / np.linalg.norm(p - c) for p in (pts[i], pts[i + 1])]
+            inward = v[0] @ nr < 0                          # vật liệu nằm về phía tâm
+            ends.append([-x for x in v] if inward else v)
+            if inward and r < reach:
+                limit[i] = r
 
-    def radial(p, around):
-        """Phương bán kính tại đỉnh p của cung chứa 1 trong các đoạn kề, cùng phía với pháp tuyến đoạn."""
-        for i in around:
-            a, b = pts[i], pts[i + 1]
-            on = ((np.abs(np.hypot(*(a - c[:, :2]).T) - c[:, 2]) < 4e-3)
-                  & (np.abs(np.hypot(*(b - c[:, :2]).T) - c[:, 2]) < 4e-3)
-                  & (np.linalg.norm(b - a) < 2 * c[:, 2] * np.sin(np.radians(20))))
-            if on.any():
-                j = int(on.argmax())
-                v = (p - c[j, :2]) / c[j, 2]
-                return v if v @ normals[i] > 0 else -v
-        return None
+    def after(i):
+        j = i + 1 if i + 1 < n else (0 if closed else None)
+        return j if j is not None and normals[i] is not None and normals[j] is not None else None
 
-    offs = []
-    for v in range(nv):
-        around = [i for i in ((v - 1) % n if closed else v - 1, v) if 0 <= i < n and normals[i] is not None]
-        if not around:
-            offs.append(None)
+    joints = {i: after(i) for i in range(n) if after(i) is not None}
+    smooth = {i for i, j in joints.items() if ends[i][1] @ ends[j][0] > np.cos(np.radians(12))}
+    # chỉ dừng ở tâm khi biên dạng chạy tiếp trơn tru ở cả 2 đầu cung, vì phần sau tâm nhờ cạnh kề cắt
+    before = {j: i for i, j in joints.items()}
+    todo = [i for i in range(n) if limit[i] is not None and not (i in smooth and before.get(i) in smooth)]
+    while todo:
+        i = todo.pop()
+        if limit[i] is None:
             continue
-        m = radial(pts[v], around)
-        if m is None:
-            n1, n2 = normals[around[0]], normals[around[-1]]
+        r, limit[i] = limit[i], None
+        for j in (before.get(i), joints.get(i)):
+            if j is not None and limit[j] is not None and abs(limit[j] - r) < 1e-6:
+                todo.append(j)
+
+    wedges, split = [], set()                               # split: đỉnh để 2 dải vuông góc chồng nhau
+    while True:
+        off = [None if e is None else list(e) for e in ends]
+        wedges.clear()
+        mitred = set()
+        for i, j in joints.items():
+            n1, n2 = ends[i][1], ends[j][0]
             dot = float(n1 @ n2)
-            if dot < -0.5:
-                return None
-            m = (n1 + n2) / (1 + dot) if len(around) == 2 else n1
-        offs.append(m)
-    out = []
+            along = pts[i + 1] - pts[i], pts[j + 1] - pts[j]
+            opening = (n2 - n1) @ (along[0] / np.linalg.norm(along[0]) + along[1] / np.linalg.norm(along[1])) > 0
+            if i not in split and (i in smooth or (not opening and dot > -0.5)):
+                if dot < 1 - 1e-12:
+                    off[i][1] = off[j][0] = (n1 + n2) / (1 + dot)
+                else:
+                    off[j][0] = off[i][1]
+                mitred.add(i)
+            elif opening:
+                wedges.append((pts[i + 1], n1, n2))
+        # 2 tiết diện của 1 đoạn cắt chéo nhau (C lớn hơn chỗ đoạn ngắn cho phép) -> trả về dải vuông góc
+        bad = set()
+        for i in range(n):
+            if off[i] is None or limit[i] is not None:
+                continue
+            d = pts[i + 1] - pts[i]
+            length = np.linalg.norm(d)
+            if length + (off[i][1] - off[i][0]) @ d / length * reach < 1e-6:
+                bad |= {k for k in (i, before.get(i)) if k in mitred}
+        if not bad:
+            break
+        split |= bad
+
+    def slope(d):                                           # cao độ mặt vát tại khoảng cách d từ mép
+        return zlow + (ztop - zlow) * (d - back) / (reach - back)
+
+    def section(p, m):
+        return [(*(p + m * back), ztop), (*(p + m * back), zlow), (*(p + m * reach), ztop)]
+
+    # Mỗi mặt nón là 1 khối duy nhất, có thêm 1 điểm (q) để gối sang 2 dải kề: các khối chỉ chạm mặt
+    # bên nhau (không khít tuyệt đối vì sai số số thực) sẽ sót lại vách mỏng.
+    out, cone = [], []                                      # cone: các đoạn liền nhau của 1 cung dừng ở tâm
+
+    def flush():
+        if not cone:
+            return
+        c, r = arcs[cone[0]][:2], limit[cone[0]]
+        ribs = [(pts[cone[0]], off[cone[0]][0]), *((pts[i + 1], off[i][1]) for i in cone)]
+        feet = [p + m * back for p, m in ribs]
+        mid = sum(m for _, m in ribs)
+        mid = mid / np.linalg.norm(mid)
+        q = c + mid * EPS / 10                                # nhỏ hơn WELD: khi xuất STEP được gộp mất
+        sector = Manifold.hull_points(np.array([(*x, z) for x in (*feet, c, q) for z in (zlow, ztop)]))
+        # nón vật liệu còn lại, nới sang mặt phẳng vát của 2 cạnh kề để phần gối không cắt lẹm
+        w = 10 * EPS
+        rest = [(*x, zlow) for x in feet] + [(*c, slope(r)), (*(c + mid * w), slope(r + w * float(mid @ ribs[0][1])))]
+        for (_, m), foot, way in ((ribs[0], feet[0], feet[0] - feet[1]), (ribs[-1], feet[-1], feet[-1] - feet[-2])):
+            t = way - m * (way @ m)
+            t = t / np.linalg.norm(t) * w
+            rest += [(*(foot + t), zlow), (*(c + t), slope(r))]
+        deep = zlow + np.sign(zlow - ztop)
+        out.append(sector - Manifold.hull_points(np.array(rest + [(x, y, deep) for x, y, _ in rest])))
+        cone.clear()
+
     for i in range(n):
-        if normals[i] is None:
+        if off[i] is None or limit[i] is None:
+            flush()
+            if off[i] is not None:
+                out.append(Manifold.hull_points(np.array(section(pts[i], off[i][0]) + section(pts[i + 1], off[i][1]))))
             continue
-        cloud = [(*(pts[v] + offs[v % nv] * s), z) for v in (i, i + 1) for s, z in prof]
+        # khối quạt chỉ lồi khi cung quét dưới 180°: cung dài hơn thì chia
+        if cone and (not np.allclose(arcs[i], arcs[cone[0]]) or off[cone[0]][0] @ off[i][1] < -0.5):
+            flush()
+        cone.append(i)
+    flush()
+
+    step = min(np.radians(10), 2 * np.pi / _turn_steps(reach, tol))
+    for p, n1, n2 in wedges:
+        ang = np.arctan2(n1[0] * n2[1] - n1[1] * n2[0], float(n1 @ n2))
+        k = max(1, int(np.ceil(abs(ang) / step)))
+        a0 = np.arctan2(n1[1], n1[0])
+        dirs = [n1, *(np.array([np.cos(a0 + ang * t / k), np.sin(a0 + ang * t / k)]) for t in range(1, k)), n2]
+        q = p + dirs[len(dirs) // 2] * back
+        cloud = [(*p, slope(0)), (*p, ztop), (*q, slope(0)), (*q, ztop), *((*(p + m * reach), ztop) for m in dirs)]
         out.append(Manifold.hull_points(np.array(cloud)))
     return out
 
@@ -468,17 +541,19 @@ def _build_solid(model: JigModel, coarse: float):
         plate = plate - Manifold.batch_boolean(cuts, OpType.Add)
 
     chams = []
+    arcs = circles or _circles(model)               # cả khi hiển thị: mặt vát theo cung phải là mặt côn liền
+    tol = max(coarse, 0.02)
     for n, r in model.chamfer_rules():
         for pts in model.open_paths.get(n, []):
-            chams += _chamfer_solids(model, path(pts), r, T, circles)
+            chams += _chamfer_solids(model, path(pts), r, T, arcs, tol)
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
             continue
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
-            chams += _chamfer_solids(model, path(np.array(p.exterior.coords)), rr, T, circles)
-    chams += _tool_sweeps(model, T, max(coarse, 0.02), grid)
+            chams += _chamfer_solids(model, path(np.array(p.exterior.coords)), rr, T, arcs, tol)
+    chams += _tool_sweeps(model, T, tol, grid)
     if chams:
         plate = plate - Manifold.batch_boolean(chams, OpType.Add)
 

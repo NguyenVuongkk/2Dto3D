@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import ezdxf
@@ -6,7 +7,7 @@ import pytest
 
 from jig2d3d.core.model import JigModel
 from jig2d3d.core.rules import parse_layer
-from jig2d3d.core.solid import build_solid
+from jig2d3d.core.solid import build_solid, mesh_volume
 
 
 @pytest.mark.parametrize("name,kind,depth,start", [
@@ -1100,3 +1101,84 @@ def test_thickness_with_t_suffix_means_phoi():
     assert parse_layer("PHOI 5").depth == 5
     # số không liền chữ T thì không phải phôi
     assert parse_layer("5").kind == "IGNORE" and parse_layer("5 T").kind == "IGNORE" and parse_layer("5TX").kind == "IGNORE"
+
+
+def _slanted_errors(verts, tris):
+    """Diện tích mặt nghiêng không đúng 45°."""
+    p = verts[tris]
+    nrm = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    ln = np.linalg.norm(nrm, axis=1)
+    nz = np.abs(nrm[:, 2]) / np.maximum(ln, 1e-12)
+    wrong = (nz > 0.02) & (nz < 0.98) & (np.abs(nz - math.sqrt(0.5)) > 0.02)
+    return float(ln[wrong].sum() / 2)
+
+
+def _fan_part(k8=math.tan(math.pi / 8)):
+    """Khối chữ L như bản vẽ thật: cung lõm R5 nối 2 cạnh bằng góc bo nhỏ R1 (nhỏ hơn cỡ vát C5)."""
+    d = math.sqrt(35)                                       # tâm góc bo cách góc trong 1 đoạn d dọc theo cạnh
+    k = 5 / 6
+    j1, j2 = (12 - d * k, 12 + k), (12 + k, 12 - d * k)
+    big = (math.atan2(j1[1] - 12, j1[0] - 12) - math.atan2(j2[1] - 12, j2[0] - 12)) / 4
+    small = (math.atan2(j1[1] - 13, j1[0] - 12 + d) + math.pi / 2) / 4
+    inner = [(1, 12, 0), (12 - d, 12, math.tan(small)), (*j1, -math.tan(big)), (*j2, math.tan(small)),
+             (12, 12 - d, 0), (12, 1, 0)]
+    outer = [*inner[:-1], (12, 1, k8), (13, 0, 0), (29, 0, k8), (30, 1, 0), (30, 29, k8), (29, 30, 0),
+             (1, 30, k8), (0, 29, 0), (0, 13, k8)]
+    return outer, inner
+
+
+_ROUND_SQ = [(2, 0, 0), (38, 0, math.tan(math.pi / 8)), (40, 2, 0), (40, 38, math.tan(math.pi / 8)), (38, 40, 0),
+             (2, 40, math.tan(math.pi / 8)), (0, 38, 0), (0, 2, math.tan(math.pi / 8))]
+_NOTCH = [(0, 0, 0), (40, 0, 0), (40, 40, 0), (20, 40, 0), (20, 20, 0), (0, 20, 0)]
+_SHORT = [(0, 0, 0), (40, 0, 0), (40, 38, 0), (38, 40, 0), (0, 40, 0)]
+_PIN = [(20, 0, 1), (26, 0, 1)]
+_KINK = [(0, 0, 0), (40, 0, 0), (40, 40, 0), (28, 40, -0.6), (12, 40, 0), (0, 40, 0)]
+
+
+@pytest.mark.parametrize("coarse", [0.0, 0.05])
+@pytest.mark.parametrize("shape,max_len", [
+    ("fan", 12.6), (_ROUND_SQ, 20.8), (_NOTCH, 43.3), (_SHORT, 36.0), (_PIN, 0), (_KINK, 38.2)],
+    ids=["cung_lom_bo_nho", "vuong_bo", "goc_trong", "canh_ngan", "chot_tron", "cung_gay"])
+def test_big_chamfer_is_one_clean_surface(tmp_path, shape, max_len, coarse):
+    """Vát C lớn: mặt vát liền, không vỡ thành nan quạt (vách mỏng giữa các đoạn cung), đúng thể tích."""
+    from shapely.geometry import LineString, Point
+    plate, vat = _fan_part() if shape == "fan" else (shape, shape)
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    msp.add_lwpolyline(plate, format="xyb", close=True, dxfattribs={"layer": "PHOI 10"})
+    msp.add_lwpolyline(vat, format="xyb", close=vat is plate, dxfattribs={"layer": "vat C5"})
+    path = tmp_path / "vat.dxf"
+    doc.saveas(path)
+    m = JigModel(str(path))
+    verts, tris, _ = build_solid(m, coarse)
+
+    # chuẩn: ở độ sâu t, dao lấy đi mọi điểm cách nét vát dưới C - t
+    line = LineString(m.open_paths["vat C5"][0])
+    steps = 200
+    want = m.plate.area * 10 - sum(
+        m.plate.intersection(line.buffer(5 * (i + 0.5) / steps, quad_segs=32, cap_style="flat")).area
+        for i in range(steps)) * 5 / steps
+    assert mesh_volume(verts, tris) == pytest.approx(want, rel=0.02 if coarse else 5e-4)
+    assert _slanted_errors(verts, tris) < 0.01
+
+    # cạnh gãy giữa 2 mặt nghiêng: tổng dài không vượt quá các đường giao thật (nan quạt làm dài thêm nhiều)
+    p = verts[tris]
+    nrm = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    ln = np.linalg.norm(nrm, axis=1)
+    nrm /= np.maximum(ln, 1e-12)[:, None]
+    owner = {}
+    sharp = 0.0
+    for i, (a, b, c) in enumerate(tris.tolist()):
+        for a_b in ((a, b), (b, c), (c, a)):
+            j = owner.pop(a_b[::-1], None)
+            if j is None:
+                owner[a_b] = i
+            elif (0.02 < abs(nrm[i, 2]) < 0.98 and 0.02 < abs(nrm[j, 2]) < 0.98 and nrm[i] @ nrm[j] < math.cos(0.7)):
+                sharp += np.linalg.norm(verts[a_b[0]] - verts[a_b[1]])
+    assert sharp <= max_len * 1.05
+    # không có vách đứng nào nhô lên trong vùng đã vát
+    wall = np.abs(nrm[:, 2]) < 0.02
+    inside = m.plate.buffer(-0.05)
+    x0, y0 = m.plate.bounds[:2]
+    if vat is plate:
+        assert not any(inside.contains(Point(q[:, 0].mean() + x0, q[:, 1].mean() + y0)) for q in p[wall])
