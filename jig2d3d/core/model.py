@@ -25,6 +25,7 @@ from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_gerber_layer, par
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
+NEAR_EDGE = 1.0     # nét layer VAT được vẽ lệch ra ngoài mép tối đa (mm), để mũi dao tù không chạm đáy vát
 ENGRAVE_DEPTH = 0.1     # laser khắc chìm vào mặt phôi (mm)
 ENGRAVE_WIDTH = 0.15    # bề rộng rãnh khắc của nét vẽ đơn trên layer LASER (mm)
 CURVE_TYPES = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
@@ -566,8 +567,16 @@ class JigModel:
             # nét kín bao trùm cả phôi (vẽ to hơn phôi) -> vẫn xét: phay toàn bộ bên trong nét
             return bool(s.closed and len(s.pts) > 2 and make_valid(Polygon(s.pts)).contains(self.plate))
 
+        edge_zone = self.plate.buffer(NEAR_EDGE + 0.01)
+        other = [p for p, _, _ in cands[1:]]
+
+        def near_plate(s: Shape):
+            """Nét vát: nhận cả nét nằm hẳn ngoài phôi nhưng lệch mép không quá NEAR_EDGE."""
+            return inside(s) or (len(s.pts) > 1 and LineString(s.pts).intersects(edge_zone))
+
         for n, info in self.layers.items():
-            info.count = sum(1 for s in self.shapes.get(n, []) if inside(s))
+            test = near_plate if self.rule(n).kind == "VAT" else inside
+            info.count = sum(1 for s in self.shapes.get(n, []) if test(s))
 
         # --- vùng gia công
         for n in self.layers_of(*CLOSED_KINDS):
@@ -588,7 +597,17 @@ class JigModel:
             if reg is not None and not reg.is_empty:
                 self.regions[n] = reg
         for n in {*self.layers_of("VAT", "LASER"), *(n for n, _ in self.chamfer_rules())}:
-            self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if inside(s)]
+            test = near_plate if self.rule(n).kind == "VAT" else inside
+            self.open_paths[n] = [s.pts for s in self.shapes.get(n, []) if test(s)]
+        for n in self.layers_of("VAT"):          # lệch quá mức cho phép: báo để khỏi sót vát
+            for s in self.shapes.get(n, []):
+                if len(s.pts) < 2 or near_plate(s):
+                    continue
+                line = LineString(s.pts)
+                gap = line.distance(self.plate)
+                if gap <= 5 * NEAR_EDGE and all(line.distance(p) > gap for p in other):
+                    add(Issue("warning", f"Layer '{n}': nét vát lệch ra ngoài mép phôi {fmt(gap)} mm, quá "
+                                         f"{fmt(NEAR_EDGE)} mm -> bỏ qua khi dựng 3D.", n, tuple(s.pts[0]), [s.pts]))
         self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
         for n in self.layers_of("VTOOL"):
             self.tool_paths[n] = [(s.pts, s.segs) for s in self.shapes.get(n, []) if inside(s)]
@@ -877,7 +896,7 @@ class JigModel:
                 if r.chamfer:
                     out += [(n, LayerRule("VAT", chamfer=r.chamfer, side=sd)) for sd in ("F", "B") if sd in r.side]
             elif r.kind == "VAT":
-                out.append((n, r))
+                out.append((n, replace(r, near=NEAR_EDGE)))
             elif r.chamfer and r.kind == "THR":
                 out.append((n, LayerRule("VAT", chamfer=r.chamfer, offset=r.offset, side=r.side, fixed_offset=True)))
             elif r.chamfer:
@@ -1213,8 +1232,40 @@ class JigModel:
         return [i for i in self.issues if i.level == "error"]
 
 
+def near_edge(model: JigModel, a, b, rule: LayerRule):
+    """Đoạn a-b của nét vát vẽ lệch ra ngoài mép (2 bên nét đều là khoảng trống): tìm mép gần nhất theo phương
+    vuông góc. Trả về (khoảng lệch, pháp tuyến về phía vật liệu, độ sâu mép); None nếu không có mép nào trong
+    phạm vi cho phép, hoặc 2 bên có 2 mép cách đều (không biết vát bên nào)."""
+    reach = min(rule.near, (rule.chamfer or 0) - 0.01)       # lệch từ C trở lên: dao không chạm mép
+    d = b - a
+    L = np.linalg.norm(d)
+    if reach <= 0 or L < 1e-9:
+        return None
+    m = (a + b) / 2
+    found = []
+    for nrm in (np.array([-d[1], d[0]]) / L, np.array([d[1], -d[0]]) / L):
+        deep = model.depth_at(*(m + nrm * 0.001), rule.side)
+        lo = 0.0
+        for hi in [*np.arange(0.1, reach, 0.1), reach + 0.001]:
+            if model.depth_at(*(m + nrm * hi), rule.side) < deep - 1e-6:
+                for _ in range(8):
+                    mid = (lo + hi) / 2
+                    if model.depth_at(*(m + nrm * mid), rule.side) < deep - 1e-6:
+                        hi = mid
+                    else:
+                        lo = mid
+                found.append((float(hi), nrm, model.depth_at(*(m + nrm * (hi + 0.001)), rule.side)))
+                break
+            lo = hi
+    found.sort(key=lambda f: f[0])
+    if not found or (len(found) == 2 and found[1][0] - found[0][0] < 0.02):
+        return None
+    return found[0]
+
+
 def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
-    """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None)."""
+    """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None).
+    Quy tắc có `near` (layer VAT) thì nhận cả đoạn vẽ lệch ra ngoài mép."""
     side = rule.side
     eps = 0.05
     # 'THR vat': mép ghi lệch mép thật vẫn vát, miễn nón vát (offset .. offset + C) còn chạm vật liệu
@@ -1238,14 +1289,31 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
             normals.append(-nrm)
             ok += 1
         else:
-            normals.append(None)
+            hit = near_edge(model, a, b, rule) if rule.near and min(dl, dr) > lim else None
+            if hit is not None and hit[2] <= lim:
+                normals.append(hit[1])
+                ok += 1
+            else:
+                normals.append(None)
     return normals if ok else None
 
 
 def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | None:
     """Quy tắc vát áp cho 1 nét. Tên layer không ghi độ sâu mép (vd 'VAT C2.8 BOT') mà nét nằm
     trong hốc cùng mặt (mép thấp hơn mặt phôi) -> tự lấy độ sâu mép từ phía vật liệu.
-    Trả về None nếu nét không nằm trên mép phay nào."""
+    Nét nằm đúng trên mép được ưu tiên; không có mới xét nét vẽ lệch ra ngoài mép (`rule.near`).
+    Trả về None nếu nét không thuộc mép phay nào."""
+    if rule.near:
+        exact = path_rule(model, pts, replace(rule, near=0.0))
+        if exact is not None:
+            return replace(exact, near=rule.near)
+        hits = [near_edge(model, a, b, rule) for a, b in zip(pts[:-1], pts[1:])]
+        depths = [round(h[2], 4) for h in hits if h is not None]
+        if not depths:
+            return None
+        if not rule.offset:
+            rule = replace(rule, offset=max(set(depths), key=lambda k: (depths.count(k), -k)), notes=[])
+        return rule if chamfer_sides(model, pts, rule) is not None else None
     if chamfer_sides(model, pts, rule) is not None:
         return rule
     if rule.offset or rule.fixed_offset:

@@ -354,7 +354,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 | Phay + vát cùng layer | `B2.0 vat C1.0`, `B0.4 vat C0.3`, `F1.2 VAT C1` | Phay sâu như thường **và** vát 45° cạnh C ở mép phay (mặt F hoặc B theo chữ đầu), không cần vẽ thêm nét vát. Mọi nét kín của layer đều được vát, kể cả đảo | Đường kín |
 | Phay thủng + vát mép lỗ | `THR vat C1`, `THR vat C1 BOT`, `THR vat 1.0+C1`, `THR vat 1.0+C1 BOT` | Số trước `+` là độ sâu mép lỗ tính từ mặt được vát; không ghi = 0 (phần mềm **không** tự lấy đáy hốc). Ghi lệch mép thật thì có cảnh báo (vát chém vào khối phía trên, vát không trọn cạnh, hoặc không chạm tới). Mọi lỗ trong layer đều được vát | Đường kín |
 | Phay thủng | `THR` hoặc `THONG` | Thủng hết chiều dày | Đường kín |
-| Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay (hở hoặc kín) |
+| Vát cạnh mặt trước | `VAT C1` | Vát 45° cạnh C1 tại mép phay ở mặt phôi | Trùng mép phay, hoặc lệch ra ngoài ≤ 1 mm (hở hoặc kín) |
 | | `VAT 0.5+C1` | Mép vát nằm sâu 0.5 (vd vát mép lỗ trong bậc 0.5) | |
 | Vát cạnh mặt sau | `VAT C1 BOT` hoặc `BOT VAT C1` | Như trên, ở mặt sau | |
 | Dao vát 60° / 90° / 120° | `VAT V60 sau 5`, `VAT V90 sau 5`, `BOT VAT V120 sau 5` | Vẽ **đường tâm dao**, `sau` là độ sâu mũi dao. Cỡ `C` chỉ dùng cho dao 90°: ghi `VAT V60 C1` thì vẫn vát 45° và có cảnh báo | Đường tâm dao |
@@ -370,7 +370,7 @@ hoặc đổi tên layer theo quy ước dưới đây.
 Lưu ý khi đặt tên vát:
 - Số trước `+C` là **độ sâu của mép vát** (= độ sâu bậc/hốc nơi có mép), không phải độ sâu lỗ.
 - Không ghi số trước `+C` mà nét vát nằm trong hốc cùng mặt → phần mềm tự lấy đáy hốc làm mép vát.
-- Nét vát phải trùng khít mép phay, nếu không sẽ có cảnh báo "nét vát không nằm trên mép phay nào".
+- Nét vát (layer `VAT C…`) vẽ trùng mép phay, hoặc **lệch ra ngoài mép (về phía khoảng trống) tối đa 1 mm** để mũi dao tù không để lại phần bằng ở đáy vát. Cỡ C tính từ chính nét vẽ: `vat C5` lệch 0.2 mm thì ở mép còn C4.8. Lệch quá 1 mm, lệch vào phía vật liệu, lệch từ cỡ C trở lên, hoặc nằm chính giữa 2 mép → không vát và có cảnh báo. Vát ghi chung tên layer phay / phôi / `THR` / `DAO` vẫn theo đúng biên dạng của layer đó.
 - Mỗi cỡ vát / mỗi độ sâu mép khác nhau thì dùng layer riêng.
 - Muốn vát đỉnh đảo đã bị hạ thấp: dùng `VAT <độ sâu>+C…` vẽ trùng biên đảo thay cho `DAO`.
 

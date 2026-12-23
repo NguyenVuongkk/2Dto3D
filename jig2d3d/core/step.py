@@ -4,11 +4,13 @@ from __future__ import annotations
 import logging
 import re
 
+from dataclasses import replace
+
 import numpy as np
 
 from shapely.geometry.polygon import orient
 
-from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, nest_groups, path_rule
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, near_edge, nest_groups, path_rule
 from .rules import LayerRule
 
 TOL_EDGE = 0.02
@@ -244,8 +246,36 @@ def _unify(shape):
     return u.Shape()
 
 
+def _near_gaps(model, pts, rule):
+    """[(khoảng lệch, pháp tuyến) hoặc None] từng đoạn của nét vát vẽ lệch ra ngoài mép; None nếu không đoạn nào lệch."""
+    if not rule.near:
+        return None
+    exact = chamfer_sides(model, pts, replace(rule, near=0.0)) or [None] * (len(pts) - 1)
+    out = [near_edge(model, a, b, rule) if n is None else None for a, b, n in zip(pts[:-1], pts[1:], exact)]
+    out = [h[:2] if h is not None and h[2] <= rule.offset + 1e-6 else None for h in out]
+    return out if any(out) else None
+
+
+def _edge_gap(ps, pts, gaps):
+    """Khoảng lệch đều giữa cạnh (các điểm ps) và nét vát; None nếu cạnh không phải mép ứng với nét."""
+    a, b = pts[:-1], pts[1:]
+    ab = b - a
+    L2 = np.maximum((ab ** 2).sum(1), 1e-18)
+    out = []
+    for p in ps:
+        foot = a + np.clip(((p - a) * ab).sum(1) / L2, 0, 1)[:, None] * ab
+        dist = np.linalg.norm(p - foot, axis=1)
+        d = float(dist.min())
+        if not any(gaps[i] is not None and abs(gaps[i][0] - d) < TOL_EDGE and (p - foot[i]) @ gaps[i][1] > 0.9 * d
+                   for i in np.nonzero(dist < d + 1e-6)[0]):
+            return None
+        out.append(d)
+    return sum(out) / len(out) if max(out) - min(out) < TOL_EDGE else None
+
+
 def _match_edges(o, shape, specs):
-    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule). Trả về ([(ch, edge)], set chỉ số spec đã khớp)."""
+    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule, khoảng lệch). Trả về ([(ch, edge)], set chỉ số spec đã khớp).
+    Nét vẽ lệch ra ngoài mép: khớp với cạnh song song cách nét đúng khoảng lệch, cỡ vát còn C - khoảng lệch."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.TopExp import TopExp_Explorer
     exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
@@ -257,8 +287,14 @@ def _match_edges(o, shape, specs):
         c = BRepAdaptor_Curve(e)
         t0, t1 = c.FirstParameter(), c.LastParameter()
         ps = [c.Value(t0 + (t1 - t0) * t) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
-        for idx, (pts, z0, ch, _) in enumerate(specs):
-            if all(abs(p.Z() - z0) < 1e-3 and _seg_dist(np.array([p.X(), p.Y()]), pts) < TOL_EDGE for p in ps):
+        flat = [np.array([p.X(), p.Y()]) for p in ps]
+        for idx, (pts, z0, ch, _, gaps) in enumerate(specs):
+            if any(abs(p.Z() - z0) >= 1e-3 for p in ps):
+                continue
+            hit = all(_seg_dist(p, pts) < TOL_EDGE for p in flat)
+            if not hit and gaps is not None and (gap := _edge_gap(flat, pts, gaps)) is not None:
+                hit, ch = True, ch - gap
+            if hit:
                 if not any(e.IsSame(x) for _, x in matched):
                     matched.append((ch, e))
                 seen_specs.add(idx)
@@ -328,7 +364,7 @@ def _revolved_chamfer(o, pts: np.ndarray, normals: list, prof):
 def _chamfers(o, model: JigModel, shape):
     """Vát cạnh theo layer VAT và đỉnh đảo DAO."""
     T = model.thickness
-    specs = []   # (đường 2D, z mép, C, LayerRule đã giải offset)
+    specs = []   # (đường 2D, z mép, C, LayerRule đã giải offset, khoảng lệch từng đoạn)
     for n, r in model.chamfer_rules():
         if not r.chamfer:
             continue
@@ -336,7 +372,8 @@ def _chamfers(o, model: JigModel, shape):
             pr = path_rule(model, pts, r)
             if pr is None:
                 continue
-            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr))
+            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr,
+                          _near_gaps(model, pts, pr)))
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
@@ -347,7 +384,8 @@ def _chamfers(o, model: JigModel, shape):
             pr = path_rule(model, pts, rr)
             if pr is None:
                 continue
-            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr))
+            specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr,
+                          _near_gaps(model, pts, pr)))
     if not specs:
         return shape, 0, 0
 
@@ -390,7 +428,7 @@ def _chamfers(o, model: JigModel, shape):
                     except Exception:
                         n_fail += 1
     # vát cục bộ (nét VAT ngắn hơn cạnh hốc OCC -> không khớp nguyên cạnh): cắt bằng lăng trụ tam giác B-rep
-    for idx, (pts, _, _, pr) in enumerate(specs):
+    for idx, (pts, _, _, pr, _) in enumerate(specs):
         if idx in seen_specs:
             continue
         try:

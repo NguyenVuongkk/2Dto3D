@@ -727,6 +727,8 @@ PATTERNS = [
      "图层 '{n}'：孔边深度 {d}，从深度 {o} 起的 C{c} 倒角碰不到 -> 无倒角。"),
     ("Layer '{n}': nét vát không nằm trên mép phay nào -> bỏ qua khi dựng 3D.",
      "图层 '{n}'：倒角线不在任何铣削边缘上 -> 生成 3D 时忽略。"),
+    ("Layer '{n}': nét vát lệch ra ngoài mép phôi {g} mm, quá {m} mm -> bỏ qua khi dựng 3D.",
+     "图层 '{n}'：倒角线偏出毛坯边缘 {g} mm，超过 {m} mm -> 生成 3D 时忽略。"),
     ("Vát {n} cạnh", "已倒角 {n} 条边"),
     ("Không vát được {n} nhóm cạnh", "有 {n} 组边无法倒角"),
     ("Lỗi phép {c}", "布尔运算 {c} 出错"),
