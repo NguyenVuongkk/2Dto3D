@@ -74,7 +74,7 @@ def orientation_matrix(code: str) -> np.ndarray:
     return np.array([x, y, np.cross(x, y)])
 
 
-def _mesh(shape, with_planar: bool = False):
+def _mesh(shape, with_planar: bool = False, tol: float = MESH_TOL):
     """Lưới tam giác của khối, đỉnh trùng được gộp lại. with_planar=True -> thêm mảng bool mặt phẳng theo OCC."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -85,7 +85,7 @@ def _mesh(shape, with_planar: bool = False):
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS
 
-    BRepMesh_IncrementalMesh(shape, MESH_TOL, False, 0.3, True)
+    BRepMesh_IncrementalMesh(shape, tol, False, 0.3, True)
     verts, tris, planar = [], [], []
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     while ex.More():
@@ -177,11 +177,26 @@ def read_step_planar(path: str):
     return (shape, *_mesh(shape, with_planar=True))
 
 
+_MEM: dict[tuple, StepPart] = {}        # khối đọc gần nhất, dùng lại cho bộ sau / lần cập nhật bản vẽ sau
+MEM_TRIS = 1_500_000                    # tổng số tam giác giữ trong bộ nhớ (~100 MB)
+
+
 def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     """Đọc file STEP, xoay theo hướng đã chọn, chia lưới 1 lần và dời góc bao về gốc toạ độ."""
+    st = os.stat(path)
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns, orient)
+    part = _MEM.pop(key, None) or _load_step_part(path, orient)
+    _MEM[key] = part                    # vừa dùng: xếp cuối
+    while len(_MEM) > 1 and sum(len(p.tris) for p in _MEM.values()) > MEM_TRIS:
+        del _MEM[next(iter(_MEM))]
+    return part
+
+
+def _load_step_part(path: str, orient: str) -> StepPart:
     cached = step_cache.load(path, orient, MESH_TOL)
     if cached is not None:
         return StepPart(*cached)
+    stem = step_cache.key_of(path, orient, MESH_TOL)
     gp = _occ()["gp"]
     shape = orient_shape(read_step_shape(path), orient)
     verts, tris = _mesh(shape)
@@ -191,7 +206,7 @@ def load_step_part(path: str, orient: str = "Z+") -> StepPart:
     shape = _move(shape, t, False)
     verts = verts - low
     part = StepPart(shape, verts, tris, _silhouette(verts, tris))
-    step_cache.save(path, orient, MESH_TOL, part.shape, part.verts, part.tris, part.outline)
+    step_cache.save(path, orient, MESH_TOL, stem, part.shape, part.verts, part.tris, part.outline)
     return part
 
 

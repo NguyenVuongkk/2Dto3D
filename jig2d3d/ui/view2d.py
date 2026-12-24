@@ -6,6 +6,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..i18n import tr
 from . import theme
 from .contrast import display_rgb, hex_to_rgb
+from .start_panel import StartPanel
 
 BG = theme.VIEW2D_BG
 MIN_RATIO = 3.0          # tương phản tối thiểu của nét với nền
@@ -44,6 +45,11 @@ class View2D(QtWidgets.QGraphicsView):
         self._pen_cache: dict = {}         # (màu, độ dày, nét) gốc + kiểu nổi bật -> QPen dùng chung
         self._has_doc = False
         self._empty_hint()
+        # QGraphicsScene nhận "kéo vào" rồi từ chối lúc thả -> thả file giữa khung 2D không ăn. Tắt nhận thả ở đây để
+        # cửa sổ chính (dragEnterEvent / dropEvent) xử lý như mọi chỗ khác.
+        self.setAcceptDrops(False)
+        self.viewport().setAcceptDrops(False)
+        self.start = StartPanel(self)
 
     def retranslate(self):
         """Đổi ngôn ngữ: vẽ lại dòng hướng dẫn khi chưa có bản vẽ."""
@@ -72,6 +78,7 @@ class View2D(QtWidgets.QGraphicsView):
         self.scale(1, -1)
         self._empty_hint()
         self.scene().setSceneRect(self.scene().itemsBoundingRect())
+        self.start.set_wanted(True)
 
     # ------------------------------------------------------------ nạp file
     def load(self, doc):
@@ -83,6 +90,7 @@ class View2D(QtWidgets.QGraphicsView):
         sc = self.scene()
         sc.clear()
         self._has_doc = True
+        self.start.set_wanted(False)
         self._layer_items.clear()
         self._base.clear()
         self._pen_cache.clear()

@@ -500,24 +500,9 @@ def _weld(verts, tris, tol):
     return out
 
 
-def build_solid(model: JigModel, coarse: float = 0.0):
-    """coarse > 0: làm thô cung tròn (mm) để giảm số mặt, dùng khi xuất STEP dạng lưới."""
-    return _build_solid(model, coarse)
-
-
-def _build_solid(model: JigModel, coarse: float):
-    """Trả về (verts (N,3), tris (M,3), nhãn mặt list[str]) đã dời gốc về góc phôi."""
+def _milled(model: JigModel, prism) -> Manifold:
+    """Phôi đã trừ các hốc F / B / THR, chưa vát. prism(vùng, z thấp, z cao) -> khối."""
     T = model.thickness
-    if not T or T <= 0:
-        raise ValueError("Chiều dày phôi phải lớn hơn 0.")
-    circles = _circles(model) if coarse > 0 else []
-    grid = _angle_grid(model, circles, coarse) if coarse > 0 else {}
-    prism = lambda g, z0, z1: _prism(g, z0, z1, coarse, circles, grid)  # noqa: E731
-
-    def path(pts):                                  # đường vát lấy điểm trùng với tường hốc
-        q = _resample(np.asarray(pts, float), circles, coarse, grid) if circles else None
-        return pts if q is None else q
-
     plate = prism(model.plate, 0, T)
     cuts = []
     for side in ("F", "B"):
@@ -539,10 +524,13 @@ def _build_solid(model: JigModel, coarse: float):
             cuts.append(prism(model.regions[n], -1, T + 1))
     if cuts:
         plate = plate - Manifold.batch_boolean(cuts, OpType.Add)
+    return plate
 
+
+def _chamfer_cuts(model: JigModel, path, arcs, tol: float) -> list[Manifold]:
+    """Các khối vát cạnh của layer VAT, layer phay ghi kèm 'vat C…' và đảo DAO (không gồm dao V)."""
+    T = model.thickness
     chams = []
-    arcs = circles or _circles(model)               # cả khi hiển thị: mặt vát theo cung phải là mặt côn liền
-    tol = max(coarse, 0.02)
     for n, r in model.chamfer_rules():
         for pts in model.open_paths.get(n, []):
             chams += _chamfer_solids(model, path(pts), r, T, arcs, tol)
@@ -553,6 +541,42 @@ def _build_solid(model: JigModel, coarse: float):
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
             chams += _chamfer_solids(model, path(np.array(p.exterior.coords)), rr, T, arcs, tol)
+    return chams
+
+
+def milled_solid(model: JigModel) -> Manifold:
+    """Khối đã khoét hốc, chưa vát, chưa khắc chữ (toạ độ bản vẽ): chuẩn để soi khối STEP, xem core/step_check.py."""
+    return _milled(model, lambda g, z0, z1: _prism(g, z0, z1))
+
+
+def chamfer_solids(model: JigModel) -> Manifold | None:
+    """Phần các mặt vát cạnh lấy đi (không gồm dao V), None nếu bản vẽ không có vát."""
+    cuts = _chamfer_cuts(model, lambda pts: pts, _circles(model), 0.02)
+    return Manifold.batch_boolean(cuts, OpType.Add) if cuts else None
+
+
+def build_solid(model: JigModel, coarse: float = 0.0):
+    """coarse > 0: làm thô cung tròn (mm) để giảm số mặt, dùng khi xuất STEP dạng lưới."""
+    return _build_solid(model, coarse)
+
+
+def _build_solid(model: JigModel, coarse: float):
+    """Trả về (verts (N,3), tris (M,3), nhãn mặt list[str]) đã dời gốc về góc phôi."""
+    T = model.thickness
+    if not T or T <= 0:
+        raise ValueError("Chiều dày phôi phải lớn hơn 0.")
+    circles = _circles(model) if coarse > 0 else []
+    grid = _angle_grid(model, circles, coarse) if coarse > 0 else {}
+    prism = lambda g, z0, z1: _prism(g, z0, z1, coarse, circles, grid)  # noqa: E731
+
+    def path(pts):                                  # đường vát lấy điểm trùng với tường hốc
+        q = _resample(np.asarray(pts, float), circles, coarse, grid) if circles else None
+        return pts if q is None else q
+
+    plate = _milled(model, prism)
+    arcs = circles or _circles(model)               # cả khi hiển thị: mặt vát theo cung phải là mặt côn liền
+    tol = max(coarse, 0.02)
+    chams = _chamfer_cuts(model, path, arcs, tol)
     chams += _tool_sweeps(model, T, tol, grid)
     if chams:
         plate = plate - Manifold.batch_boolean(chams, OpType.Add)

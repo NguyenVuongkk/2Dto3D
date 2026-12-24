@@ -101,7 +101,7 @@ class CostTab(QtWidgets.QWidget):
             "Import nhận Excel (.xlsx) hoặc CSV: cột 1 tên block, cột 2 giá (đ/cái), cột 3 ghi chú."))
         self.btn_add.setText(tr("Thêm dòng"))
         self.btn_del.setText(tr("Xoá dòng"))
-        self.btn_import.setText(tr("Import Excel / CSV…"))
+        self.btn_import.setText(tr("Nạp từ Excel / CSV…"))
         self.find.setPlaceholderText(tr("Tìm theo tên…"))
         self.table.setHorizontalHeaderLabels([tr("Tên block"), tr("Giá (đ/cái)"), tr("Ghi chú")])
 

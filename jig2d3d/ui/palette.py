@@ -29,11 +29,26 @@ class PaletteButton(QtWidgets.QToolButton):
         self.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.setIconSize(QtCore.QSize(30, 14))
         menu = QtWidgets.QMenu(self)
+        menu.aboutToShow.connect(self._build)        # 31 nút con: chỉ dựng khi bấm mở (bảng nào cũng vài chục ô màu)
+        self.setMenu(menu)
+        self.btn_auto: QtWidgets.QPushButton | None = None
+        self.set_color(color)
+
+    def set_auto_text(self):
+        """Đổi chữ mục đầu (đổi ngôn ngữ)."""
+        if self.btn_auto is not None:
+            self.btn_auto.setText(tr(self.auto))
+        self.set_color(self.color)
+
+    def _build(self):
+        if self.btn_auto is not None:
+            return
+        menu = self.menu()
         host = QtWidgets.QWidget()
         grid = QtWidgets.QGridLayout(host)
         grid.setContentsMargins(8, 8, 8, 8)
         grid.setSpacing(4)
-        self.btn_auto = QtWidgets.QPushButton(tr(auto))
+        self.btn_auto = QtWidgets.QPushButton(tr(self.auto))
         self.btn_auto.setAutoDefault(False)
         self.btn_auto.clicked.connect(lambda: self.pick(""))
         grid.addWidget(self.btn_auto, 0, 0, 1, COLUMNS)
@@ -48,8 +63,6 @@ class PaletteButton(QtWidgets.QToolButton):
         act = QtWidgets.QWidgetAction(menu)
         act.setDefaultWidget(host)
         menu.addAction(act)
-        self.setMenu(menu)
-        self.set_color(color)
 
     def set_color(self, color: str):
         """Đổi màu hiển thị, không phát tín hiệu."""

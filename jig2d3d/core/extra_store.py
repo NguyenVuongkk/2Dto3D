@@ -9,6 +9,8 @@ import json
 import logging
 import os
 
+from . import safe_file
+
 _path: str | None = None
 
 
@@ -44,9 +46,7 @@ def _save(items: list[dict]):
     path = store_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
-        os.replace(path + ".tmp", path)
+        safe_file.write_json(path, items)
     except OSError:
         logging.getLogger("jig2d3d").warning("Không ghi được %s", path, exc_info=True)
 

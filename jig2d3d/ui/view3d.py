@@ -86,6 +86,7 @@ class View3D(QtWidgets.QWidget):
         lay.setSpacing(0)
         self.tx = Bind()
         self.plotter = QtInteractor(self)
+        self.plotter.setAcceptDrops(False)       # pyvistaqt tự nhận file thả vào rồi bỏ qua .dxf: để cửa sổ chính mở
         lay.addWidget(make_view_bar(self.plotter, self.tx, zoom=1.3))
         bar = QtWidgets.QToolBar()
         bar.setIconSize(QtCore.QSize(16, 16))

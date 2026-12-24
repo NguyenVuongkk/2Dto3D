@@ -60,7 +60,6 @@ ZH = {
     "Viết <Mã>_BASE hoặc <Mã>_Z<cao> / <Mã>_CHOT_<cao>": "写成 <图号>_BASE 或 <图号>_Z<高度> / <图号>_CHOT_<高度>",
     "Thiếu chiều cao ở cuối? Viết _Z5, _Z-10 hoặc _CHOT_5": "末尾缺少高度？写成 _Z5、_Z-10 或 _CHOT_5",
     "Hướng tách": "分离方向", "Lên trên": "向上", "Xuống dưới": "向下",
-    "Chuột phải để đổi hướng tách (lên / xuống)": "右键更改分离方向（上 / 下）",
     "Mã: {c} · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 相对底板顶面高度：{g} mm",
     "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)":
         "安装层级必须从 1 开始（Tren1、Duoi1…）",
@@ -184,6 +183,17 @@ ZH = {
         "已生成 3D：{n} 个三角面。点击模型可查看深度。",
     "Đã lưu: {fn}": "已保存：{fn}",
     "Mở PDF sau khi xuất": "导出后打开 PDF",
+    "File STEP thiếu vát hoặc lệch so với hình 3D (kiểm lại trước khi gia công):": "STEP 文件缺少倒角或与 3D 图形不一致（加工前请检查）：",
+    "PDF có màu": "彩色 PDF",
+    "Bỏ tích: mọi PDF (lắp ráp, chi phí) in đen trắng. Tích: giữ màu linh kiện như trên hình 3D":
+        "不勾选：所有 PDF（装配图、成本报告）为黑白。勾选：保留与 3D 视图相同的零件颜色",
+    "Thứ tự dòng": "行顺序", "Lên đầu bảng": "移到表首", "Xuống cuối bảng": "移到表尾",
+    "Lên 1 dòng": "上移一行", "Xuống 1 dòng": "下移一行", "Trở về thứ tự tự động": "恢复自动顺序",
+    "Số thứ tự in trên PDF. Kéo lên / xuống để đổi thứ tự dòng": "PDF 上的序号。上下拖动可调整行顺序",
+    "Kéo lên / xuống để đổi thứ tự dòng, chuột phải để chọn thêm": "上下拖动可调整行顺序，右键查看更多选项",
+    "Bấm chọn 1 dòng rồi bấm nút này để đổi thứ tự trong bảng và trong PDF (hoặc kéo số thứ tự)":
+        "先选中一行再点此按钮，调整表格和 PDF 中的顺序（也可拖动序号）",
+    "Hãy bấm chọn 1 dòng trong bảng trước.": "请先在表格中选中一行。",
     "Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn":
         "导出装配体时自动在同一文件夹导出装配图 PDF，按当前分离程度",
     "Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ":
@@ -269,6 +279,14 @@ ZH = {
     "Đã xuất {ok}/{n} file STEP vào:\n{d}": "已导出 {ok}/{n} 个 STEP 文件到：\n{d}",
     "Lỗi:": "错误：",
     "Xuất hàng loạt – xem trước 3D": "批量导出 – 3D 预览",
+    "File vừa mở (bấm để mở lại):": "最近打开的文件（点击重新打开）：",
+    "Bấm đúp vào tên bộ: chỉ mở bộ đó.": "双击组名：只打开该组。",
+    "Đóng cửa sổ này, không xuất file. Thông số đã điền vẫn được giữ cho lần mở sau.":
+        "关闭此窗口，不导出文件。已填写的参数会保留到下次打开。",
+    "{file}: bộ lắp ghép có {n} linh kiện.": "{file}：装配组共 {n} 个零件。",
+    "{n} linh kiện có cảnh báo.": "{n} 个零件有警告。",
+    "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Viền đỏ: có lỗi, viền vàng: có cảnh báo.":
+        "{file}：共 {n} 个零件。点击小图可放大。红框：有错误；黄框：有警告。",
     "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Linh kiện có vấn đề có viền đỏ.":
         "{file}：共 {n} 个零件。点击小图可放大。有问题的零件显示红框。",
     "Bấm để phóng to": "点击放大",
@@ -432,7 +450,24 @@ ZH = {
     "Kích thước tổng: {x} × {y} × {z} mm (dài × rộng × cao)": "总尺寸：{x} × {y} × {z} mm（长 × 宽 × 高）",
     "Vật liệu: {m}": "材料：{m}", "Trọng lượng: {m}": "重量：{m}",
     "Lỗi xuất PDF:\n{e}": "导出 PDF 出错：\n{e}",
-    "Không ghi được file PDF (file đang mở ở chương trình khác?).": "无法写入 PDF 文件（文件是否已在其他程序中打开？）",
+    "Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.":
+        "无法写入 {fn}：文件是否已在其他程序中打开？请关闭后重新导出。",
+    "Không tự cập nhật được PDF khung bản vẽ: {e}": "无法自动更新图框 PDF：{e}",
+    "Không ghi được file (đang mở ở CAD / Excel / trình xem PDF, hoặc thư mục không cho ghi). Đóng file đó rồi làm lại:\n{fn}":
+        "无法写入文件（已在 CAD / Excel / PDF 阅读器中打开，或文件夹不可写）。请关闭该文件后重试：\n{fn}",
+    "Không còn thấy file hoặc thư mục (đã đổi tên, xoá, hay rút ổ đĩa / mất mạng):\n{fn}":
+        "找不到文件或文件夹（已改名、删除，或磁盘 / 网络已断开）：\n{fn}",
+    "Ổ đĩa đã đầy, không ghi được:\n{fn}": "磁盘已满，无法写入：\n{fn}",
+    "Có lỗi ngoài dự kiến, thao tác vừa rồi có thể chưa làm xong:\n{e}\n\nChi tiết đã ghi ở:\n{fn}":
+        "发生意外错误，刚才的操作可能未完成：\n{e}\n\n详细信息已记录在：\n{fn}",
+    "Thông số hiện tại (sửa lúc {n}) MỚI HƠN bản lưu trạng thái lúc {t}.\nBỏ phần đã làm sau đó để quay về bản lưu?":
+        "当前参数（修改于 {n}）比 {t} 保存的状态更新。\n要放弃之后的修改并恢复到已保存的状态吗？",
+    "Bản vẽ này chưa có thông số nào, nhưng '{old}' trong cùng thư mục có sẵn thông số đã điền cho {k} linh kiện trùng tên (bản vẽ này có {n} linh kiện).\nDùng lại cho bản vẽ này?":
+        "此图纸还没有任何参数，但同一文件夹中的 '{old}' 已为 {k} 个同名零件填写了参数（此图纸共有 {n} 个零件）。\n要用于此图纸吗？",
+    "Lúc mở, file này đang bị chương trình khác giữ nên chưa đọc được. Phần mềm không ghi đè để khỏi mất dữ liệu cũ. Đóng chương trình đó rồi mở lại bản vẽ (hoặc cửa sổ này):\n{fn}":
+        "打开时该文件被其他程序占用，未能读取。为避免丢失原有数据，软件不会覆盖它。请关闭该程序后重新打开图纸（或此窗口）：\n{fn}",
+    "Không đọc được file (đang bị chương trình khác giữ, hoặc không có quyền đọc). Đóng chương trình đó rồi làm lại:\n{fn}":
+        "无法读取文件（被其他程序占用，或没有读取权限）。请关闭该程序后重试：\n{fn}",
     "{name}: z {a} → {b} mm, dày {t} mm": "{name}：z {a} → {b} mm，厚 {t} mm",
     "Đóng": "关闭",
     # --- khung 3D
@@ -620,6 +655,14 @@ for _k, _v in ZH_CHI_PHI.items():
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
 # (mẫu tiếng Việt -> mẫu tiếng Trung); {tên} khớp phần thay đổi. Nhóm 'w' = cụm "N vị trí…", 'why' = lý do.
 PATTERNS = [
+    ("Chưa đọc được file thông số '{fn}' (đang bị chương trình khác giữ): mở lại bản vẽ rồi hãy sửa, thông số sửa lúc này không được lưu.",
+     "未能读取参数文件 '{fn}'（被其他程序占用）：请重新打开图纸后再修改，此时的修改不会保存。"),
+    ("Không kiểm được chạm nhau cho {n} linh kiện vì khối 3D bị hở: {names}. Hãy tự xem trên hình 3D.",
+     "{n} 个零件的 3D 实体不封闭，无法检查干涉：{names}。请在 3D 视图中自行确认。"),
+    ("Layer '{n}': không dựng được chữ khắc ({e}), 3D và STEP sẽ THIẾU chữ trên layer này.",
+     "图层 '{n}'：无法生成雕刻文字（{e}），3D 和 STEP 中将缺少该图层的文字。"),
+    ("Layer '{n}' có {what} không đọc được thành nét nên KHÔNG được gia công. Dùng lệnh EXPLODE (X) trong CAD rồi lưu lại.",
+     "图层 '{n}' 有 {what} 无法读取为线条，因此不会加工。请在 CAD 中用 EXPLODE (X) 分解后重新保存。"),
     ("Đã xuất {n} khung: {fn}", "已导出 {n} 个图框：{fn}"),
     ("{n} linh kiện không đọc được hình dạng nên bị bỏ qua.", "{n} 个零件无法读取形状，已跳过。"),
     ("Lỗi xuất khung:\n{e}", "导出图框出错：\n{e}"),
@@ -734,6 +777,9 @@ PATTERNS = [
      "图层 '{n}'：倒角线偏出毛坯边缘 {g} mm，超过 {m} mm -> 生成 3D 时忽略。"),
     ("Vát {n} cạnh", "已倒角 {n} 条边"),
     ("Không vát được {n} nhóm cạnh", "有 {n} 组边无法倒角"),
+    ("Khối chính xác bị sai ở quanh X {x}, Y {y} mm tính từ góc phôi: đã thay bằng khối dựng từ hình 3D (mặt cong chia nhỏ)",
+     "精确实体在 X {x}, Y {y} mm 附近（从毛坯角点算起）有误：已改用由 3D 图形生成的实体（曲面细分为小平面）"),
+    ("File STEP khác hình 3D ở quanh X {x}, Y {y} mm tính từ góc phôi", "STEP 文件与 3D 图形在 X {x}, Y {y} mm 附近不一致（从毛坯角点算起）"),
     ("Lỗi phép {c}", "布尔运算 {c} 出错"),
     ("Nét/chữ laser nằm trên vùng phay ({n}): {c} nét.", "激光线条/文字位于铣削区域上（{n}）：{c} 条。"),
     ("Layer '{n}': thiếu font, không khắc được chữ '{c}'.", "图层 '{n}'：缺少字体，无法雕刻文字 '{c}'。"),

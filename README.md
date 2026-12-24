@@ -44,7 +44,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
   trên thanh công cụ rồi chọn file.
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
-  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Huỷ** để sửa bản vẽ rồi làm lại từ đầu.
+  vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Đóng** để sửa bản vẽ rồi làm lại (thông số đã điền
+  vẫn được giữ). Phím Esc chỉ rời ô đang gõ, không đóng cửa sổ này.
 - **Màu từng linh kiện**: nút màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) mở
   bảng **30 màu** kèm mục **Tự động**. Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
 - **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bảng lắp ghép (và PDF) đổi theo, và ngược lại. Thẻ
@@ -52,6 +53,12 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
 - **Thứ tự linh kiện**: mặc định mã có chữ **KTD** đứng trước (theo số -01, -02…), các linh kiện khác ở cuối;
   bấm tiêu đề cột để sắp lại. Bảng trong PDF đi đúng thứ tự đang hiện, thứ tự đã sắp được nhớ theo file DXF.
+- **Tự xếp thứ tự dòng BOM**: nhấn giữ **số thứ tự** (hoặc ô chữ) của dòng rồi kéo lên / xuống, vạch xanh chỉ chỗ sẽ
+  thả, Esc để thôi. Cách khác: bấm chọn dòng rồi bấm **▲ Lên** / **▼ Xuống** (hoặc Ctrl + ↑ / ↓), hoặc chuột phải →
+  *Lên đầu bảng*, *Xuống cuối bảng*. Dùng được cho cả 3 bảng (gia công, tiêu chuẩn, bảng phụ); PDF và Excel đi theo.
+  Thứ tự nhớ trong `<tên DXF>.lapghep.json` theo mã bản vẽ: sửa chiều cao trong CAD không mất, linh kiện vẽ thêm nằm
+  cuối bảng. Bấm tiêu đề cột hoặc chuột phải → *Trở về thứ tự tự động* là bỏ thứ tự tự xếp. Cột số bên trái đúng
+  bằng **STT** in trên PDF, dòng bỏ tích ghi `–`.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
   và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi cả mã bản vẽ
   và tên đó.
@@ -71,7 +78,14 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
     Bảng này chỉ có **Tổng số lượng** do bạn điền, không nhân theo số bộ (khi chuyển sang được điền sẵn SL tổng).
   - **Lưu trạng thái** (cạnh nút Xuất STEP): chép mọi thông số đã điền của bản vẽ (mọi bộ: vật liệu, màu, tên thay thế, bảng phụ,
     thời gian gia công, lỗi đã bỏ qua…) vào `<tên DXF>.trangthai.json` (phím tắt Ctrl+S). Lần sau mở DXF mà thông số khác bản lưu thì được hỏi
-    có khôi phục không; mở thẳng file `.trangthai.json` (Ctrl+O) thì khôi phục luôn rồi làm tiếp.
+    có khôi phục không; mở thẳng file `.trangthai.json` (Ctrl+O hoặc kéo thả) thì khôi phục luôn rồi làm tiếp. Nếu thông số hiện
+    tại **mới hơn** bản lưu thì phần mềm nói rõ và hỏi trước; bản ngay trước khi khôi phục được cất ở `<tên DXF>.truockhoiphuc.json`
+    (mở thẳng file đó là lấy lại được).
+  - **Đổi tên file DXF**: thông số nằm lại ở tên cũ. Mở bản vẽ tên mới chưa có thông số thì phần mềm tìm trong cùng thư mục
+    bộ thông số có từ 80% linh kiện đã điền trùng tên block (không kể linh kiện tiêu chuẩn) rồi hỏi có dùng lại không; đồng ý là chép
+    sang cho từng bộ, file cũ giữ nguyên. DXF cũ vẫn còn trong thư mục (chép ra thành bản khác) thì phải trùng cả 80% linh kiện của
+    bản vẽ mới, để không nhận nhầm jig khác dùng chung vài tấm. Bản cũ chỉ điền số bộ / ngày mà chưa đụng tới linh kiện nào thì
+    không nhận ra được.
   - **Xuất BOM Excel** (dưới bảng lắp ghép): file `.xlsx` chỉ gồm **linh kiện gia công**, 3 cột **Mã linh kiện**,
     **Vật liệu**, **Số lượng** (tổng = SL 1 bộ × số bộ). Cùng mã và vật liệu gộp 1 dòng.
     Không gồm linh kiện tiêu chuẩn, bảng phụ và linh kiện đã bỏ tích.
@@ -183,6 +197,7 @@ Ngoài ra phần mềm tự bắt các lỗi hay sót khi vẽ lắp (đối chi
 
 Vẽ nhiều khung `lapghep` (không chồng lên nhau) thì **mỗi khung là 1 bộ riêng**, mỗi bộ cần 1 tấm `BASE` của nó. Ghi chữ ngay **dưới khung** để đặt tên bộ (không ghi thì `Bo1`, `Bo2`… theo thứ tự trên → dưới, trái → phải).
 
+- Mở file là hiện ngay danh sách bộ: tích các bộ muốn mở, hoặc **bấm đúp** 1 bộ để chỉ mở bộ đó; **Huỷ** thì về màn hình đầu.
 - Cửa sổ xem trước có ô **Bộ lắp ráp** để chuyển bộ. STEP lắp ráp và PDF xuất cho bộ đang xem, tên file kèm tên bộ; xuất STEP xong cửa sổ mở lại để làm bộ tiếp theo.
 - Vật liệu, màu, số bộ, bảng phụ nhớ riêng trong `<tên DXF>.<tên bộ>.lapghep.json` (đổi tên bộ thì thiết lập của bộ đó trở về mặc định).
 - Có khung `xuatbanve` thì chỉ lấy các khung `lapghep` nằm hẳn trong nó.
@@ -225,7 +240,8 @@ phóng bằng chuột) với:
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
   cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
-  càng nhỏ. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. Bấm **Xuất STEP** mà có xuất bộ lắp ghép thì
+  càng nhỏ. PDF in **đen trắng** (màu linh kiện đổi thành xám); tích ô **PDF có màu** thì giữ màu như trên hình 3D –
+  lựa chọn này được nhớ, áp dụng cho cả PDF tự xuất kèm STEP và báo cáo chi phí. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. Bấm **Xuất STEP** mà có xuất bộ lắp ghép thì
   phần mềm **tự xuất luôn PDF lắp ráp** `<tên>_lapghep.pdf` vào cùng thư mục với file STEP (đúng mức tách đang chọn),
   không cần bấm nút PDF riêng;
 - **Mã hạng mục trên PDF** (tab Lắp ghép, cạnh số bộ jig): chọn mã KTD có trong bộ hoặc gõ mã bất kỳ để in ở tiêu đề
@@ -344,6 +360,8 @@ Không phân biệt chữ hoa/thường, có dấu hay không dấu (`Phôi`, `V
 `DRILL`, `PANEL`, `GTL`/`GTS`/`GKO`/`GM1`…, cùng `Defpoints` – được bỏ qua hẳn: không hiện ở bảng layer, không báo
 "không nhận dạng" (vẫn vẽ trên bản vẽ 2D). Muốn gia công theo layer nào trong số này thì khai từ khoá ở nút **Cài đặt**
 hoặc đổi tên layer theo quy ước dưới đây.
+Bản vẽ lắp ghép chèn hàng chục nghìn nét mạch in ở layer phần mềm bỏ qua thì các nét đó được đọc lướt nên mở nhanh hơn
+nhiều; số nét đếm được và mọi cảnh báo vẫn như cũ.
 
 Ở bảng layer, lăn chuột trên cột **Loại** chỉ cuộn bảng; muốn đổi loại phải bấm vào ô và chọn.
 
@@ -399,8 +417,22 @@ Quy tắc nét kín cùng layer:
 - Chữ laser nằm trên vùng phay.
 - Nét vát không nằm trên mép phay nào.
 
+## Khi có lỗi
+- File thông số (`.lapghep.json`, `.chiphi.json`, cài đặt trong `~/.jig2d3d`) luôn được ghi ra file tạm rồi mới thay file cũ: mất
+  điện hay đầy ổ đĩa giữa chừng không làm mất dữ liệu đã có. File hỏng thì bản hỏng được giữ ở `<file>.hong` (lần sau là
+  `.hong2`…). File đang bị chương trình khác giữ lúc mở thì phần mềm báo và **không ghi đè**, mở lại bản vẽ rồi hãy sửa.
+- Lưu hoặc xuất đè lên file đang mở ở CAD / Excel / trình xem PDF: phần mềm báo đúng file cần đóng.
+- Nhật ký: `~/.jig2d3d/jig2d3d.log`; phần mềm bị tắt đột ngột thì xem thêm `sap.log` cùng thư mục.
+- Đối tượng không phải nét (SOLID, MLINE, 3DFACE, REGION…) vẽ trên layer gia công không đọc được: có cảnh báo, dùng lệnh
+  EXPLODE trong CAD rồi lưu lại. Chữ khắc không dựng được thì báo lỗi ở đúng layer.
+- **Không kiểm được chạm nhau cho N linh kiện vì khối 3D bị hở**: hay gặp ở file STEP mua ngoài (kẹp, bảng mạch). Phần mềm
+  không tính được chỗ chồng của các linh kiện ghi tên trong cảnh báo, hãy tự xem trên hình 3D.
+- STEP kiểu **Chính xác** được tự soi từng lát cắt với hình 3D (dựng bằng cách khác): thiếu hốc / mặt vát ở đâu thì tự cắt lại ở
+  đó. Vẫn sai thì linh kiện đó được **thay bằng khối dựng từ hình 3D** (đủ mặt vát, mặt cong chia thành nhiều mặt phẳng nhỏ) và
+  thông báo sau khi xuất ghi rõ linh kiện nào, chỗ sai ở đâu tính từ góc phôi.
+
 ## Sử dụng
-1. **Mở DXF** (Ctrl+O, kéo thả hoặc chọn từ **Gần đây**). Khi lưu sửa file DXF từ CAD bên ngoài, phần mềm **không tự nạp lại** mà hiện thông báo **Phát hiện bản vẽ đã bị sửa đổi** kèm nút **Cập nhật bản vẽ**: bấm vào thì đọc lại DXF và dựng lại bản xem trước 3D. Cửa sổ xem trước hàng loạt / lắp ghép cũng có thông báo này ở đầu cửa sổ; bấm cập nhật thì giữ nguyên bộ, mức tách, vật liệu đang xem (DXF đang lưu dở hoặc lỗi thì giữ bản cũ, báo cảnh báo và bấm lại được). Luồng chỉnh cao độ: vẽ xong hình chiếu chính → xuất hình chiếu đứng chép vào bản vẽ → kéo block lên/xuống trong CAD rồi lưu và bấm **Cập nhật bản vẽ**, không cần xuất DXF / mở lại thủ công. Lưu ý: CAD phải lưu ra chính file DXF đó (bản vẽ gốc .dwg thì phải "Save as" DXF đè lên cùng file). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái chỉ hiện layer phôi và các layer gia công có nét hoặc chữ nằm trong phạm vi phôi, kèm loại và độ sâu đã nhận dạng; layer **Bỏ qua** bị ẩn (cần đổi loại thì bấm dòng báo về layer đó ở danh sách kiểm tra để hiện lại; chưa có phôi thì hiện tất cả); có thể đổi loại, sửa giá trị trực tiếp hoặc nhấp đúp / chuột phải để mở bảng sửa đầy đủ quy tắc layer.
+1. **Mở DXF** (Ctrl+O, kéo thả vào bất cứ đâu trong cửa sổ, chọn từ **Gần đây**, hoặc bấm tên file trong danh sách **File vừa mở** giữa màn hình đầu). Khi lưu sửa file DXF từ CAD bên ngoài, phần mềm **không tự nạp lại** mà hiện thông báo **Phát hiện bản vẽ đã bị sửa đổi** kèm nút **Cập nhật bản vẽ**: bấm vào thì đọc lại DXF và dựng lại bản xem trước 3D. Cửa sổ xem trước hàng loạt / lắp ghép cũng có thông báo này ở đầu cửa sổ; bấm cập nhật thì giữ nguyên bộ, mức tách, vật liệu đang xem (DXF đang lưu dở hoặc lỗi thì giữ bản cũ, báo cảnh báo và bấm lại được). Luồng chỉnh cao độ: vẽ xong hình chiếu chính → xuất hình chiếu đứng chép vào bản vẽ → kéo block lên/xuống trong CAD rồi lưu và bấm **Cập nhật bản vẽ**, không cần xuất DXF / mở lại thủ công. Lưu ý: CAD phải lưu ra chính file DXF đó (bản vẽ gốc .dwg thì phải "Save as" DXF đè lên cùng file). Mở file mới đè lên file đang làm thì phần mềm tự xoá sạch trạng thái cũ. Nút **Làm mới** (Ctrl+R) đưa phần mềm về trạng thái như lúc vừa mở. Bảng layer bên trái chỉ hiện layer phôi và các layer gia công có nét hoặc chữ nằm trong phạm vi phôi, kèm loại và độ sâu đã nhận dạng; layer **Bỏ qua** bị ẩn (cần đổi loại thì bấm dòng báo về layer đó ở danh sách kiểm tra để hiện lại; chưa có phôi thì hiện tất cả); có thể đổi loại, sửa giá trị trực tiếp hoặc nhấp đúp / chuột phải để mở bảng sửa đầy đủ quy tắc layer.
 2. Xem danh sách lỗi; click vào một dòng để chuyển sang 3D và chỉ mũi tên đỏ vào vị trí lỗi.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau (tính cả vát) và độ dày còn lại tại điểm đó.

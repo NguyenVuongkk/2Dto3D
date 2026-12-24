@@ -9,6 +9,7 @@ import json
 import logging
 import os
 
+from . import safe_file
 from .bom import drop_height
 
 _path: str | None = None
@@ -36,7 +37,10 @@ def _load() -> dict[str, str] | None:
         return {str(k): str(v) for k, v in data.items()}
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, AttributeError):
+    except (ValueError, AttributeError):          # hỏng: cất '.hong' rồi nhớ lại từ đầu
+        safe_file.keep_broken(memory_path())
+        return {}
+    except OSError:
         logging.getLogger("jig2d3d").warning("Không đọc được %s", memory_path(), exc_info=True)
         return None
 
@@ -45,9 +49,7 @@ def _save(data: dict[str, str]):
     path = memory_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(path + ".tmp", path)
+        safe_file.write_json(path, data)
     except OSError:
         logging.getLogger("jig2d3d").warning("Không ghi được %s", path, exc_info=True)
 

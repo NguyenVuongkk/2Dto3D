@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 
+from . import safe_file
+
 ORDER = {"error": 0, "warning": 1, "info": 2}
 
 
@@ -24,10 +26,14 @@ def key(issue) -> str:
 def load(source: str) -> set[str]:
     if not source:
         return set()
+    path = path_for(source)
     try:
-        with open(path_for(source), encoding="utf-8") as f:
-            return {str(k) for k in json.load(f)}
-    except (OSError, ValueError, TypeError):
+        with open(path, encoding="utf-8") as f:
+            keys = {str(k) for k in json.load(f)}
+        safe_file.read_ok(path)
+        return keys
+    except (OSError, ValueError, TypeError) as e:
+        safe_file.read_failed(path, e)
         return set()
 
 
@@ -37,8 +43,7 @@ def _save(source: str, keys: set[str]):
         return
     path = path_for(source)
     if keys:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(sorted(keys), f, ensure_ascii=False, indent=1)
+        safe_file.write_json(path, sorted(keys))
     elif os.path.exists(path):
         os.remove(path)
 

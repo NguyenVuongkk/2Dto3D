@@ -26,7 +26,7 @@ ZH_CHI_PHI = {
         "标准件（块 'lktc_'）和从 STEP 导入的零件只计单件采购价。块名不需要前缀 'lktc_' 和高度后缀"
         "（_Z13、_H5）：'daioc-M4' 适用于所有 'lktc_daioc-M4_Z..'。导入支持 Excel (.xlsx) 或 CSV："
         "第 1 列块名，第 2 列价格（越南盾/件），第 3 列备注。",
-    "Import Excel / CSV…": "导入 Excel / CSV…",
+    "Nạp từ Excel / CSV…": "导入 Excel / CSV…",
     "Tìm theo tên…": "按名称查找…",
     "Import kho giá linh kiện": "导入零件价格库",
     "Giá (đ/cái)": "价格（越南盾/件）",

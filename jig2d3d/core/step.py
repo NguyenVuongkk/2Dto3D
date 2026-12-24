@@ -8,10 +8,12 @@ from dataclasses import replace
 
 import numpy as np
 
+from shapely.geometry import LineString, box
 from shapely.geometry.polygon import orient
 
 from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, near_edge, nest_groups, path_rule
 from .rules import LayerRule
+from .step_check import Reference, score
 
 TOL_EDGE = 0.02
 
@@ -38,6 +40,26 @@ def _split_full_arc(sg):
     q = c + np.array([-v[1], v[0]])
     q2 = c - np.array([-v[1], v[0]])
     return [("A", tuple(p0), tuple(q), tuple(pm)), ("A", tuple(pm), tuple(q2), tuple(p0))]
+
+
+class _LocalGp:
+    """Module gp của OpenCascade, điểm đưa vào được dời về góc phôi: khối dựng xa gốc toạ độ thì phép trừ kém chính xác,
+    cùng 1 hình đặt chỗ khác trong bản vẽ có khi mất nguyên 1 hốc."""
+
+    def __init__(self, gp, x0: float, y0: float):
+        self._gp, self._x0, self._y0 = gp, x0, y0
+
+    def __getattr__(self, name):
+        return getattr(self._gp, name)
+
+    def gp_Pnt(self, x, y, z):
+        return self._gp.gp_Pnt(x - self._x0, y - self._y0, z)
+
+
+def _occ_at(x0: float, y0: float) -> dict:
+    o = dict(_occ())
+    o["gp"], o["at"] = _LocalGp(o["gp"], x0, y0), (x0, y0)
+    return o
 
 
 def _wire(o, segs, pts):
@@ -86,8 +108,10 @@ def _list(o, shapes):
     return lst
 
 
-def _bool(o, cls, args, tools):
+def _bool(o, cls, args, tools, fuzzy: float = 0.0):
     op = getattr(o["BRepAlgoAPI"], cls)()
+    if fuzzy:
+        op.SetFuzzyValue(fuzzy)
     op.SetArguments(_list(o, args))
     op.SetTools(_list(o, tools))
     op.SetRunParallel(True)
@@ -177,8 +201,8 @@ def _apart(solids):
 
 def build_step_shape(model: JigModel, log=None):
     """Khối B-rep (TopoDS_Shape) của jig, gốc toạ độ tại góc phôi."""
-    o = _occ()
-    gp, BB = o["gp"], o["BRepBuilderAPI"]
+    x0, y0, _, _ = model.plate.bounds
+    o = _occ_at(float(x0), float(y0))
     log = log or (lambda s: None)
     T = model.thickness
     pw = _wire(o, model.plate_segs, np.array(model.plate.exterior.coords))
@@ -216,21 +240,52 @@ def build_step_shape(model: JigModel, log=None):
         tools += _layer_solids(o, model, n, -1, T + 1)
     if model.layers_of("VTOOL"):
         log("Dao vát V chưa có trong STEP chính xác (dùng kiểu 'đầy đủ vát V')")
-    # mỗi phép trừ gom các khối cắt rời nhau (chắc chắn đúng như trừ lần lượt, nhanh hơn hàng chục lần)
+    blank = shape
+    try:
+        ref = Reference(model)
+    except Exception:
+        logging.getLogger("jig2d3d").warning("Không dựng được khối lưới để đối chiếu.", exc_info=True)
+        ref = None
+    # mỗi phép trừ gom các khối cắt rời nhau: nhanh hơn trừ lần lượt hàng chục lần, nhưng thỉnh thoảng OpenCascade
+    # bỏ sót khối cắt mà không báo -> soi với khối lưới, sai thì trừ lại từng khối
     for group in _apart(tools):
         shape = _bool(o, "BRepAlgoAPI_Cut", [shape], group)
     shape = _unify(shape)
-    shape, nch, nfail = _chamfers(o, model, shape)
+    specs = _chamfer_specs(model)
+    if not specs:
+        spots = ref.compare(shape) if ref else None
+        if spots:
+            shape, spots = _cut_one_by_one(o, blank, tools, shape, spots, ref)
+        nch = nfail = 0
+    else:
+        milled = shape
+        shape, nch, nfail = _apply_chamfers(o, model, milled, specs, ref)
+        spots = ref.compare(shape) if ref else None
+        if spots:
+            wrong = ref.compare(milled, done=False)
+            if wrong:                                    # sai từ lúc khoét hốc: làm lại từ đó
+                milled, _ = _cut_one_by_one(o, blank, tools, milled, wrong, ref, done=False)
+                shape, nch, nfail = _apply_chamfers(o, model, milled, specs, ref)
+                spots = ref.compare(shape)
+            if spots:
+                shape, spots = _mend_chamfers(o, model, milled, shape, specs, spots, ref)
+        if ref and not spots:
+            nfail = 0                                    # đã soi: đủ mọi mặt vát như hình 3D
     if nch:
         log(f"Vát {nch} cạnh")
     if nfail:
         log(f"Không vát được {nfail} nhóm cạnh")
+    if spots:
+        worst = max(spots, key=lambda s: s.area)
+        at = f"X {worst.center[0]:.1f}, Y {worst.center[1]:.1f} mm tính từ góc phôi"
+        solid = _from_mesh(model)
+        if solid is not None:
+            log(f"Khối chính xác bị sai ở quanh {at}: đã thay bằng khối dựng từ hình 3D (mặt cong chia nhỏ)")
+            return solid
+        log(f"File STEP khác hình 3D ở quanh {at}")
     shape = _engrave(o, model, shape, T)          # sau cùng để không làm lệch việc tìm cạnh vát
 
-    x0, y0, _, _ = model.plate.bounds
-    tr = gp.gp_Trsf()
-    tr.SetTranslation(gp.gp_Vec(-x0, -y0, 0))
-    return BB.BRepBuilderAPI_Transform(shape, tr, True).Shape()
+    return shape
 
 
 def _unify(shape):
@@ -273,22 +328,45 @@ def _edge_gap(ps, pts, gaps):
     return sum(out) / len(out) if max(out) - min(out) < TOL_EDGE else None
 
 
-def _match_edges(o, shape, specs):
-    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule, khoảng lệch). Trả về ([(ch, edge)], set chỉ số spec đã khớp).
-    Nét vẽ lệch ra ngoài mép: khớp với cạnh song song cách nét đúng khoảng lệch, cỡ vát còn C - khoảng lệch."""
+def _edges(o, shape) -> list[tuple]:
+    """[(cạnh, đường cong, tham số đầu, cuối, điểm đầu)] mọi cạnh của khối, theo thứ tự duyệt của OCC."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.TopExp import TopExp_Explorer
     exp = TopExp_Explorer(shape, o["TopAbs"].TopAbs_EDGE)
-    matched: list[tuple[float, object]] = []
-    seen_specs: set[int] = set()
+    to_edge = _fn(o["TopoDS"].TopoDS, "Edge")
+    out = []
     while exp.More():
-        e = _fn(o["TopoDS"].TopoDS, "Edge")(exp.Current())
+        e = to_edge(exp.Current())
         exp.Next()
         c = BRepAdaptor_Curve(e)
         t0, t1 = c.FirstParameter(), c.LastParameter()
-        ps = [c.Value(t0 + (t1 - t0) * t) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
-        flat = [np.array([p.X(), p.Y()]) for p in ps]
-        for idx, (pts, z0, ch, _, gaps) in enumerate(specs):
+        out.append((e, c, t0, t1, c.Value(t0)))
+    return out
+
+
+def _match_edges(o, shape, specs, edges=None, only=None):
+    """Tìm cạnh OCC khớp với từng spec (pts, z0, ch, rule, khoảng lệch). Trả về ([(ch, edge)], set chỉ số spec đã khớp).
+    Nét vẽ lệch ra ngoài mép: khớp với cạnh song song cách nét đúng khoảng lệch, cỡ vát còn C - khoảng lệch."""
+    matched: list[tuple[float, object]] = []
+    seen_specs: set[int] = set()
+    dx, dy = o["at"]                                 # khối dựng ở gốc riêng, nét vẽ theo toạ độ bản vẽ
+    # khung bao mỗi nét, nới đúng bằng khoảng lệch lớn nhất còn được khớp: cạnh có đầu nằm ngoài khung / khác
+    # độ cao thì chắc chắn không khớp, khỏi đo khoảng cách
+    zones = []
+    for pts, z0, _, _, gaps in specs:
+        far = TOL_EDGE + max((g[0] for g in gaps or () if g is not None), default=0.0)
+        (ax, ay), (bx, by) = pts.min(axis=0).tolist(), pts.max(axis=0).tolist()
+        zones.append((z0, ax - far, ay - far, bx + far, by + far))
+    for e, c, t0, t1, p in edges if edges is not None else _edges(o, shape):
+        x, y, z = p.X() + dx, p.Y() + dy, p.Z()
+        near = [k for k, (z0, ax, ay, bx, by) in enumerate(zones)
+                if (only is None or k in only) and abs(z - z0) < 1e-3 and ax <= x <= bx and ay <= y <= by]
+        if not near:
+            continue
+        ps = [p, *(c.Value(t0 + (t1 - t0) * t) for t in (0.25, 0.5, 0.75, 1.0))]
+        flat = [np.array([p.X() + dx, p.Y() + dy]) for p in ps]
+        for idx in near:
+            pts, z0, ch, _, gaps = specs[idx]
             if any(abs(p.Z() - z0) >= 1e-3 for p in ps):
                 continue
             hit = all(_seg_dist(p, pts) < TOL_EDGE for p in flat)
@@ -302,40 +380,119 @@ def _match_edges(o, shape, specs):
     return matched, seen_specs
 
 
-def _partial_chamfer_cut(o, model: JigModel, shape, pts: np.ndarray, rule: LayerRule, T: float):
-    """Cắt vát cục bộ (nét VAT ngắn hơn cạnh hốc) bằng lăng trụ tam giác B-rep dọc từng đoạn thẳng."""
-    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+def _path_tools(o, model: JigModel, pts: np.ndarray, rule: LayerRule) -> list:
+    """Khối cắt vát dựng riêng cho 1 nét (nét ngắn hơn cạnh hốc, hoặc OpenCascade không vát được cạnh đó)."""
     c = rule.chamfer or 0.0
-    if c <= 0:
-        return shape, 0
-    normals = chamfer_sides(model, pts, rule)
+    normals = chamfer_sides(model, pts, rule) if c > 0 else None
     if normals is None:
-        return shape, 0
+        return []
+    T = model.thickness
     z0, dz = (T - rule.offset, -1.0) if rule.side == "F" else (rule.offset, 1.0)
     d = 0.02
     prof = [(-d, z0 - dz * d), (c + d, z0 - dz * d), (-d, z0 + dz * (c + d))]
     ring = _revolved_chamfer(o, pts, normals, prof)
-    if ring is not None:
-        return _bool(o, "BRepAlgoAPI_Cut", [shape], [ring]), 1
-    prisms = []
-    for (a, b), n in zip(zip(pts[:-1], pts[1:]), normals):
-        if n is None:
-            continue
-        vec = b - a
-        if float(np.linalg.norm(vec)) < 1e-6:
-            continue
+    return [ring] if ring is not None else _chamfer_tools(o, model, pts, normals, prof)
+
+
+def _cut_each(o, shape, tools, fuzzy: float = 0.0):
+    """Trừ từng khối cắt một: cắt cả nhóm một lượt có khi OpenCascade bỏ sót mà không báo. Khối cắt nào làm hỏng khối thì
+    đổi dung sai cho riêng nó, vẫn hỏng thì bỏ."""
+    out = shape
+    try:
+        for t in tools:
+            out = _bool(o, "BRepAlgoAPI_Cut", [out], [t], fuzzy)
+        if _valid(out):
+            return out
+    except RuntimeError:
+        pass
+    out = shape
+    for t in tools:
+        for f in dict.fromkeys((fuzzy, 0.0, 1e-3, 1e-4)):
+            try:
+                cut = _bool(o, "BRepAlgoAPI_Cut", [out], [t], f)
+            except RuntimeError:
+                continue
+            if _valid(cut):
+                out = cut
+                break
+    return out
+
+
+def _chamfer_tools(o, model: JigModel, pts: np.ndarray, normals: list, prof) -> list:
+    """Khối cắt vát dọc 1 nét, cùng cách hiểu với solid._chamfer_sweep nhưng giữ mặt côn thật:
+    đoạn thẳng -> lăng trụ tam giác; cung tròn gốc -> tiết diện quay quanh tâm cung (cung lồi nhỏ hơn C thì dừng ở
+    tâm); góc gãy có vật liệu ở phía ngoài -> nón quay quanh đỉnh, không có nó thì hở khe hình nêm giữa 2 khối."""
+    from .solid import _circles, _seg_circles
+    gp, BB, BP = o["gp"], o["BRepBuilderAPI"], o["BRepPrimAPI"]
+    keep = np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > 1e-6]
+    normals = [n for n, k in zip(normals, keep[1:]) if k]
+    pts = pts[keep]
+    n = len(normals)
+    (back, ztop), (reach, _), (_, zlow) = prof
+
+    def slope(s):                                            # cao độ mặt vát ở khoảng cách s từ mép
+        return zlow + (ztop - zlow) * (s - back) / (reach - back)
+
+    def face(at, u, section):
         poly = BB.BRepBuilderAPI_MakePolygon()
-        for s, z in prof:
-            q = a + n * s
-            poly.Add(gp.gp_Pnt(float(q[0]), float(q[1]), float(z)))
+        for s, z in section:
+            poly.Add(gp.gp_Pnt(float(at[0] + u[0] * s), float(at[1] + u[1] * s), float(z)))
         poly.Close()
-        face = BB.BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
-        prisms.append(BP.BRepPrimAPI_MakePrism(face, gp.gp_Vec(float(vec[0]), float(vec[1]), 0.0)).Shape())
-    if not prisms:
-        return shape, 0
-    for pr in prisms:
-        shape = _bool(o, "BRepAlgoAPI_Cut", [shape], [pr])
-    return shape, len(prisms)
+        return BB.BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
+
+    def turn(f, center, ang):
+        up = 1.0 if ang > 0 else -1.0
+        axis = gp.gp_Ax1(gp.gp_Pnt(float(center[0]), float(center[1]), 0.0), gp.gp_Dir(0.0, 0.0, up))
+        if abs(ang) > 2 * np.pi - 1e-6:
+            return BP.BRepPrimAPI_MakeRevol(f, axis).Shape()
+        return BP.BRepPrimAPI_MakeRevol(f, axis, float(abs(ang))).Shape()
+
+    arcs = _seg_circles(pts, _circles(model))
+    tools, runs = [], []                                     # runs: (đoạn đầu, đoạn cuối, pháp tuyến đầu, cuối)
+    i = 0
+    while i < n:
+        nr = normals[i]
+        if nr is None:
+            i += 1
+            continue
+        circle = arcs[i]
+        if circle is not None:
+            c, r = circle[:2], float(circle[2])
+            inward = (pts[i] + pts[i + 1]) / 2 @ nr < c @ nr      # vật liệu nằm về phía tâm
+            k = i + 1
+            while (k < n and normals[k] is not None and arcs[k] is not None and np.allclose(arcs[k], circle)
+                   and ((pts[k] + pts[k + 1]) / 2 @ normals[k] < c @ normals[k]) == inward):
+                k += 1
+            rel = pts[i:k + 1] - c
+            ang = np.unwrap(np.arctan2(rel[:, 1], rel[:, 0]))
+            sweep = float(ang[-1] - ang[0])
+            if (inward or r + back > 0) and abs(sweep) > 1e-6:
+                u = rel[0] / np.linalg.norm(rel[0]) * (-1.0 if inward else 1.0)
+                v = rel[-1] / np.linalg.norm(rel[-1]) * (-1.0 if inward else 1.0)
+                section = prof
+                if inward and r < reach + 1e-6:
+                    section = [(back, ztop), (r, ztop), (r, slope(r)), (back, zlow)]
+                start = c + rel[0] / np.linalg.norm(rel[0]) * r
+                tools.append(turn(face(start, u, section), c, sweep))
+                runs.append((i, k - 1, u, v))
+                i = k
+                continue
+        a, b = pts[i], pts[i + 1]
+        tools.append(BP.BRepPrimAPI_MakePrism(face(a, nr, prof), gp.gp_Vec(float(b[0] - a[0]), float(b[1] - a[1]), 0.0)).Shape())
+        runs.append((i, i, nr, nr))
+        i += 1
+
+    closed = n > 2 and np.allclose(pts[0], pts[-1])
+    pairs = [(p, q) for p, q in zip(runs, runs[1:]) if p[1] + 1 == q[0]]
+    if closed and len(runs) > 1 and runs[0][0] == 0 and runs[-1][1] == n - 1:
+        pairs.append((runs[-1], runs[0]))
+    for (_, i, _, n1), (j, _, n2, _) in pairs:
+        t1, t2 = pts[i + 1] - pts[i], pts[j + 1] - pts[j]
+        opening = (n2 - n1) @ (t1 / np.linalg.norm(t1) + t2 / np.linalg.norm(t2)) > 0
+        ang = float(np.arctan2(n1[0] * n2[1] - n1[1] * n2[0], n1 @ n2))
+        if opening and abs(ang) > 1e-3:
+            tools.append(turn(face(pts[i + 1], n1, [(0.0, ztop), (reach, ztop), (0.0, slope(0.0))]), pts[i + 1], ang))
+    return tools
 
 
 def _revolved_chamfer(o, pts: np.ndarray, normals: list, prof):
@@ -361,8 +518,90 @@ def _revolved_chamfer(o, pts: np.ndarray, normals: list, prof):
     return BP.BRepPrimAPI_MakeRevol(face, axis).Shape()
 
 
-def _chamfers(o, model: JigModel, shape):
-    """Vát cạnh theo layer VAT và đỉnh đảo DAO."""
+def _valid(shape) -> bool:
+    """Khối hợp lệ và có thật: phép trừ hỏng có khi trả về khối rỗng mà OpenCascade vẫn coi là hợp lệ."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    return (shape is not None and not shape.IsNull() and TopExp_Explorer(shape, TopAbs_SOLID).More()
+            and BRepCheck_Analyzer(shape).IsValid())
+
+
+def _sound(before: float, shape, most: float) -> bool:
+    """Khối sau khi vát còn dùng được: hợp lệ và mất không quá `most` mm³ (OpenCascade báo IsDone cả khi khối đã hỏng;
+    khối hỏng mà đem ghi file thì có khi sập cả chương trình)."""
+    return _valid(shape) and before - most <= shape_volume(shape) <= before + 1e-3
+
+
+def _from_mesh(model: JigModel):
+    """Khối B-rep dựng từ khối lưới của solid.py (có cả dao V, chữ khắc): dùng khi OpenCascade dựng khối chính xác bị sai."""
+    from .solid import build_solid
+    from .step_mesh import mesh_shape
+    try:
+        v, t, _ = build_solid(model, coarse=0.05)
+        solid = mesh_shape(v, t)
+        return solid if _valid(solid) else None
+    except Exception:
+        logging.getLogger("jig2d3d").warning("Không dựng được khối thay thế từ lưới.", exc_info=True)
+        return None
+
+
+def _cut_one_by_one(o, blank, tools, shape, spots, ref, done: bool = True):
+    """Trừ lại từng khối cắt một, đổi dung sai nếu vẫn sai. -> (khối ít sai nhất, các chỗ còn sai)."""
+    for fuzzy in (0.0, 1e-3, 1e-4):
+        again = blank
+        try:
+            for t in tools:
+                again = _bool(o, "BRepAlgoAPI_Cut", [again], [t], fuzzy)
+            again = _unify(again)
+            left = ref.compare(again, done) if _valid(again) else None
+        except Exception:
+            left = None
+        if left is not None and score(left) < score(spots):
+            shape, spots = again, left
+        if not spots:
+            break
+    return shape, spots
+
+
+def _near_spots(spec, spots, at) -> bool:
+    """Nét vát này có thể gây ra 1 trong các chỗ sai không."""
+    pts, z0, c, rule, _ = spec
+    line = LineString(np.asarray(pts, float) - at)
+    lo, hi = (z0 - c, z0) if rule.side == "F" else (z0, z0 + c)
+    return any(lo - 0.01 <= s.z <= hi + 0.01 and line.distance(box(*s.bounds)) <= c + 0.5 for s in spots)
+
+
+def _mend_chamfers(o, model: JigModel, milled, shape, specs, spots, ref):
+    """Sửa các chỗ mặt vát khác hình 3D. -> (khối, các chỗ còn sai).
+    Bị lẹm: bỏ lệnh vát của OpenCascade ở các nét gần đó, cắt bằng khối riêng. Còn thừa: cắt thêm lần nữa ở đúng các nét gần
+    đó (khối cắt nằm trọn trong phần đáng lẽ phải mất nên cắt lại không bao giờ lẹm), đổi dung sai nếu vẫn sót."""
+    at = np.asarray(o["at"], float)
+    over = {i for i, sp in enumerate(specs) if _near_spots(sp, [s for s in spots if not s.extra], at)}
+    if over:
+        again, _, _ = _apply_chamfers(o, model, milled, specs, ref, plain=over)
+        left = ref.compare(again)
+        if left is not None and score(left) < score(spots):
+            shape, spots = again, left
+    for fuzzy in (0.0, 1e-3, 1e-4):
+        extra = [s for s in spots if s.extra]
+        if not extra:
+            break
+        again = shape
+        for sp in specs:
+            if _near_spots(sp, extra, at):
+                try:
+                    again = _cut_each(o, again, _path_tools(o, model, sp[0], sp[3]), fuzzy)
+                except Exception:
+                    logging.getLogger("jig2d3d").warning("Cắt lại mặt vát lỗi.", exc_info=True)
+        left = ref.compare(again) if _valid(again) else None
+        if left is not None and score(left) < score(spots):
+            shape, spots = again, left
+    return shape, spots
+
+
+def _chamfer_specs(model: JigModel) -> list[tuple]:
+    """[(đường 2D, z mép, C, quy tắc đã biết độ sâu mép, khoảng lệch từng đoạn)] của mọi nét vát."""
     T = model.thickness
     specs = []   # (đường 2D, z mép, C, LayerRule đã giải offset, khoảng lệch từng đoạn)
     for n, r in model.chamfer_rules():
@@ -386,59 +625,50 @@ def _chamfers(o, model: JigModel, shape):
                 continue
             specs.append((pts, T - pr.offset if pr.side == "F" else pr.offset, pr.chamfer, pr,
                           _near_gaps(model, pts, pr)))
-    if not specs:
-        return shape, 0, 0
+    return specs
 
-    matched, seen_specs = _match_edges(o, shape, specs)
+
+def _apply_chamfers(o, model: JigModel, shape, specs, ref, plain=()):
+    """Vát mọi nét `specs`. -> (khối, số cạnh đã vát, số nhóm cạnh hỏng). plain: số thứ tự các nét không dùng lệnh vát của
+    OpenCascade mà cắt bằng khối riêng. Người gọi soi lại kết quả (step_check) rồi sửa chỗ sai (_mend_chamfers)."""
+    whole = shape_volume(shape)
+    most = 1.3 * ref.chamfered + 1.0 if ref else 0.5 * whole
+    matched, seen = _match_edges(o, shape, specs, only={i for i in range(len(specs)) if i not in plain})
     n_ok = n_fail = 0
     if matched:
         # gộp mọi cỡ vát vào CÙNG 1 lần Build để các cạnh kề có cỡ vát khác nhau vẫn giữ đúng liên kết topology
-        mk = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
-        good = []
-        for ch, e in matched:
-            try:
+        try:
+            mk = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
+            for ch, e in matched:
                 mk.Add(float(ch), e)
-                good.append((ch, e))
-            except Exception:
-                n_fail += 1
-        done_all = False
-        if good:
-            try:
-                mk.Build()
-                if mk.IsDone():
-                    shape = mk.Shape()
-                    n_ok += len(good)
-                    done_all = True
-            except Exception:
-                pass
-        if not done_all:
-            # thử từng spec một, tìm lại cạnh trên shape MỚI sau mỗi lần cắt thành công để không dùng handle cũ
-            for idx in sorted(seen_specs):
-                sub, _ = _match_edges(o, shape, [specs[idx]])
-                for ch, e in sub:
-                    try:
-                        m1 = o["BRepFilletAPI"].BRepFilletAPI_MakeChamfer(shape)
-                        m1.Add(float(ch), e)
-                        m1.Build()
-                        if m1.IsDone():
-                            shape = m1.Shape()
-                            n_ok += 1
-                        else:
-                            n_fail += 1
-                    except Exception:
-                        n_fail += 1
-    # vát cục bộ (nét VAT ngắn hơn cạnh hốc OCC -> không khớp nguyên cạnh): cắt bằng lăng trụ tam giác B-rep
+            mk.Build()
+            done = mk.IsDone() and _sound(whole, mk.Shape(), most)
+        except Exception:
+            done = False
+        if done:
+            shape, n_ok = mk.Shape(), len(matched)
+        else:
+            seen = set()                        # 1 cạnh không vát được là hỏng cả lệnh: cắt mọi nét bằng khối riêng
+    tools = []
     for idx, (pts, _, _, pr, _) in enumerate(specs):
-        if idx in seen_specs:
+        if idx in seen:
             continue
         try:
-            shape, cut_n = _partial_chamfer_cut(o, model, shape, pts, pr, T)
-            if cut_n:
-                n_ok += cut_n
-            else:
-                n_fail += 1
+            own = _path_tools(o, model, pts, pr)
         except Exception:
-            n_fail += 1
+            logging.getLogger("jig2d3d").warning("Không dựng được khối cắt vát.", exc_info=True)
+            own = []
+        n_fail += not own
+        n_ok += len(own)
+        tools += own
+    if tools:
+        cut = shape
+        try:
+            for group in _apart(tools):
+                cut = _bool(o, "BRepAlgoAPI_Cut", [cut], group)
+        except Exception:
+            cut = None
+        shape = cut if _valid(cut) else _cut_each(o, shape, tools)
     return shape, n_ok, n_fail
 
 
@@ -465,7 +695,9 @@ class StepNames:
     def write(self, doc, path: str):
         from OCP.STEPCAFControl import STEPCAFControl_Writer
 
+        from .safe_file import check_writable
         from .step_mesh import _text
+        check_writable(path)          # đang mở ở CAD: OpenCascade chỉ báo "thất bại", không nói vì sao
         o = _occ()
         w = STEPCAFControl_Writer()
         w.Transfer(doc, o["STEPControl"].STEPControl_AsIs)

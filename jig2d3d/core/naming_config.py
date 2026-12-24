@@ -16,6 +16,7 @@ import re
 import unicodedata
 
 from ..i18n import tr
+from . import safe_file
 
 LOG = logging.getLogger("jig2d3d")
 CONFIG_VERSION = 1
@@ -54,10 +55,13 @@ _OLD_NOTES = {
 }
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _ALLOWED_KW_RE = re.compile(r"^[\w\s\-]+$")
+_DXF_UNICODE = re.compile(r"\\U\+([0-9A-Fa-f]{4})")
 
 
 def normalize(name: str) -> str:
-    """Bỏ dấu tiếng Việt, đổi chữ hoa, cắt khoảng trắng hai đầu (giữ nguyên chữ Trung)."""
+    """Bỏ dấu tiếng Việt, đổi chữ hoa, cắt khoảng trắng hai đầu (giữ nguyên chữ Trung). DXF 2004 trở về trước ghi chữ
+    ngoài bảng mã của máy thành '\\U+00D4': đổi lại thành chữ, không thì 'PHÔI 10' hoá layer lạ."""
+    name = _DXF_UNICODE.sub(lambda m: chr(int(m[1], 16)), name)
     s = name.replace("đ", "d").replace("Đ", "D")
     s = unicodedata.normalize("NFD", s)
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
@@ -611,10 +615,13 @@ def load_from_file(path: str, *, warn_if_missing: bool = True) -> tuple[NamingCo
         errs = [e for e in validate_config(cfg) if e.level == "error"]
         if errs:
             raise ValueError(errs[0].message)
+        safe_file.read_ok(path)
         return cfg, ""
     except (OSError, ValueError, TypeError, KeyError) as exc:
         msg = tr("File quy tắc tên '{fn}' bị hỏng ({err}), đã dùng lại quy tắc mặc định.", fn=path, err=exc)
         LOG.warning("%s", msg)
+        if path == config_path():            # file người dùng chọn để nhập thì đừng đụng tới
+            safe_file.read_failed(path, exc)
         return default_config(), msg
 
 
@@ -626,8 +633,7 @@ def export_to_file(cfg: NamingConfig, path: str) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     if parent:
         os.makedirs(parent, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(cfg.to_dict(), fh, ensure_ascii=False, indent=2)
+    safe_file.write_json(path, cfg.to_dict(), indent=2)
 
 
 def save_config(cfg: NamingConfig) -> None:

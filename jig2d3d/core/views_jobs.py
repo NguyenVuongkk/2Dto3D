@@ -6,7 +6,6 @@ Khối 3D ở lại tiến trình này (_STATE); giao diện chỉ nhận dữ l
 from __future__ import annotations
 
 import os
-import sys
 
 from . import views
 from .step import save_step
@@ -16,9 +15,8 @@ _STATE: dict = {"solids": {}, "parts": {}}
 
 
 def init():
-    for name in ("stdout", "stderr"):           # pythonw.exe: không có bảng đen
-        if getattr(sys, name) is None:
-            setattr(sys, name, open(os.devnull, "w"))
+    from ..main import safe_streams
+    safe_streams()                              # pythonw.exe: không có bảng đen
 
 
 def export(files: list[str], orients: list[str], out: str):

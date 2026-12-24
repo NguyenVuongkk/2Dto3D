@@ -14,15 +14,16 @@ from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_ste
                           safe_name, unique_names)
 from ..core.model import JigModel
 from ..core.materials import default_name
+from ..core.safe_file import why
 from ..core.solid import build_solid, mesh_volume
 from ..i18n import LANGS, get_lang, tr
 from . import theme
-from .asm_panel import AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
+from .asm_panel import VIEW_MIN_W, AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
 from .palette import PaletteButton
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
 from .viewbar import apply_bg, make_view_bar, view_bg
-from .widgets import MinimizableDialog
+from .widgets import MinimizableDialog, run_dialog
 
 THUMB = (320, 240)      # ảnh dựng cho mỗi linh kiện
 CARD = (150, 112)       # ảnh nhỏ trên thẻ
@@ -87,27 +88,33 @@ class ExportJob(QtCore.QThread):
         self.asm, self.asm_path = asm, asm_path
         self.ok: list[tuple[str, float]] = []
         self.fail: list[tuple[str, str]] = []
+        self.notes: list[tuple[str, str]] = []      # (tên, ghi chú khi dựng khối), xem `missed`
+
+    def missed(self) -> list[tuple[str, str]]:
+        """Các linh kiện mà file STEP chính xác thiếu vát hoặc lệch với hình 3D: phải báo trước khi đem gia công."""
+        return list(dict.fromkeys(n for n in self.notes if n[1].startswith(("Không vát được", "File STEP khác", "Khối chính xác"))))
 
     def run(self):
+        shapes: dict = {}           # khối STEP đã dựng, file lắp ráp dùng lại
         for i, (b, path, name) in enumerate(self.jobs):
             self.progress.emit(i, name)
             try:
                 if isinstance(b, Built):
-                    vol = export_part_step(b.model, path, name, self.mode, b.color)
+                    vol = export_part_step(b.model, path, name, self.mode, b.color, notes=self.notes)
                 else:
-                    vol = export_asm_part(b, path, name, self.mode)
+                    vol = export_asm_part(b, path, name, self.mode, shapes, self.notes)
                 self.ok.append((path, vol))
             except Exception as e:
                 traceback.print_exc()
-                self.fail.append((name, str(e)))
+                self.fail.append((name, why(e)))
         if self.asm is not None:
             name = os.path.splitext(os.path.basename(self.asm_path))[0]
             self.progress.emit(len(self.jobs), name)
             try:
-                self.ok.append((self.asm_path, save_assembly_step(self.asm, self.asm_path, name)))
+                self.ok.append((self.asm_path, save_assembly_step(self.asm, self.asm_path, name, shapes, self.notes)))
             except Exception as e:
                 traceback.print_exc()
-                self.fail.append((name, str(e)))
+                self.fail.append((name, why(e)))
 
 
 class AsmJob(QtCore.QThread):
@@ -130,6 +137,8 @@ class AsmJob(QtCore.QThread):
 def render_thumbs(items: list[Built], material: str, by_depth: bool, progress=None):
     """Vẽ ảnh nhỏ xem trước (offscreen, có nét cạnh) cho từng linh kiện; lỗi thì để image=None.
     progress(i, n): gọi trước khi vẽ ảnh thứ i."""
+    if not any(b.verts is not None for b in items):
+        return
     import pyvista as pv
     try:
         pl = pv.Plotter(off_screen=True, window_size=list(THUMB))
@@ -188,6 +197,24 @@ def _state_name(b: Built) -> str:
 
 
 STRIP = 34                   # bề rộng dải nút thu / mở bảng bên phải
+PANEL_MIN_W = 578            # bảng bên phải kéo hẹp tới đây (bảng linh kiện tự cuộn ngang)
+
+
+def two_lines(text: str, font: QtGui.QFont, width: int) -> str:
+    """Tên cắt còn tối đa 2 dòng rộng `width` (dư thì thêm …)."""
+    lay = QtGui.QTextLayout(text, font)
+    opt = QtGui.QTextOption()
+    opt.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+    lay.setTextOption(opt)
+    lay.beginLayout()
+    first = lay.createLine()
+    first.setLineWidth(width)
+    second = lay.createLine()
+    lay.endLayout()
+    n = first.textLength()
+    if not second.isValid():
+        return text
+    return text[:n].rstrip() + "\n" + QtGui.QFontMetrics(font).elidedText(text[n:], QtCore.Qt.ElideRight, width)
 
 
 class PartCard(QtWidgets.QFrame):
@@ -230,8 +257,9 @@ class PartCard(QtWidgets.QFrame):
         self.chk.toggled.connect(self._on_check)
         foot.addWidget(self.chk, 0, QtCore.Qt.AlignTop)
         self.title = QtWidgets.QLabel()
-        self.title.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        self.title.setWordWrap(True)
+        self.title.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)     # xuống dòng ở two_lines
+        self.title.setFixedHeight(2 * self.title.fontMetrics().lineSpacing() + 2)     # tên dài không đẩy nút màu đè lên ảnh
         foot.addWidget(self.title, 1)
         v.addLayout(foot)
         self.refresh()
@@ -261,10 +289,11 @@ class PartCard(QtWidgets.QFrame):
             self.chk.setChecked(on)
 
     def refresh(self):
-        self.title.setText(self.b.name or self.b.part.name)
+        name = self.b.name or self.b.part.name
+        self.title.setText(two_lines(name, self.title.font(), CARD[0] - 24))
         self._apply_border()
         msgs = [i for i in _own(self.b.model) if i.level in ("error", "warning")] if self.b.model else []
-        tip = [_info(self.b)] + [f"{i.icon} {tr(i.message)}" for i in msgs[:5]]
+        tip = [name, _info(self.b)] + [f"{i.icon} {tr(i.message)}" for i in msgs[:5]]
         self.setToolTip("\n".join(tip + [tr("Bấm để phóng to")]))
 
     def mouseReleaseEvent(self, e):
@@ -421,14 +450,18 @@ class BatchDialog(MinimizableDialog):
         self.items = items
         self.asm = asm if asm is not None and asm.parts else None
         self.view = None
+        self._sized = False
         self.renames: list[dict] = []        # đổi tên vật liệu trong lúc xem, cửa sổ chính cập nhật theo
         self.setWindowTitle(tr("Xuất hàng loạt – xem trước 3D"))
         self.resize(1500, 900)
         self.setWindowState(QtCore.Qt.WindowMaximized)
         lay = QtWidgets.QVBoxLayout(self)
-        head = QtWidgets.QLabel(tr(
-            "{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Linh kiện có vấn đề có viền đỏ.",
-            file=title, n=len(items)))
+        if items or self.asm is None:
+            text = tr("{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Viền đỏ: có lỗi, viền vàng: có cảnh báo.",
+                      file=title, n=len(items))
+        else:                                # chỉ có bộ lắp ghép: không có hình nhỏ nào để bấm
+            text = tr("{file}: bộ lắp ghép có {n} linh kiện.", file=title, n=len(self.asm.parts))
+        head = QtWidgets.QLabel(text)
         theme.set_prop(head, role="heading")
         top = QtWidgets.QHBoxLayout()
         top.addWidget(head, 1)
@@ -494,7 +527,10 @@ class BatchDialog(MinimizableDialog):
             split.addWidget(self.view)
             editor = AssemblyEditor(asm, self.view)
             need = editor.needed_width() + 40                 # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
-            editor.setMinimumWidth(need)
+            # màn hình nhỏ (1366 px, hoặc 1920 px phóng 125%): bảng hẹp lại và cuộn ngang, cửa sổ không tràn ra ngoài
+            room = self.screen().availableGeometry().width() - VIEW_MIN_W - STRIP - 40
+            need = max(min(need, room), PANEL_MIN_W)
+            editor.setMinimumWidth(min(need, PANEL_MIN_W))
             if items:
                 tabs = QtWidgets.QTabWidget()
                 tabs.addTab(editor, tr("Lắp ghép"))
@@ -527,6 +563,9 @@ class BatchDialog(MinimizableDialog):
                 1 if asm is not None and asm.errors else 0)
             prefix = tr("Đã chọn {k}/{n} linh kiện", k=n_sel, n=len(items)) + " · " if items else ""
             tail = tr("Có {n} linh kiện còn lỗi.", n=n) if n else tr("Không có linh kiện nào còn lỗi.")
+            warn = sum(_state_name(b) == "warning" for b in items)
+            if warn:
+                tail += " " + tr("{n} linh kiện có cảnh báo.", n=warn)
             self.lbl.setText(prefix + tail)
             theme.set_prop(self.lbl, tone="error" if n else "success", weight="bold")
 
@@ -566,7 +605,7 @@ class BatchDialog(MinimizableDialog):
             def open_row(r, _c):
                 b, iss = src[r]
                 if b is not None:
-                    PartDialog(dlg, b, iss).exec()
+                    run_dialog(PartDialog(dlg, b, iss))
             tbl.cellDoubleClicked.connect(open_row)
             dlg.exec()
 
@@ -609,7 +648,8 @@ class BatchDialog(MinimizableDialog):
             ok.setToolTip(tr("Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn"))
         ok.setAutoDefault(False)
         ok.clicked.connect(self.accept)
-        cancel = QtWidgets.QPushButton(tr("Huỷ"))
+        cancel = QtWidgets.QPushButton(tr("Đóng"))
+        cancel.setToolTip(tr("Đóng cửa sổ này, không xuất file. Thông số đã điền vẫn được giữ cho lần mở sau."))
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
         row.addWidget(ok)
@@ -618,6 +658,22 @@ class BatchDialog(MinimizableDialog):
         # Enter trong ô khoảng cách không được vô tình bấm nút nào
         for btn in self.findChildren(QtWidgets.QPushButton):
             btn.setAutoDefault(False)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.view is not None and not self._sized:      # chia lại theo bề rộng thật: đủ chỗ thì bảng không cuộn ngang
+            self._sized = True
+            QtCore.QTimer.singleShot(0, self, lambda: self.set_panel_visible(not self.panel.isHidden()))
+
+    def keyPressEvent(self, e):
+        """Esc chỉ thoát ô đang gõ: đóng nhầm cả cửa sổ thì phải đọc và dựng lại từ đầu (hàng chục giây)."""
+        if e.key() == QtCore.Qt.Key_Escape:
+            w = self.focusWidget()
+            if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)):
+                w.clearFocus()
+            e.accept()
+            return
+        super().keyPressEvent(e)
 
     def _side_panel(self, panel: QtWidgets.QWidget, need: int) -> QtWidgets.QWidget:
         """Bảng bên phải kèm dải nút cao hết khung: ▶ thu bảng vào, ◀ mở ra."""
@@ -643,7 +699,7 @@ class BatchDialog(MinimizableDialog):
         if on:
             want = self.panel_need + STRIP + 4
             self.side.setMaximumWidth(16777215)          # QWIDGETSIZE_MAX
-            self.side.setMinimumWidth(want)
+            self.side.setMinimumWidth(min(self.panel_need, PANEL_MIN_W) + STRIP + 4)
             total = sum(self.split.sizes())
             if total > want:
                 self.split.setSizes([total - want, want])
@@ -692,7 +748,7 @@ class BatchDialog(MinimizableDialog):
 
     def _enlarge(self, card: PartCard):
         before, material, bg = card.b.color, card.b.material, view_bg()
-        PartDialog(self, card.b).exec()
+        run_dialog(PartDialog(self, card.b))
         if view_bg() != bg:
             self._repaint_thumbs()
         if card.b.color != before:
@@ -741,7 +797,7 @@ class BatchDialog(MinimizableDialog):
         try:
             path = snapshot.save_snapshot(self.base_model.path, ui)
         except OSError as e:
-            QtWidgets.QMessageBox.warning(self, self.windowTitle(), tr("Không lưu được trạng thái:\n{e}", e=e))
+            QtWidgets.QMessageBox.warning(self, self.windowTitle(), tr("Không lưu được trạng thái:\n{e}", e=why(e)))
             return
         msg = tr("Đã lưu trạng thái hiện tại")
         if self.editor is not None:                 # hiện ở danh sách thông báo, tự mất sau 3 giây

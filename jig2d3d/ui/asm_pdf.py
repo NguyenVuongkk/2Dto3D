@@ -23,11 +23,12 @@ from dataclasses import dataclass
 import numpy as np
 from PySide6 import QtCore, QtGui
 
-from ..core.assembly import Assembly, explode_offsets
+from ..core.assembly import Assembly, explode_offsets, manual_ranks
 from ..core.bom import machined_parts, part_code_of, row_parts, standard_parts
 from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
+from . import pdf_style
 from .view3d import fmt_mass
 
 RENDER = (2000, 1600)       # khung dựng ảnh mã số linh kiện
@@ -55,6 +56,7 @@ COLUMNS = ("STT", "Mã bản vẽ", "Tên linh kiện", "Dài (mm)", "Rộng (mm
            "SL tổng", "Trọng lượng/bộ")
 COLUMNS_COMPACT = ("STT", "Mã bản vẽ", "Tên linh kiện", "D × R × C (mm)", "Vật liệu", "SL/bộ", "SL tổng",
                    "Trọng lượng/bộ")
+HEAD_COLOR = "#e8ecf0"      # nền dòng tiêu đề bảng
 TITLES = ("LINH KIỆN GIA CÔNG", "LINH KIỆN TIÊU CHUẨN", "BẢNG PHỤ")
 
 
@@ -115,11 +117,19 @@ def _render(asm: Assembly, explode: float, colors: list[str]):
     pl = pv.Plotter(off_screen=True, window_size=[v * QUALITY for v in RENDER])
     try:
         pl.set_background("white")
-        for m, c in zip(meshes, colors):
+        outlines: dict[int, tuple] = {}         # lưới dùng chung -> (nét cạnh, chỗ đặt lúc trích)
+        for p, m, c, dz in zip(asm.parts, meshes, colors, offsets):
             face = pl.add_mesh(m, color=c, smooth_shading=False, ambient=0.42, diffuse=0.7, specular=0.05)
             face.mapper.SetResolveCoincidentTopologyToPolygonOffset()      # mặt không đè đứt nét cạnh
-            edges = m.extract_feature_edges(feature_angle=30, boundary_edges=False,
-                                            non_manifold_edges=False, manifold_edges=False)
+            at = np.array([p.x0, p.y0, p.z0 + dz])
+            if id(p.verts) not in outlines:
+                outlines[id(p.verts)] = (m.extract_feature_edges(
+                    feature_angle=30, boundary_edges=False, non_manifold_edges=False, manifold_edges=False), at)
+                edges = outlines[id(p.verts)][0]
+            else:                               # ốc, chốt lặp lại: chép nét cạnh sang chỗ mới
+                first, was = outlines[id(p.verts)]
+                edges = first.copy()
+                edges.points = np.asarray(first.points) + (at - was)
             pl.add_mesh(edges, color="#1a1a1a", line_width=EDGE_WIDTH * QUALITY)
         pl.enable_parallel_projection()
         pl.camera_position = camera
@@ -420,9 +430,10 @@ def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> tuple[list[str], list[s
 
 
 def table_order(asm: Assembly, parts: list) -> list:
-    """Thứ tự trong bảng BOM: theo bảng trên màn hình nếu đã có, không thì theo default_key."""
-    rank = {id(p): i for i, p in enumerate(asm.order)}
-    return sorted(sorted(parts, key=default_key), key=lambda p: rank.get(id(p), len(rank)))
+    """Thứ tự trong bảng BOM: theo bảng trên màn hình nếu đã có; không thì theo thứ tự người dùng đã xếp, phần
+    chưa xếp theo default_key."""
+    rank = {id(p): i for i, p in enumerate(asm.order)} or manual_ranks(asm)
+    return sorted(sorted(parts, key=default_key), key=lambda p: rank.get(id(p), math.inf))
 
 
 def bom_rows(asm: Assembly, parts: list | None = None) -> list[list[str]]:
@@ -703,14 +714,15 @@ def choose_page(device, pic, rows, heading, measure) -> Page:
     return page
 
 
-def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: float):
+def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: float, mono: bool = True):
     black = QtGui.QColor("#111111")
+    shade = QtGui.QColor(pdf_style.gray(HEAD_COLOR) if mono else HEAD_COLOR)
     y = top
     for r in range(len(table.cells)):
         bold = table.bold[r]
         h = table.heights[r]
         if bold:
-            pt.fillRect(QtCore.QRectF(left, y, table.width, h), QtGui.QColor("#e8ecf0"))
+            pt.fillRect(QtCore.QRectF(left, y, table.width, h), shade)
         pt.setFont(_font(px, bold))
         x, c = left, 0
         for parts, n in zip(table.cells[r], table.spans[r]):
@@ -725,9 +737,11 @@ def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: flo
 
 
 def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
-                        explode: float = DEFAULT_EXPLODE):
+                        explode: float = DEFAULT_EXPLODE, mono: bool = True):
     """Ghi bản vẽ lắp ráp ra PDF 1 trang A4 dọc. colors: màu từng linh kiện theo thứ tự asm.parts;
-    explode: mức tách 0..1 người dùng đã chọn."""
+    explode: mức tách 0..1 người dùng đã chọn; mono: đen trắng, màu linh kiện đổi thành xám cùng độ sáng."""
+    if mono:
+        colors = [pdf_style.gray(c, pdf_style.DARKEST) for c in colors]
     asm = asm.only_shown()                      # linh kiện bỏ tích không vào bản vẽ
     if not asm.parts:
         raise ValueError(tr("Không có gì để xuất."))
@@ -751,6 +765,8 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
     crop = np.ascontiguousarray(img[round(y0 * zoom):round(y1 * zoom), round(x0 * zoom):round(x1 * zoom)])
     ch, cw = crop.shape[:2]
     qimg = QtGui.QImage(crop.data, cw, ch, 3 * cw, QtGui.QImage.Format_RGB888).copy()
+    if mono:
+        qimg = qimg.convertToFormat(QtGui.QImage.Format_Grayscale8)      # không còn chút màu nào, file cũng nhẹ hơn
 
     pdf = QtGui.QPdfWriter(path)
     pdf.setPageSize(QtGui.QPageSize(QtGui.QPageSize.A4))
@@ -782,7 +798,8 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
 
     pt = QtGui.QPainter()
     if not pt.begin(pdf):
-        raise OSError(tr("Không ghi được file PDF (file đang mở ở chương trình khác?)."))
+        raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.",
+                         fn=path))
     try:
         pt.setRenderHint(QtGui.QPainter.LosslessImageRendering)      # không nén JPEG làm nhoè nét
         black = QtGui.QColor("#111111")
@@ -846,7 +863,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         pt.save()
         pt.translate((W - page.table.width * k) / 2, H - M - page.table.height * k)
         pt.scale(k, k)
-        _draw_table(pt, page.table, px, 0, 0)
+        _draw_table(pt, page.table, px, 0, 0, mono)
         pt.restore()
     finally:
         pt.end()

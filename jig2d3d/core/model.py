@@ -12,6 +12,7 @@ import math
 
 import ezdxf
 import numpy as np
+import shapely
 from ezdxf import path as ezpath
 from shapely import make_valid
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
@@ -19,7 +20,7 @@ from shapely.ops import unary_union
 
 from .bigfont import find_bigfont, find_unifont
 from .cad_text import cjk_text_paths, has_cjk
-from . import ignored
+from . import ignored, light_read
 from .naming_config import is_frame_block
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_gerber_layer, parse_layer
 
@@ -29,6 +30,8 @@ NEAR_EDGE = 1.0     # nét layer VAT được vẽ lệch ra ngoài mép tối �
 ENGRAVE_DEPTH = 0.1     # laser khắc chìm vào mặt phôi (mm)
 ENGRAVE_WIDTH = 0.15    # bề rộng rãnh khắc của nét vẽ đơn trên layer LASER (mm)
 CURVE_TYPES = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
+# đối tượng có hình nhưng không phải nét: phần mềm không đọc được, vẽ trên layer gia công là thiếu hẳn hốc / lỗ đó
+AREA_TYPES = {"REGION", "BODY", "3DSOLID", "MLINE", "SOLID", "TRACE", "3DFACE", "MPOLYGON"}
 
 
 @dataclass
@@ -141,7 +144,8 @@ def _entity_shapes(e, layer_override: str | None = None):
     handle = e.dxf.get("handle", "")
     pts = _straight_points(e)
     if pts is not None:            # phần lớn bản vẽ là đoạn thẳng: lấy thẳng các đỉnh (cùng kết quả), khỏi dựng Path
-        paths, single = [pts], True
+        yield _straight_shape(e, t, layer, handle, pts)
+        return
     else:
         try:
             p = ezpath.make_path(e)
@@ -164,6 +168,32 @@ def _entity_shapes(e, layer_override: str | None = None):
         yield Shape(layer, pts, closed, t, handle, segs)
 
 
+def _straight_shape(e, t: str, layer: str, handle: str, pts: np.ndarray) -> Shape:
+    """Shape của LINE / LWPOLYLINE không có cung (hàng chục nghìn nét ở layer mạch in): tính bằng số Python, vì
+    np.linalg.norm / hypot trên mảng 2 phần tử tốn gấp hàng chục lần."""
+    (x0, y0), (x1, y1) = pts[0].tolist(), pts[-1].tolist()
+    gap = math.hypot(x0 - x1, y0 - y1)
+    closed = gap < 1e-6 or (t == "LWPOLYLINE" and bool(e.closed))
+    if closed and gap > 1e-9:
+        pts = np.vstack([pts, pts[:1]])
+    if t == "LINE":
+        return Shape(layer, pts, closed, t, handle, _native_segs(e, closed))
+    return Shape(layer, pts, closed, t, handle, _straight_segs(pts))
+
+
+def _straight_segs(pts: np.ndarray) -> list:
+    q = [tuple(v) for v in pts]                  # giữ kiểu np.float64 như _ocs_segs
+    return [("L", a, b) for a, b in zip(q, q[1:])]
+
+
+def _light_shape(light, i: int) -> Shape:
+    """Dựng lại nét đã rút khỏi file (core/light_read.py), y như _entity_shapes đọc từ ezdxf."""
+    pts = light.points(i)
+    (x0, y0), (x1, y1) = pts[0].tolist(), pts[-1].tolist()
+    closed = bool(light.closed[i]) or math.hypot(x0 - x1, y0 - y1) < 1e-6
+    return Shape(light.layer[i], pts, closed, "LWPOLYLINE", light.handle[i], _straight_segs(pts))
+
+
 def _straight_points(e) -> np.ndarray | None:
     """Đỉnh của LINE / LWPOLYLINE không có cung, đúng như Path của ezdxf sẽ cho. -> None: trường hợp khác
     (cung, mặt phẳng nghiêng / lật, có đỉnh gần trùng nhau) thì để ezdxf dựng Path."""
@@ -172,8 +202,8 @@ def _straight_points(e) -> np.ndarray | None:
         a, b = e.dxf.start, e.dxf.end
         xy = [(a.x, a.y), (b.x, b.y)]
     elif t == "LWPOLYLINE" and tuple(e.dxf.get("extrusion", (0, 0, 1))) == (0, 0, 1):
-        data = e.get_points("xyb")
-        if len(data) < 2 or any(v[2] for v in data):
+        data = np.asarray(e.lwpoints.values).tolist()          # (x, y, rộng đầu, rộng cuối, bulge); nhanh hơn get_points
+        if len(data) < 2 or any(v[4] for v in data):
             return None
         xy = [(v[0], v[1]) for v in data]
         if e.closed and xy[-1] != xy[0]:
@@ -388,9 +418,10 @@ def _polys(geom):
 class JigModel:
     def __init__(self, path: str, *, min_wall: float = 0.6, min_floor: float = 0.6,
                  min_step_chamfer: float = 0.6, min_corner_r: float = 0.0,
-                 overrides: dict[str, LayerRule] | None = None, auto_analyze: bool = True):
+                 overrides: dict[str, LayerRule] | None = None, auto_analyze: bool = True, light: bool = False):
+        """light: cho phép đọc nhanh bản vẽ lắp ghép có mạch in (core/light_read.py); xem thêm `partial`."""
         self.path = path
-        self.doc = ezdxf.readfile(path)
+        self.doc, self._light = self._open(light and not overrides)
         self.min_wall = min_wall                    # thành ngang tối thiểu (thành đứng giữa 2 hốc / hốc với mép phôi)
         self.min_floor = min_floor                  # đế tối thiểu (phần còn lại theo chiều dày)
         self.min_step_chamfer = min_step_chamfer    # chỗ mỏng nhất giữa hạ bậc 1 mặt và mặt vát ở mặt kia
@@ -401,13 +432,38 @@ class JigModel:
         self.shapes: dict[str, list[Shape]] = {}
         self._laser_entities: list | None = None    # block_model: danh sách TEXT/MTEXT riêng của block
         self._laser_cache: dict[str, tuple] = {}
+        self._line_cache: dict[str, tuple] = {}     # layer -> LineString của các nét (xem _lines_of)
+        self._later: dict[str, list[int]] = {}      # layer -> nét đã rút khỏi file, chưa đưa vào shapes (_load_later)
         self._read()
         if overrides:
             self.overrides = {k: v for k, v in overrides.items() if k in self.layers}
+        self.issues: list[Issue] = []               # có sẵn cả khi chưa phân tích (auto_analyze=False)
+        self.ignored: list[Issue] = []
+        self.plate: Polygon | None = None
+        self.thickness: float | None = None
         if auto_analyze:
             self.analyze()
 
     # ------------------------------------------------------------------ đọc
+    def _open(self, light: bool):
+        """(tài liệu, nét đã rút hoặc None). light: bản vẽ lắp ghép thì khỏi dựng đối tượng cho các nét mạch in."""
+        if light:
+            got = light_read.load(self.path, lru_cache(maxsize=None)(lambda name: parse_layer(name).kind))
+            if got is not None:
+                return got
+        return ezdxf.readfile(self.path), None
+
+    @property
+    def partial(self) -> bool:
+        """Tài liệu `doc` thiếu các nét ở layer bỏ qua (chỉ đủ cho xem trước hàng loạt / lắp ghép, không vẽ 2D)."""
+        return self._light is not None
+
+    def _load_later(self):
+        """Đưa các nét đã rút vào shapes trước khi phân tích (dùng chung với các bản sao nông của model)."""
+        for n, idx in self._later.items():
+            self.shapes.setdefault(n, []).extend(_light_shape(self._light, i) for i in idx)
+        self._later.clear()
+
     def _read(self):
         doc = self.doc
         kind_of = lru_cache(maxsize=None)(lambda name: parse_layer(name).kind)     # gọi cho từng đối tượng
@@ -442,24 +498,33 @@ class JigModel:
         asm_rings = [s.pts for s in asm_marks if s.closed] + _chain([s for s in asm_marks if not s.closed], JOIN_TOL)[0]
         self.asm_frames = [p for r in asm_rings if len(r) >= 4
                            for p in (Polygon(r),) if p.is_valid and p.area > 1.0]
+        self._area_blocks: dict[str, bool] = {}             # tên block -> có chứa đối tượng không đọc được không
+        self.unread: dict[str, list] = {}                   # layer -> [(loại đối tượng không đọc được, (x, y) hoặc None)]
+        framed = [(f, *f.bounds) for f in self.asm_frames]
+
+        def in_frame(c: Point) -> bool:
+            return any(f.contains(c) for f in self.asm_frames)
+
         for e, ss in per:
             totals[e.dxf.layer] = totals.get(e.dxf.layer, 0) + 1
+            self.note_unread(e, e.dxf.layer)
             if e in frame_ins or e in export_ins:
                 continue                # chính khối khung: không đọc như linh kiện
             is_ins = e.dxftype() == "INSERT"
             kind = None if is_ins else kind_of(e.dxf.layer)
             if self.asm_frames and kind not in ("LAPGHEP", "XUAT") and (is_ins or ss):
                 if ss:
-                    a = np.vstack([s.pts for s in ss])
-                    c = Point((a[:, 0].min() + a[:, 0].max()) / 2, (a[:, 1].min() + a[:, 1].max()) / 2)
+                    a = ss[0].pts if len(ss) == 1 else np.vstack([s.pts for s in ss])
+                    (ax0, ay0), (ax1, ay1) = a.min(axis=0).tolist(), a.max(axis=0).tolist()
+                    cx, cy = (ax0 + ax1) / 2, (ay0 + ay1) / 2
                 else:
-                    c = Point(e.dxf.insert.x, e.dxf.insert.y)
+                    cx, cy = e.dxf.insert.x, e.dxf.insert.y
                 if is_ins and ss:          # block vắt ngang mép khung: dễ sót linh kiện (tâm ngoài) hoặc khung quá nhỏ
-                    a = np.vstack([s.pts for s in ss])
-                    bb = box(a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max())
+                    bb = box(ax0, ay0, ax1, ay1)
                     if any(bb.intersects(f.exterior) and not f.contains(bb) for f in self.asm_frames):
-                        self.asm_straddle.append((e.dxf.name, bb, any(f.contains(c) for f in self.asm_frames)))
-                if any(f.contains(c) for f in self.asm_frames):
+                        self.asm_straddle.append((e.dxf.name, bb, in_frame(Point(cx, cy))))
+                # xét hộp bao khung trước: hầu hết nét nằm ngoài, khỏi dựng Point cho từng nét
+                if any(x0 <= cx <= x1 and y0 <= cy <= y1 for _, x0, y0, x1, y1 in framed) and in_frame(c := Point(cx, cy)):
                     if is_ins:
                         self.asm_inserts.append(e)
                         asm_at.append(c)
@@ -468,6 +533,16 @@ class JigModel:
                     continue
             for s in ss:
                 self.shapes.setdefault(s.layer, []).append(s)
+        if self._light is not None:     # nét đã rút (đều ở layer bỏ qua): đếm như trên, chưa cần dựng
+            c = self._light.centers()
+            loose = np.zeros(len(c), bool)
+            for f in self.asm_frames:
+                loose |= shapely.contains_xy(f, c)
+            self.asm_loose += int(loose.sum())
+            for n, idx in self._light.by_layer.items():
+                totals[n] = totals.get(n, 0) + len(idx)
+                if rest := [i for i in idx if not loose[i]]:
+                    self._later[n] = rest
         self.asm_skipped = 0            # khung lắp ghép có block nhưng không nằm hẳn trong khung xuất
         if self.export_marked:
             chosen = [f for f in self.asm_frames if self.in_export(f)]
@@ -480,12 +555,34 @@ class JigModel:
             name = lay.dxf.name
             self.layers[name] = LayerInfo(name, abs(lay.color), parse_layer(name),
                                           total=totals.get(name, 0))
-        for name in set(totals) | set(self.shapes):
+        for name in sorted(set(totals) | set(self.shapes)):
             if name not in self.layers:
                 self.layers[name] = LayerInfo(name, 7, parse_layer(name), total=totals.get(name, 0))
         units = doc.header.get("$INSUNITS", 0)
         self.units_ok = units in (0, 4)
         self.units = units
+
+    def note_unread(self, e, layer: str, depth: int = 0):
+        """Ghi lại đối tượng không đọc được thành nét, kể cả nằm trong block chèn (chỉ mở block nào có chứa)."""
+        t = e.dxftype()
+        if t in AREA_TYPES:
+            at = next((e.dxf.get(k) for k in ("vtx0", "start_location") if e.dxf.is_supported(k) and e.dxf.hasattr(k)), None)
+            self.unread.setdefault(layer, []).append((t, None if at is None else (at.x, at.y)))
+        elif t == "INSERT" and depth < 8 and self._has_area(e.dxf.name):
+            try:
+                for ve in list(e.virtual_entities()):
+                    self.note_unread(ve, layer if ve.dxf.layer == "0" else ve.dxf.layer, depth + 1)
+            except Exception:
+                pass
+
+    def _has_area(self, name: str, depth: int = 0) -> bool:
+        known = self._area_blocks
+        if name not in known:
+            known[name] = False
+            known[name] = depth < 8 and any(
+                e.dxftype() in AREA_TYPES or (e.dxftype() == "INSERT" and self._has_area(e.dxf.name, depth + 1))
+                for e in self.doc.blocks.get(name) or ())
+        return known[name]
 
     def in_export(self, poly) -> bool:
         """Hình nằm hẳn trong khung 'xuatbanve'."""
@@ -506,6 +603,9 @@ class JigModel:
 
     def reparse_rules(self):
         """Đọc lại quy tắc tên layer / block từ cấu hình mới và phân tích lại (giữ nguyên overrides tay)."""
+        if self._light is not None:      # layer từng bỏ qua có thể thành layer gia công: cần đủ nét
+            self.doc, self._light = self._open(False)
+            self._later = {}
         self.layers = {}
         self.shapes = {}
         self._read()
@@ -514,6 +614,7 @@ class JigModel:
 
     # ------------------------------------------------------------ phân tích
     def analyze(self):
+        self._load_later()
         self.issues: list[Issue] = []
         self.ignored: list[Issue] = []          # người dùng bỏ qua
         self.plate: Polygon | None = None
@@ -525,6 +626,7 @@ class JigModel:
         self.open_paths: dict[str, tuple] = {}   # VAT, LASER
         self._bands: dict[str, list] = {}
         self._laser_cache: dict[str, tuple] = {}
+        self._laser_failed: dict[str, str] = {}  # layer khắc có chữ không dựng được -> lý do
         self.open_lines: list = []   # [(layer, LineString)] nét hở
         self.steps: dict[str, list] = {}
         add = self.issues.append
@@ -560,12 +662,20 @@ class JigModel:
         T = self.thickness
         zone = self.plate.buffer(0.01)
 
+        for n, found in self.unread.items():         # chỉ báo cái nằm trên tấm này (REGION… không có toạ độ thì luôn báo)
+            kinds: dict[str, int] = {}
+            for t, at in found:
+                if at is None or shapely.intersects_xy(zone, *at):
+                    kinds[t] = kinds.get(t, 0) + 1
+            if kinds and n in self.layers and self.rule(n).kind in ("PHOI", "F", "B", "THR", "VAT", "DAO", "VTOOL"):
+                what = ", ".join(f"{k} {t}" for t, k in sorted(kinds.items()))
+                add(Issue("warning", f"Layer '{n}' có {what} không đọc được thành nét nên KHÔNG được gia công. "
+                                     "Dùng lệnh EXPLODE (X) trong CAD rồi lưu lại.", n))
+
+        touching = self._shapes_on(self.plate, zone)
+
         def inside(s: Shape):
-            g = LineString(s.pts) if len(s.pts) > 1 else Point(s.pts[0])
-            if g.intersects(zone):
-                return True
-            # nét kín bao trùm cả phôi (vẽ to hơn phôi) -> vẫn xét: phay toàn bộ bên trong nét
-            return bool(s.closed and len(s.pts) > 2 and make_valid(Polygon(s.pts)).contains(self.plate))
+            return id(s) in touching
 
         edge_zone = self.plate.buffer(NEAR_EDGE + 0.01)
         other = [p for p, _, _ in cands[1:]]
@@ -645,6 +755,42 @@ class JigModel:
         order = {"error": 0, "warning": 1, "info": 2}
         self.issues.sort(key=lambda i: order[i.level])
         ignored.apply(self, self.path)
+
+    def _lines_of(self, layer: str):
+        """(nét, LineString, hộp bao) của 1 layer, dựng 1 lần rồi dùng chung cho mọi linh kiện của bản vẽ
+        (part_model chép nông nên cùng `shapes`)."""
+        shapes = self.shapes[layer]
+        hit = self._line_cache.get(layer)
+        if hit is None or hit[0] is not shapes or hit[1] != len(shapes):
+            sizes = [len(s.pts) for s in shapes]
+            if min(sizes, default=2) > 1:
+                lines = shapely.linestrings(np.vstack([s.pts for s in shapes]), indices=np.repeat(np.arange(len(sizes)), sizes))
+            else:
+                lines = np.array([LineString(s.pts) if len(s.pts) > 1 else Point(s.pts[0]) for s in shapes], dtype=object)
+            hit = self._line_cache[layer] = (shapes, len(shapes), lines, shapely.bounds(lines))
+        return hit[2:]
+
+    def _shapes_on(self, plate, zone) -> set[int]:
+        """id của mọi nét chạm phôi (`zone` = phôi nới 0.01 mm), hoặc nét kín bao trùm cả phôi (vẽ to hơn phôi ->
+        vẫn xét: phay toàn bộ bên trong nét). Tính cả layer 1 lượt; lọc hộp bao trước nên bản vẽ hàng chục nghìn
+        nét, nhiều linh kiện không phải thử từng nét với từng phôi."""
+        shapely.prepare(zone)
+        x0, y0, x1, y1 = zone.bounds
+        px0, py0, px1, py1 = plate.bounds
+        out: set[int] = set()
+        for n, shapes in self.shapes.items():
+            if not shapes:
+                continue
+            lines, b = self._lines_of(n)
+            near = np.flatnonzero((b[:, 0] <= x1) & (b[:, 2] >= x0) & (b[:, 1] <= y1) & (b[:, 3] >= y0))
+            on = shapely.intersects(zone, lines[near])
+            out.update(id(shapes[i]) for i in near[on].tolist())
+            for i in near[~on].tolist():
+                s, (bx0, by0, bx1, by1) = shapes[i], b[i]
+                if (s.closed and len(s.pts) > 2 and bx0 <= px0 and by0 <= py0 and bx1 >= px1 and by1 >= py1
+                        and make_valid(Polygon(s.pts)).contains(plate)):
+                    out.add(id(s))
+        return out
 
     def _plate_cands(self):
         """Mọi nét kín trên layer PHOI: [(polygon, layer, segs)]."""
@@ -815,6 +961,26 @@ class JigModel:
         near = sorted({n for n, ln in self.open_lines if ln.distance(geom) < 1.0})
         return f"; gần nét hở ở layer {', '.join(near)} - có thể do nét hở" if near else ""
 
+    def _near_walls(self, cut, mat, w: float) -> list[tuple]:
+        """[(khoảng cách, vùng thành, vùng rộng hơn quanh nó)] giữa từng cặp hốc rời nhau, và giữa hốc với mép phôi, hẹp hơn `w`.
+        cut: vùng bị cắt, mat: phần còn lại ở cùng độ cao. Khe dưới 0.05 mm coi như đã chạm nhau."""
+        holes = _polys(cut)
+        tree = shapely.STRtree(holes)
+        out = []
+
+        def add(a, b, gap):
+            if 0.05 <= gap < w - 1e-3:
+                q = a.buffer(w / 2).intersection(b.buffer(w / 2)).intersection(mat)
+                if not q.is_empty:
+                    out.append((gap, q, a.buffer(w).intersection(b.buffer(w))))
+        for i, j in zip(*tree.query(holes, predicate="dwithin", distance=w).tolist()):
+            if i < j:
+                add(holes[i], holes[j], holes[i].distance(holes[j]))
+        rim = self.plate.boundary
+        for i in tree.query(rim, predicate="dwithin", distance=w).tolist():
+            add(holes[i], rim, holes[i].distance(rim))
+        return out
+
     def _check_ribs(self, T):
         """Thành ngang mỏng: thành đứng giữa các hốc / hốc với mép phôi < thành ngang tối thiểu."""
         w = self.min_wall
@@ -833,6 +999,13 @@ class JigModel:
             bcum.append((d, acc))
         thr_u = unary_union(thr) if thr else None
         found = []   # [(bề rộng, polygon)]
+
+        def keep(width, p):
+            for k, (w0, q) in enumerate(found):
+                if q.intersects(p):
+                    found[k] = (min(w0, width), q.union(p))
+                    return
+            found.append((width, p))
         seen: set[bytes] = set()     # nhiều độ cao cho ra đúng mảnh thành cũ: xét 1 lần (đo bề rộng rất tốn)
         for h0, h1 in zip(hs, hs[1:]):
             if h1 - h0 < 1e-3:
@@ -845,6 +1018,11 @@ class JigModel:
             mat = self.plate.difference(unary_union(cut))
             if mat.is_empty:
                 continue
+            # biên cong (lỗ tròn cạnh nhau, lỗ tròn sát mép phôi) chỉ gần nhau ở 1 điểm: mảnh thành quá nhỏ để phép
+            # co - nở bên dưới bắt được, hoặc đo ra bề rộng sai -> đo thẳng khoảng cách từng cặp hốc, hốc với mép phôi
+            near = self._near_walls(unary_union(cut), mat, w)
+            for gap, q, _ in near:
+                keep(gap, q)
             opened = mat.buffer(-w / 2, join_style=2).buffer(w / 2, join_style=2)
             for p in _polys(mat.difference(opened.buffer(1e-4))):
                 if p.area < 0.5 * w * w:
@@ -856,6 +1034,8 @@ class JigModel:
                 if key in seen:
                     continue
                 seen.add(key)
+                if any(p.difference(z).area < 0.1 * p.area for _, _, z in near if z.intersects(p)):
+                    continue                    # mảnh của chính thành vừa đo ở trên: chỗ hẹp nhất đã biết
                 try:
                     from shapely import maximum_inscribed_circle
                     width = 2 * maximum_inscribed_circle(p, 0.02).length
@@ -863,12 +1043,7 @@ class JigModel:
                     width = 2 * p.area / max(p.length, 1e-9)
                 if width < 0.05 or width >= w - 1e-3:
                     continue
-                for k, (w0, q) in enumerate(found):
-                    if q.intersects(p):
-                        found[k] = (min(w0, width), q.union(p))
-                        break
-                else:
-                    found.append((width, p))
+                keep(width, p)
         groups: dict[int, list] = {}         # gộp theo khoảng 0.1 mm
         for width, p in found:
             groups.setdefault(int(width * 10 + 1e-6), []).append((width, p))
@@ -1002,16 +1177,29 @@ class JigModel:
 
     def depth_at(self, x, y, side="F"):
         """Độ sâu đã phay tại điểm (x, y) tính từ mặt F hoặc B. Thủng -> inf."""
-        pt = Point(x, y)
-        if not self.plate.covers(pt):
+        x, y = float(x), float(y)
+        plate, holes, bands = self._depth_zones(side)
+        if not shapely.intersects_xy(plate, x, y):         # với 1 điểm: intersects = covers
             return float("inf")
-        for n in self.layers_of("THR"):
-            if n in self.regions and self.regions[n].covers(pt):
+        for g in holes:
+            if shapely.intersects_xy(g, x, y):
                 return float("inf")
-        for d, g in self.depth_bands(side):
-            if g.covers(pt):
+        for d, g in bands:
+            if shapely.intersects_xy(g, x, y):
                 return d
         return 0.0
+
+    def _depth_zones(self, side):
+        """(phôi, các vùng thủng, các dải độ sâu) đã lập chỉ mục: depth_at được gọi hàng chục nghìn lần khi dò mép vát."""
+        cache = self.__dict__.setdefault("_bands", {})
+        key = ("depth_at", side)
+        if key not in cache:
+            holes = [self.regions[n] for n in self.layers_of("THR") if n in self.regions]
+            bands = self.depth_bands(side)
+            for g in (self.plate, *holes, *(g for _, g in bands)):
+                shapely.prepare(g)
+            cache[key] = self.plate, holes, bands
+        return cache[key]
 
     def chamfer_depth_at(self, x, y, side="F") -> float:
         """Độ sâu tổng tại (x, y) trên mặt `side`, có tính thêm dao vát V (VTOOL) và vát cạnh (VAT)."""
@@ -1177,8 +1365,9 @@ class JigModel:
                 for tmp_name in tmp_blocks:
                     if tmp_name in self.doc.blocks:
                         self.doc.blocks.delete_block(tmp_name, safe=False)
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
+            self._laser_failed[layer] = str(e) or type(e).__name__
         self._laser_cache[layer] = (out, strokes, missing)
         return self._laser_cache[layer]
 
@@ -1209,6 +1398,9 @@ class JigModel:
     def _check_laser(self):
         for n in self.layers_of("LASER"):
             missing = self._laser_texts(n)[2]
+            if n in self._laser_failed:
+                self.issues.append(Issue("error", f"Layer '{n}': không dựng được chữ khắc ({self._laser_failed[n]}), "
+                                                  "3D và STEP sẽ THIẾU chữ trên layer này.", n))
             if missing:
                 self.issues.append(Issue("warning", f"Layer '{n}': thiếu font, không khắc được chữ "
                                                     f"'{''.join(sorted(missing))}'.", n))

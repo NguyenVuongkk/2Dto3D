@@ -31,6 +31,8 @@ from ..core.naming_config import (
     validate_config,
 )
 from ..core.rules import KINDS, fmt, parse_layer
+from ..core import naming_config as nc, safe_file
+from ..core.safe_file import why
 from ..i18n import tr
 from . import theme
 from .cost_settings import CostTab
@@ -92,12 +94,21 @@ def _block_syntax_preview(kw: str, role: str) -> str:
 class NamingSettingsDialog(QtWidgets.QDialog):
     """Hộp thoại chỉnh sửa quy tắc đặt tên layer (tab 1) và tên block (tab 2)."""
 
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.KeyPress and ev.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            return True
+        return super().eventFilter(obj, ev)
+
     def __init__(self, parent=None, on_saved=None, initial_config: NamingConfig | None = None):
         super().__init__(parent)
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
-        self.resize(1020, 680)
+        room = (parent or self).screen().availableGeometry()       # rộng hơn cho cột Ghi chú / bảng vật liệu, không quá màn hình
+        self.resize(min(1360, room.width() - 80), min(800, room.height() - 80))
         self._on_saved = on_saved
         self._loading = False
+        for m in (nc, mt):                          # lúc mở phần mềm file đang bị giữ: đọc lại
+            if safe_file.held(m.config_path()):
+                m.reload()
         self._cost_cfg = cost_mod.load_config()     # đơn giá + lượng dư vật liệu (cột chi phí của bảng vật liệu)
 
         root = QtWidgets.QVBoxLayout(self)
@@ -189,6 +200,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.probe_edit = QtWidgets.QLineEdit()
         self.probe_edit.setClearButtonEnabled(True)
         self.probe_edit.textChanged.connect(self._update_probe)
+        self.probe_edit.installEventFilter(self)          # Enter ở ô thử tên: không được lưu + đóng cả hộp thoại
         probe_row.addWidget(self.lbl_probe)
         probe_row.addWidget(self.probe_edit, 2)
         self.lbl_probe_out = QtWidgets.QLabel()
@@ -218,6 +230,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         foot.addWidget(self.btn_cancel)
         root.addLayout(foot)
 
+        paths = (nc.config_path(), mt.config_path(), os.path.join(cost_mod.config_dir(), "chi_phi.json"), cost_mod.PriceBook.path())
+        self._unread = next((p for p in paths if safe_file.held(p)), "")      # bảng đang trống vì chưa đọc được file
         self.load_config_into_tables(initial_config if initial_config is not None else get_config())
         self.load_materials_into_table(mt.get_config())
         self.retranslate()
@@ -638,10 +652,17 @@ class NamingSettingsDialog(QtWidgets.QDialog):
                 QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), tr(
                     "Không thể lưu vì còn lỗi ở phần chi phí:\n\n{errs}", errs="\n".join((cost_errs + book_errs)[:8])))
             return False
-        save_config(self.build_config())
-        mt.save_config(self.build_material_config())
-        cost_mod.save_config(cost_cfg)
-        book.save()
+        try:
+            if self._unread:
+                raise safe_file.NotReadYet(self._unread)
+            save_config(self.build_config())
+            mt.save_config(self.build_material_config())
+            cost_mod.save_config(cost_cfg)
+            book.save()
+        except OSError as e:
+            if interactive:
+                QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), tr("Không lưu được: {e}", e=why(e)))
+            return False
         if self._on_saved is not None:
             self._on_saved()
         return True

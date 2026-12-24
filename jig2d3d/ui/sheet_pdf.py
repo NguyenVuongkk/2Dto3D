@@ -10,9 +10,11 @@ import os
 import re
 
 import ezdxf
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import drawing_sheet as ds
+from ..i18n import tr
 
 PAGE_LONG_MM = 420.0
 
@@ -55,7 +57,7 @@ def _cache_font_lookup() -> None:
         manager.find_font_name = functools.lru_cache(maxsize=256)(manager.find_font_name)
 
 
-def _scene(doc) -> QtWidgets.QGraphicsScene:
+def _scene(doc, windows=None) -> QtWidgets.QGraphicsScene:
     _cache_font_lookup()
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
@@ -64,23 +66,49 @@ def _scene(doc) -> QtWidgets.QGraphicsScene:
         if e.dxf.char_height > 0:
             e.text = _paragraph_units(e.text, e.dxf.char_height)
         _widen(e)
+    if windows:
+        near = _near_filter(windows)
     scene = QtWidgets.QGraphicsScene()
     cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
-    Frontend(RenderContext(doc), PyQtBackend(scene), config=cfg).draw_layout(doc.modelspace())
+    Frontend(RenderContext(doc), PyQtBackend(scene), config=cfg).draw_layout(
+        doc.modelspace(), filter_func=near if windows else None)
     return scene
+
+
+def _near_filter(windows):
+    """Hàm lọc cho ezdxf: bỏ các nét thẳng nằm hẳn ngoài mọi khung in (bản vẽ gốc có hàng chục nghìn nét mạch in)."""
+    def near(e) -> bool:
+        t = e.dxftype()
+        if t not in ("LINE", "LWPOLYLINE") or tuple(e.dxf.get("extrusion", (0, 0, 1))) != (0, 0, 1):
+            return True
+        if t == "LWPOLYLINE":
+            v = np.asarray(e.lwpoints.values)         # mỗi đỉnh: x, y, rộng đầu, rộng cuối, bulge
+            if not len(v) or v[:, 2:].any() or e.dxf.get("const_width", 0):
+                return True                      # có cung / có bề rộng nét: vẽ như cũ
+            xs, ys = v[:, 0].tolist(), v[:, 1].tolist()
+        else:
+            a, b = e.dxf.start, e.dxf.end
+            xs, ys = (a.x, b.x), (a.y, b.y)
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        return any(x0 <= w[2] + w[2] - w[0] and x1 >= w[0] - (w[2] - w[0])
+                   and y0 <= w[3] + w[3] - w[1] and y1 >= w[1] - (w[3] - w[1]) for w in windows)
+    return near
 
 
 def export_pdfs(dxf_path: str, out_dir: str | None = None, only_filled: bool = True) -> list[str]:
     """Xuất PDF các khung trong `dxf_path`; trả danh sách file đã ghi (theo thứ tự trái -> phải)."""
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    with open(dxf_path, "rb") as f:                # bản vẽ chưa có khung nào: biết ngay, khỏi đọc cả file vài giây
+        if ds.FRAME_LAYER.encode() not in f.read().lower():
+            return []
     doc = ezdxf.readfile(dxf_path)
     frames = [f for f in ds.find_frames(doc) if f.filled or not only_filled]
     out_dir = out_dir or pdf_dir(dxf_path)
     if not frames:
         return []
     os.makedirs(out_dir, exist_ok=True)
-    scene = _scene(doc)
-    written, used = [], set()
+    scene = _scene(doc, [f.bounds for f in frames])
+    written, used, locked = [], set(), []
     for n, f in enumerate(frames, start=1):
         x0, y0, x1, y1 = f.bounds
         name = _safe(f.code) if f.code else f"khung_{n:02d}"
@@ -95,7 +123,10 @@ def export_pdfs(dxf_path: str, out_dir: str | None = None, only_filled: bool = T
         pdf.setPageSize(QtGui.QPageSize(QtCore.QSizeF(w_mm, h_mm), QtGui.QPageSize.Millimeter))
         pdf.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
         pdf.setCreator("2Dto3D")
-        painter = QtGui.QPainter(pdf)
+        painter = QtGui.QPainter()
+        if not painter.begin(pdf):               # đang mở ở trình xem PDF: bản cũ còn nguyên, phải báo kẻo in nhầm
+            locked.append(name + ".pdf")
+            continue
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         # scene của ezdxf để nguyên toạ độ CAD (trục Y hướng lên), khung nhìn của ezdxf lật Y -> lật ở đây
         painter.translate(0, pdf.height())
@@ -104,4 +135,7 @@ def export_pdfs(dxf_path: str, out_dir: str | None = None, only_filled: bool = T
         scene.render(painter, QtCore.QRectF(0, 0, pdf.width(), pdf.height()), src)
         painter.end()
         written.append(path)
+    if locked:
+        raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.",
+                         fn=", ".join(locked)))
     return written

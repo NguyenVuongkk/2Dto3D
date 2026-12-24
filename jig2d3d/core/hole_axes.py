@@ -17,6 +17,7 @@ MAX_ROUND_R = 15.0      # linh kiện tròn to hơn thì không coi là ốc / �
 SAME_AXIS = 0.3         # tâm lệch không quá chừng này (mm) thì cùng 1 trục
 TOUCH = 2.0             # lúc lắp, 2 linh kiện cách nhau theo Z quá chừng này thì không bắt vào nhau
 SAMPLE = 0.25           # bước dò che khuất (mm)
+STRIP = 4.0             # tam giác rộng hơn chừng này (mm, theo chiều ngang hình) thì đoạn nào cũng phải xét
 MISALIGN = 0.05         # 2 lỗ lắp chồng lệch tâm quá chừng này (mm) thì báo lỗ vẽ lệch
 SIMILAR = 2.5           # chỉ so lỗ cỡ gần nhau (ren / lỗ thoát / thân ốc); lỗ tránh to hơn nhiều thì bỏ qua
 
@@ -118,16 +119,23 @@ def _area(ring) -> float:
     return float(np.dot(x[:-1], y[1:]) - np.dot(y[:-1], x[1:])) / 2
 
 
+def _part_holes(asm: Assembly, p) -> list[tuple[float, float, float, float, float]]:
+    """mesh_holes_r của linh kiện, nhớ trong bộ lắp ghép: các lần chèn giống nhau, và lần xuất PDF sau khi đã kiểm
+    lỗ lệch, không phải dò lại."""
+    cache = asm.__dict__.setdefault("_hole_cache", {})
+    key = id(p.verts)
+    if key not in cache:
+        cache[key] = (p.verts, mesh_holes_r(p.verts, p.tris))     # giữ verts để id không bị dùng lại
+    return cache[key][1]
+
+
 def _axis_points(asm: Assembly) -> list[tuple[float, float, int, float, float]]:
     """[(x, y, số linh kiện, z thấp, z cao)] theo toạ độ thế giới lúc lắp."""
-    cache: dict[int, list] = {}
     out = []
     for i, p in enumerate(asm.parts):
         if p.bn.pos == "CHOT":
             continue
-        if id(p.verts) not in cache:                        # các lần chèn giống nhau chỉ dò 1 lần
-            cache[id(p.verts)] = mesh_holes(p.verts, p.tris)
-        own = [(x + p.x0, y + p.y0, i, lo + p.z0, hi + p.z0) for x, y, lo, hi in cache[id(p.verts)]]
+        own = [(x + p.x0, y + p.y0, i, lo + p.z0, hi + p.z0) for x, y, lo, hi, _ in _part_holes(asm, p)]
         center = _round_center(p)
         if center is not None:
             # thân linh kiện tròn thay cho các lỗ đồng tâm của nó
@@ -173,13 +181,9 @@ def hole_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
 def misaligned_holes(asm: Assembly) -> list[tuple[str, str, float, float, float]]:
     """[(block a, block b, x, y, độ lệch)] lỗ tròn cỡ gần nhau của 2 linh kiện lắp sát nhau (theo Z), tâm lỗ này nằm
     trong lỗ kia nhưng không trùng tâm – gần như chắc chắn là vẽ lệch. Toạ độ thế giới, vị trí lắp (chưa tách)."""
-    cache = asm.__dict__.setdefault("_hole_cache", {})
     pts = []                                              # (x, y, r, linh kiện, z thấp, z cao)
     for i, p in enumerate(asm.parts):
-        key = id(p.verts)
-        if key not in cache:
-            cache[key] = (p.verts, mesh_holes_r(p.verts, p.tris))     # giữ verts để id không bị dùng lại
-        pts += [(x + p.x0, y + p.y0, r, i, lo + p.z0, hi + p.z0) for x, y, lo, hi, r in cache[key][1]]
+        pts += [(x + p.x0, y + p.y0, r, i, lo + p.z0, hi + p.z0) for x, y, lo, hi, r in _part_holes(asm, p)]
         center = _round_center(p)
         if center is not None and p.bn.pos != "CHOT":               # thân ốc / đệm / chốt tròn
             x0, _, x1, _ = p.plate.bounds
@@ -213,14 +217,21 @@ def visible_spans(segments, triangles: np.ndarray, toward_viewer) -> list[tuple[
     basis = np.array([u, np.cross(d, u), d])
     tri = triangles @ basis.T               # (ngang, dọc, sâu)
     lo, hi = tri.min(axis=1), tri.max(axis=1)
+    # tam giác hẹp xếp theo mép trái: mỗi đoạn chỉ xét dải STRIP quanh nó thay vì quét cả lưới vài trăm nghìn mặt
+    wide = hi[:, 0] - lo[:, 0] > STRIP
+    narrow = np.flatnonzero(~wide)
+    narrow = narrow[np.argsort(lo[narrow, 0])]
+    left, wide = lo[narrow, 0], np.flatnonzero(wide)
     out = []
     for a, b in segments:
         a, b = np.asarray(a, float), np.asarray(b, float)
         n = min(1000, max(2, int(np.linalg.norm(b - a) / SAMPLE) + 1))
         points = a + (b - a) * np.linspace(0.0, 1.0, n)[:, None]
         q = points @ basis.T
-        near = ((lo[:, 0] <= q[0, 0]) & (hi[:, 0] >= q[0, 0]) & (lo[:, 1] <= q[:, 1].max())
-                & (hi[:, 1] >= q[:, 1].min()) & (hi[:, 2] > q[:, 2].min()))
+        near = np.concatenate([narrow[np.searchsorted(left, q[0, 0] - STRIP - 1e-6):
+                                      np.searchsorted(left, q[0, 0], side="right")], wide])
+        near = near[(lo[near, 0] <= q[0, 0]) & (hi[near, 0] >= q[0, 0]) & (lo[near, 1] <= q[:, 1].max())
+                    & (hi[near, 1] >= q[:, 1].min()) & (hi[near, 2] > q[:, 2].min())]
         p0, p1, p2 = tri[near, 0], tri[near, 1], tri[near, 2]
         e1, e2 = p1 - p0, p2 - p0
         det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]

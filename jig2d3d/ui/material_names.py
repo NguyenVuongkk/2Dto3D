@@ -15,6 +15,9 @@ class MaterialNamesDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("Đổi tên vật liệu"))
         self.resize(640, 480)
+        from ..core import safe_file
+        if safe_file.held(mt.config_path()):
+            mt.reload()
         self.cfg = mt.get_config()
         self.renames: dict[str, str] = {}
         self.orig: list[str | None] = [m.name for m in self.cfg.materials]    # tên gốc từng dòng, None = dòng mới

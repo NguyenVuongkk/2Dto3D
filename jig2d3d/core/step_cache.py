@@ -15,7 +15,7 @@ import shapely
 
 LOG = logging.getLogger("jig2d3d")
 VERSION = 1
-MIN_SIZE = 1_000_000            # byte – file nhỏ đọc đã nhanh, không cần đệm
+MIN_SIZE = 50_000               # byte – file nhỏ hơn đọc đã nhanh, không cần đệm
 MAX_TOTAL = 800_000_000         # byte – quá thì xoá mục lâu không dùng nhất
 _dir_override: str | None = None
 
@@ -60,10 +60,18 @@ def load(path: str, orient: str, tol: float):
         return None
 
 
-def save(path: str, orient: str, tol: float, shape, verts, tris, outline):
+def key_of(path: str, orient: str, tol: float) -> str | None:
+    """Khoá của mục đệm, lấy TRƯỚC khi đọc file (xem `save`)."""
     try:
-        stem = _stem(path, orient, tol)
-        if stem is None:
+        return _stem(path, orient, tol)
+    except OSError:
+        return None
+
+
+def save(path: str, orient: str, tol: float, stem: str | None, shape, verts, tris, outline):
+    """stem: `key_of` lúc chưa đọc. File bị ghi đè trong lúc đọc thì khối này là của bản cũ (hoặc nửa vời): không lưu."""
+    try:
+        if stem is None or stem != _stem(path, orient, tol):
             return
         from OCP.BinTools import BinTools
         os.makedirs(cache_dir(), exist_ok=True)

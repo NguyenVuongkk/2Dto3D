@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
+import shapely
 from ezdxf import bbox as dxfbbox
 from shapely.geometry import Polygon, box
 
@@ -176,9 +177,10 @@ def select_parts(model: JigModel, today: datetime.date | None = None) -> Selecti
     # chữ bên dưới: chữ thuộc về viền phôi nằm ngay phía trên nó (x của chữ nằm trong bề ngang phôi)
     plates = [p.plate for p in parts]
     best: dict[int, tuple[float, str]] = {}
+    grown = np.array([p.buffer(0.5) for p in plates], dtype=object)      # nới 1 lần, dùng cho mọi chữ
+    shapely.prepare(grown)
     for text, cx, ytop, cy in _texts(model.doc):
-        from shapely.geometry import Point
-        if any(p.buffer(0.5).contains(Point(cx, cy)) for p in plates):
+        if shapely.contains_xy(grown, cx, cy).any():
             continue                      # chữ khắc laser nằm trong phôi: không phải tên
         owner, gap = None, None
         for i, p in enumerate(plates):
@@ -299,8 +301,11 @@ def part_model(base: JigModel, part: Part) -> JigModel:
     return m
 
 
-def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", color: str = "") -> float:
-    """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V)."""
+def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", color: str = "",
+                     shapes: dict | None = None, notes: list | None = None) -> float:
+    """Ghi STEP của 1 linh kiện; trả về thể tích (mm³). mode: 'exact' (cung thật) | 'mesh' (đủ vát V).
+    shapes: {id(model): khối đã dựng} dùng chung trong 1 lần xuất (file lắp ráp khỏi dựng lại).
+    notes: nhận thêm (tên, ghi chú của step.build_step_shape), vd cạnh không vát được."""
     if mode == "mesh":
         from .step_mesh import save_step_mesh
         from .step_surfaces import arc_centers
@@ -311,7 +316,9 @@ def export_part_step(pm: JigModel, path: str, name: str, mode: str = "exact", co
             recolor_step(path, name, part_rgb(color))
         return mesh_volume(v, t)
     from .step import build_step_shape, save_step, save_step_colored, shape_volume
-    shape = build_step_shape(pm)
+    shape = build_step_shape(pm, None if notes is None else lambda text: notes.append((name, text)))
+    if shapes is not None:
+        shapes[id(pm)] = shape
     if part_rgb(color):
         save_step_colored(path, shape, name, part_rgb(color))
     else:
@@ -333,13 +340,14 @@ def asm_part_files(parts) -> list[tuple]:
     return list(zip(uniq.values(), names))
 
 
-def export_asm_part(p, path: str, name: str, mode: str = "exact") -> float:
+def export_asm_part(p, path: str, name: str, mode: str = "exact", shapes: dict | None = None,
+                    notes: list | None = None) -> float:
     """Ghi STEP riêng 1 linh kiện của bộ lắp ghép (block 2D hoặc khối gốc từ file STEP); trả về thể tích (mm³)."""
     if p.shape is None:
-        return export_part_step(p.model, path, name, mode, p.color)
-    from .step import save_step, save_step_colored, shape_volume
+        return export_part_step(p.model, path, name, mode, p.color, shapes, notes)
+    from .step import save_step, save_step_colored
     if part_rgb(p.color):
         save_step_colored(path, p.shape, name, part_rgb(p.color))
     else:
         save_step(path, p.shape, name)
-    return shape_volume(p.shape)
+    return p.volume             # theo lưới: tích phân trên khối bảng mạch hàng trăm mảnh mất nhiều giây

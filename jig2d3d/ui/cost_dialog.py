@@ -13,8 +13,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import cost
 from ..core.materials import material_label
+from ..core.safe_file import why
 from ..i18n import tr
-from . import theme
+from . import pdf_style, theme
 
 (C_NAME, C_KIND, C_QTY, C_MAT, C_BLANK, C_KG, C_MATC, C_TIME, C_MACH, C_BUY, C_TOTAL, C_NOTE) = range(12)
 HEADERS = ("Linh kiện", "Loại", "SL / bộ", "Vật liệu", "Phôi thô (mm)", "Khối lượng phôi (kg)", "Tiền vật liệu / cái",
@@ -46,6 +47,9 @@ def time_text(r: cost.CostRow) -> str:
         return ""
     t = cost.fmt_time(r.seconds)
     return t + (" " + tr("(tay)") if r.time_src == "tay" else "")
+
+
+_rate_jobs: list = []         # luồng lấy tỷ giá chưa xong của hộp thoại đã đóng: giữ tới khi tự kết thúc
 
 
 class RateJob(QtCore.QThread):
@@ -194,6 +198,7 @@ class CostDialog(QtWidgets.QDialog):
                         it.setFont(f)
                     if c == C_NOTE and r.notes:
                         it.setForeground(warn)
+                        it.setToolTip("\n".join(r.notes))
                     it.setData(QtCore.Qt.UserRole, i)
                     self.table.setItem(i, c, it)
             self.table.resizeColumnsToContents()
@@ -242,7 +247,7 @@ class CostDialog(QtWidgets.QDialog):
         except ValueError:
             QtWidgets.QMessageBox.warning(self, tr("Chi phí"), tr("'{v}' không phải số hợp lệ.", v=text))
         except OSError as e:
-            QtWidgets.QMessageBox.warning(self, tr("Chi phí"), tr("Không lưu được: {e}", e=str(e)))
+            QtWidgets.QMessageBox.warning(self, tr("Chi phí"), tr("Không lưu được: {e}", e=why(e)))
         QtCore.QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------------ nút
@@ -270,7 +275,8 @@ class CostDialog(QtWidgets.QDialog):
         if not path:
             return
         try:
-            write_cost_pdf(path, self.name, self.report, self.cfg, self.times, self.cny())
+            write_cost_pdf(path, self.name, self.report, self.cfg, self.times, self.cny(),
+                           mono=not pdf_style.in_color())
         except Exception as e:
             traceback.print_exc()
             QtWidgets.QMessageBox.warning(self, "PDF", tr("Lỗi xuất PDF:\n{e}", e=str(e) or type(e).__name__))
@@ -281,8 +287,10 @@ class CostDialog(QtWidgets.QDialog):
 
     def done(self, r):
         if self._job is not None and self._job.isRunning():
-            self._job.done.disconnect()
-            self._job.wait(10000)
+            job = self._job                      # đừng đợi: mạng chậm thì cửa sổ đứng tới 8 giây
+            job.done.disconnect()
+            _rate_jobs.append(job)
+            job.finished.connect(lambda: _rate_jobs.remove(job) if job in _rate_jobs else None)
         super().done(r)
 
 
@@ -297,7 +305,7 @@ def ask_import_times(parent, asm) -> bool:
         _, ok, missing = cost.import_times(asm, fn)
     except Exception as e:
         traceback.print_exc()
-        QtWidgets.QMessageBox.warning(parent, tr("Nhập thời gian gia công"), str(e) or type(e).__name__)
+        QtWidgets.QMessageBox.warning(parent, tr("Nhập thời gian gia công"), why(e))
         return False
     st.setValue("time_dir", os.path.dirname(fn))
     msg = tr("Đã nhập thời gian cho {n} linh kiện gia công.", n=len(ok))
@@ -314,8 +322,12 @@ def open_cost(parent, asm, name: str):
 
 # --------------------------------------------------------------------------- PDF
 def write_cost_pdf(path: str, name: str, rep: cost.CostReport, cfg: cost.CostConfig, times: cost.DrawingTimes,
-                   cny: bool):
-    """Báo cáo chi phí A4 ngang: thông tin chung, bảng từng linh kiện (tự sang trang), tổng cộng."""
+                   cny: bool, mono: bool = True):
+    """Báo cáo chi phí A4 ngang: thông tin chung, bảng từng linh kiện (tự sang trang), tổng cộng.
+    mono: đen trắng (mặc định của mọi PDF, xem pdf_style)."""
+    shade, alert = "#dfe6ee", "#c0392b"
+    if mono:
+        shade, alert = pdf_style.gray(shade), "black"
     def money(v):
         return cost.money(v, cfg.rate_cny, cny)
 
@@ -340,7 +352,10 @@ def write_cost_pdf(path: str, name: str, rep: cost.CostReport, cfg: cost.CostCon
     cols.append((tr("Ghi chú"), note_w))
     right = {3, 6, 7, 8, 9, 10, 11}
 
-    pt = QtGui.QPainter(pdf)
+    pt = QtGui.QPainter()
+    if not pt.begin(pdf):
+        raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.",
+                         fn=path))
     try:
         y = M
 
@@ -368,7 +383,7 @@ def write_cost_pdf(path: str, name: str, rep: cost.CostReport, cfg: cost.CostCon
             pt.setFont(font(8, True))
             x = M
             for title, w in cols:
-                pt.fillRect(QtCore.QRectF(x, y, w, 70), QtGui.QColor("#dfe6ee"))
+                pt.fillRect(QtCore.QRectF(x, y, w, 70), QtGui.QColor(shade))
                 pt.drawRect(QtCore.QRectF(x, y, w, 70))
                 pt.drawText(QtCore.QRectF(x + 8, y, w - 16, 70), QtCore.Qt.AlignCenter | QtCore.Qt.TextWordWrap, title)
                 x += w
@@ -402,7 +417,7 @@ def write_cost_pdf(path: str, name: str, rep: cost.CostReport, cfg: cost.CostCon
             row([str(i), r.name, kind_text(r), str(r.qty), material_label(r.material) if r.material else "",
                  blank_text(r), f"{r.kg:.3f}" if g else "", money(r.mat_cost) if g else "", time_text(r),
                  money(r.mach_cost) if g else "", "" if g else money(r.buy_cost), money(r.total), " ".join(r.notes)],
-                color="#c0392b" if r.notes else None)
+                color=alert if r.notes else None)
         y += 30
         pt.setFont(font(10))
         lines = [(tr("Vật liệu"), rep.material), (tr("Gia công"), rep.machining), (tr("Linh kiện mua"), rep.bought)]
@@ -423,7 +438,7 @@ def write_cost_pdf(path: str, name: str, rep: cost.CostReport, cfg: cost.CostCon
         y += 90
         if rep.problems:
             pt.setFont(font(8.5))
-            pt.setPen(QtGui.QColor("#c0392b"))
+            pt.setPen(QtGui.QColor(alert))
             pt.drawText(QtCore.QRectF(M, y, W - 2 * M, 60), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
                         tr("{n} dòng thiếu dữ liệu (xem cột Ghi chú) – tổng chưa đủ.", n=len(rep.problems)))
     finally:

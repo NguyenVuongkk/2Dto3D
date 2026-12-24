@@ -8,7 +8,20 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core import ignored
 from ..i18n import tr
 
-ISSUE_ROLE = QtCore.Qt.UserRole + 1      # số thứ tự trong owner.issues
+ISSUE_ROLE = QtCore.Qt.UserRole + 1      # số thứ tự trong owner.issues (hoặc danh sách số thứ tự khi 1 dòng gộp nhiều báo lỗi)
+
+
+class _WrapDelegate(QtWidgets.QStyledItemDelegate):
+    """Tính ngắt dòng theo bề rộng đã trừ sẵn thanh cuộn. Qt tính lúc chưa có thanh cuộn: thanh cuộn hiện ra thì câu dài
+    không còn vừa 1 dòng, phần cuối bị thay bằng '…'."""
+
+    def sizeHint(self, option, index):
+        lw = self.parent()
+        bar = lw.verticalScrollBar()
+        w = lw.viewport().width() - (0 if bar.isVisible() else bar.sizeHint().width())
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        opt.rect = QtCore.QRect(0, 0, max(w - 10, 60), 10)        # 10: lề QListWidget::item trong theme.py
+        return QtCore.QSize(max(w, 60), super().sizeHint(opt, index).height())
 
 
 class IssueActions(QtWidgets.QWidget):
@@ -28,6 +41,9 @@ class IssueActions(QtWidgets.QWidget):
         lay.addWidget(self.btn_restore)
         lay.addStretch(1)
 
+        listw.setItemDelegate(_WrapDelegate(listw))
+        listw.setResizeMode(QtWidgets.QListView.Adjust)       # hẹp lại thì ngắt dòng lại, không cắt cuối câu
+        listw.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         listw.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         listw.itemSelectionChanged.connect(self.update_state)
         listw.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -42,7 +58,10 @@ class IssueActions(QtWidgets.QWidget):
         if t is None:
             return []
         owner = t[0]
-        rows = [it.data(ISSUE_ROLE) for it in self.listw.selectedItems()]
+        rows = []
+        for it in self.listw.selectedItems():
+            d = it.data(ISSUE_ROLE)                 # 1 dòng có thể gộp nhiều báo lỗi cùng nội dung
+            rows += d if isinstance(d, list) else [d]
         return [owner.issues[r] for r in rows if r is not None and r < len(owner.issues)]
 
     def update_state(self):

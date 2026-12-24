@@ -27,8 +27,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..i18n import get_lang, tr
+from . import safe_file
 from .bom import drop_height, is_standard, part_code_of, shape_key
-from .materials import density_of
+from .materials import density_of, material_label
 
 LOG = logging.getLogger("jig2d3d")
 
@@ -102,18 +103,18 @@ def _read_json(path: str):
         return None
     try:
         with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+            data = json.load(fh)
+        safe_file.read_ok(path)
+        return data
     except Exception as e:
         LOG.warning("Không đọc được %s: %s", path, e)
+        safe_file.read_failed(path, e)
         return None
 
 
 def _write_json(path: str, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    safe_file.write_json(path, data, indent=2)
 
 
 def load_config() -> CostConfig:
@@ -122,6 +123,7 @@ def load_config() -> CostConfig:
         return CostConfig.from_dict(d) if isinstance(d, dict) else CostConfig()
     except (TypeError, ValueError, AttributeError) as e:
         LOG.warning("File chi_phi.json hỏng (%s), dùng giá trị trống", e)
+        safe_file.keep_broken(os.path.join(config_dir(), "chi_phi.json"))
         return CostConfig()
 
 
@@ -339,6 +341,7 @@ def load_drawing_times(asm) -> DrawingTimes:
                             str(d.get("file", "")), str(d.get("nhap_luc", "")),
                             {str(k): float(v) for k, v in (d.get("thoi_gian_tay") or {}).items()})
     except (TypeError, ValueError, AttributeError):
+        safe_file.keep_broken(times_path(asm))
         return DrawingTimes()
 
 
@@ -448,7 +451,7 @@ def compute(asm, cfg: CostConfig, book: PriceBook, times: DrawingTimes) -> CostR
             r.kg = L * W * T * density_of(p.material) / 1e6
             r.mat_cost = r.kg * mc.price_kg
             if mc.price_kg <= 0:
-                r.notes.append(tr("Vật liệu '{m}' chưa có đơn giá (Cài đặt → Vật liệu).", m=p.material))
+                r.notes.append(tr("Vật liệu '{m}' chưa có đơn giá (Cài đặt → Vật liệu).", m=material_label(p.material)))
             r.seconds, r.time_src = times.seconds(key)
             if r.seconds is None:
                 r.notes.append(tr("Chưa có thời gian gia công."))

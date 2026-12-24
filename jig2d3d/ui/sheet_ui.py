@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtPdf, QtPdfWidgets, QtPrintSupport, QtWidget
 
 from ..core import drawing_sheet as ds
 from ..i18n import tr
-from . import busy, sheet_pdf
+from . import busy, sheet_pdf, theme
 
 
 # ------------------------------------------------------------------ cài đặt
@@ -18,11 +18,13 @@ class SheetSettingsDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Cài đặt khung bản vẽ"))
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(720)
         opt = ds.load_options()
         form = QtWidgets.QFormLayout(self)
         row = QtWidgets.QHBoxLayout()
         self.ed_tpl = QtWidgets.QLineEdit(opt.template)
+        self.ed_tpl.textChanged.connect(self.ed_tpl.setToolTip)      # đường dẫn dài: rê chuột thấy trọn
+        self.ed_tpl.setToolTip(opt.template)
         browse = QtWidgets.QPushButton(tr("Chọn…"))
         browse.clicked.connect(self._browse)
         row.addWidget(self.ed_tpl, 1)
@@ -61,6 +63,8 @@ class SheetSettingsDialog(QtWidgets.QDialog):
         self.ck_auto.setChecked(opt.auto_pdf)
         form.addRow(self.ck_auto)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
+        bb.button(QtWidgets.QDialogButtonBox.Save).setText(tr("Lưu"))
+        bb.button(QtWidgets.QDialogButtonBox.Cancel).setText(tr("Huỷ"))
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
@@ -139,6 +143,18 @@ def export_frames(parent, asm) -> str:
 
 
 # ------------------------------------------------------------------ in tất cả
+def load_pdf(doc: QtPdf.QPdfDocument, path: str):
+    """Nạp PDF từ bộ nhớ: nạp theo đường dẫn thì phần mềm giữ file tới khi thoát, không xoá / đổi tên thư mục được."""
+    buf = QtCore.QBuffer(doc)
+    try:
+        with open(path, "rb") as fh:
+            buf.setData(fh.read())
+    except OSError:
+        traceback.print_exc()
+    buf.open(QtCore.QIODevice.ReadOnly)
+    doc.load(buf)
+
+
 def print_pdfs(parent, files: list[str]) -> bool:
     """In từng PDF (mỗi file 1 trang) ra máy in chọn trong hộp thoại."""
     if not files:
@@ -151,8 +167,8 @@ def print_pdfs(parent, files: list[str]) -> bool:
     painter = QtGui.QPainter()
     first = True
     for f in files:
-        doc = QtPdf.QPdfDocument(parent)
-        doc.load(f)
+        doc = QtPdf.QPdfDocument()
+        load_pdf(doc, f)
         if doc.pageCount() < 1:
             continue
         pt = doc.pagePointSize(0)
@@ -198,8 +214,11 @@ class SheetPreviewDialog(QtWidgets.QDialog):
             QtCore.QUrl.fromLocalFile(sheet_pdf.pdf_dir(dxf_path))))
         b_print = QtWidgets.QPushButton(tr("In tất cả"))
         b_print.clicked.connect(lambda: print_pdfs(self, self.files))
+        self.b_print = b_print
         for b in (b_re, b_dir, b_print):
+            b.setAutoDefault(False)
             left.addWidget(b)
+        theme.set_prop(b_print, primary=True)            # việc chính của cửa sổ này là in
         lay.addLayout(left)
         self.doc = QtPdf.QPdfDocument(self)
         self.view = QtPdfWidgets.QPdfView()
@@ -227,6 +246,7 @@ class SheetPreviewDialog(QtWidgets.QDialog):
         for f in self.files:
             self.lst.addItem(os.path.splitext(os.path.basename(f))[0])
         self.lst.blockSignals(False)
+        self.b_print.setEnabled(bool(self.files))
         if self.files:
             self.lbl.setText(tr("{n} bản vẽ", n=len(self.files)))
             self.lst.setCurrentRow(min(max(keep, 0), len(self.files) - 1))
@@ -237,7 +257,7 @@ class SheetPreviewDialog(QtWidgets.QDialog):
 
     def _show(self, row: int):
         if 0 <= row < len(self.files):
-            self.doc.load(self.files[row])
+            load_pdf(self.doc, self.files[row])
 
 
 def open_preview(parent, dxf_path: str):
@@ -249,21 +269,29 @@ def open_preview(parent, dxf_path: str):
 
 # ------------------------------------------------------------------ tự cập nhật khi lưu DXF
 class _AutoJob(QtCore.QThread):
-    done = QtCore.Signal(list)
+    failed = QtCore.Signal(str)
 
     def __init__(self, path: str, parent=None):
         super().__init__(parent)
         self.path = path
+        self.again = False           # CAD lại lưu trong lúc đang xuất: xong thì xuất thêm 1 lượt
 
     def run(self):
         try:
-            self.done.emit(sheet_pdf.export_pdfs(self.path))
-        except Exception:
+            sheet_pdf.export_pdfs(self.path)
+        except Exception as e:
             traceback.print_exc()
-            self.done.emit([])
+            self.failed.emit(str(e))
 
 
 _jobs: list = []
+
+
+def wait_jobs():
+    """Chờ các lượt tự xuất PDF xong (gọi khi đóng phần mềm: huỷ luồng đang chạy là cả tiến trình sập)."""
+    for job in list(_jobs):
+        job.again = False
+        job.wait()
 
 
 def auto_update(parent, dxf_path: str):
@@ -272,7 +300,23 @@ def auto_update(parent, dxf_path: str):
         return
     if not ds.load_options().auto_pdf:
         return
+    for job in _jobs:
+        if job.path == dxf_path:             # 2 lượt cùng ghi 1 bộ PDF thì hỏng file
+            job.again = True
+            return
     job = _AutoJob(dxf_path, parent)
     _jobs.append(job)
-    job.finished.connect(lambda j=job: _jobs.remove(j) if j in _jobs else None)
+
+    def finished():
+        _jobs.remove(job)
+        job.deleteLater()
+        if job.again:
+            auto_update(parent, dxf_path)
+
+    def failed(text: str):
+        bar = getattr(parent, "statusBar", None)
+        if bar is not None:
+            bar().showMessage("⚠ " + tr("Không tự cập nhật được PDF khung bản vẽ: {e}", e=text))
+    job.finished.connect(finished)
+    job.failed.connect(failed)
     job.start()

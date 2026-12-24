@@ -24,9 +24,11 @@ import re
 from dataclasses import asdict, dataclass, field
 
 import ezdxf
+import numpy as np
 from ezdxf.math import Matrix44
 from shapely.geometry import box
 
+from . import safe_file
 from .naming_config import normalize
 from .rules import parse_layer
 
@@ -70,20 +72,23 @@ def options_path() -> str:
 
 
 def load_options(path: str | None = None) -> SheetOptions:
+    p = path or options_path()
     try:
-        with open(path or options_path(), encoding="utf-8") as fh:
+        with open(p, encoding="utf-8") as fh:
             d = json.load(fh)
         keys = SheetOptions.__dataclass_fields__
-        return SheetOptions(**{k: v for k, v in d.items() if k in keys}).clamp()
-    except (OSError, ValueError, TypeError):
+        opt = SheetOptions(**{k: v for k, v in d.items() if k in keys}).clamp()
+        safe_file.read_ok(p)
+        return opt
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        safe_file.read_failed(p, e)
         return SheetOptions()
 
 
 def save_options(opt: SheetOptions, path: str | None = None) -> None:
     p = path or options_path()
     os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
-        json.dump(asdict(opt.clamp()), fh, ensure_ascii=False, indent=2)
+    safe_file.write_json(p, asdict(opt.clamp()), indent=2)
 
 
 # ------------------------------------------------------------------ mã linh kiện
@@ -596,14 +601,35 @@ def find_frames(doc) -> list[FrameInfo]:
             pass
         out.append(fi)
     out.sort(key=lambda f: (f.bounds[0], f.bounds[1]))
+    if not out:
+        return out
+    ents = list(msp)
+    first = np.array([_first_point(e) for e in ents], dtype=float).reshape(-1, 2)
     for fi in out:
-        fi.filled = frame_filled(msp, fi.bounds)
+        fi.filled = frame_filled(ents, fi.bounds, first)
     return out
 
 
-def frame_filled(msp, b: tuple) -> bool:
-    """Có INSERT nằm trong cửa sổ, hoặc nét ở layer ngoài layer của khung (bản vẽ đã nổ)."""
+def _first_point(e) -> tuple[float, float]:
+    """1 điểm của nét (đỉnh đầu / điểm chèn), nan nếu phải xét kỹ: nét có điểm này ngoài cửa sổ thì chắc chắn
+    không nằm trọn trong cửa sổ, khỏi tính hộp bao."""
+    t = e.dxftype()
+    if t in ("LINE", "LWPOLYLINE") and tuple(e.dxf.get("extrusion", (0, 0, 1))) == (0, 0, 1):
+        if t == "LWPOLYLINE" and len(e.lwpoints.values):
+            return tuple(e.lwpoints.values[0][:2])
+        if t == "LINE":
+            return e.dxf.start.x, e.dxf.start.y
+    return float("nan"), float("nan")
+
+
+def frame_filled(msp, b: tuple, first=None) -> bool:
+    """Có INSERT nằm trong cửa sổ, hoặc nét ở layer ngoài layer của khung (bản vẽ đã nổ).
+    first: `_first_point` của từng đối tượng, để bỏ nhanh hàng chục nghìn nét nằm ngoài cửa sổ."""
     win = box(*b)
+    if first is not None:
+        x, y, m = first[:, 0], first[:, 1], 1e-3
+        out = (x < b[0] - m) | (x > b[2] + m) | (y < b[1] - m) | (y > b[3] + m)
+        msp = [e for e, far in zip(msp, out.tolist()) if not far]
     for e in msp:
         t = e.dxftype()
         if t in ("DIMENSION",):

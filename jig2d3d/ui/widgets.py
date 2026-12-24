@@ -1,7 +1,26 @@
 """Ô điều khiển nhỏ dùng chung, không kéo theo thư viện nặng."""
 from __future__ import annotations
 
+import gc
+
 from PySide6 import QtCore, QtWidgets
+
+
+def dispose(dlg: QtWidgets.QWidget, collect: bool = True):
+    """Huỷ hẳn hộp thoại đã đóng. Hộp thoại có cửa sổ cha không tự mất khi đóng: mở nhiều lần là chồng chất trong bộ nhớ.
+    collect: thu luôn bản vẽ / lưới 3D mà nó giữ, ngay ở luồng giao diện."""
+    dlg.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(dlg, QtCore.QEvent.DeferredDelete)
+    if collect:
+        gc.collect()
+
+
+def run_dialog(dlg: QtWidgets.QDialog) -> int:
+    """dlg.exec() rồi huỷ hẳn (hộp thoại mở nhiều lần có khung 3D / file PDF)."""
+    try:
+        return dlg.exec()
+    finally:
+        dlg.deleteLater()
 
 
 class NoWheelCombo(QtWidgets.QComboBox):

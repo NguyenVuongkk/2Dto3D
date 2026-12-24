@@ -70,7 +70,7 @@ def vi() -> list[tuple[str, str]]:
               "“Đối chiếu tên” để so tên của bản vẽ đang mở với quy tắc.")))
 
     S.append(("3. Quy trình làm việc cơ bản (1 linh kiện)", steps([
-        "Mở DXF: Ctrl+O, kéo thả file vào cửa sổ, hoặc chọn từ mục Gần đây.",
+        "Mở DXF: Ctrl+O, kéo thả file vào cửa sổ, chọn từ mục Gần đây, hoặc bấm tên file trong danh sách File vừa mở ở màn hình đầu.",
         "Xem bảng layer bên trái: mỗi layer hiện loại và độ sâu đã nhận dạng. Có thể đổi loại / giá trị trực tiếp, hoặc nhấp "
         "đúp / chuột phải để sửa đầy đủ.",
         "Xem danh sách lỗi: bấm một dòng thì chuyển sang 3D và mũi tên đỏ chỉ đúng vị trí lỗi.",
@@ -223,8 +223,12 @@ def vi() -> list[tuple[str, str]]:
             "bảng thông số (mã, tên, dài × rộng × cao, vật liệu, SL, khối lượng). Xuất STEP lắp ráp thì tự xuất luôn PDF.",
             "Xuất BOM Excel: file .xlsx chỉ gồm linh kiện gia công (Mã linh kiện, Vật liệu, Số lượng).",
             "Lưu trạng thái (Ctrl+S): chép mọi thông số đã điền vào `<tên DXF>.trangthai.json`; lần sau mở được hỏi có khôi phục không.",
+            "Đổi tên file DXF: mở bản vẽ tên mới thì phần mềm hỏi có dùng lại thông số đã điền ở tên cũ không (cùng thư mục, linh kiện trùng tên).",
             "Mã hạng mục trên PDF: chọn mã KTD trong danh sách hoặc gõ mã khác để in ở tiêu đề PDF. Để trống thì tự lấy mã KTD "
             "có nhiều mã bản vẽ nhất trong bộ.",
+            "Đổi thứ tự dòng BOM: nhấn giữ số thứ tự của dòng rồi kéo lên / xuống (hoặc chọn dòng, bấm ▲ Lên / ▼ Xuống). PDF và "
+            "Excel in theo thứ tự này. Chuột phải → Trở về thứ tự tự động để bỏ.",
+            "PDF mặc định in đen trắng; tích ô PDF có màu nếu muốn giữ màu linh kiện.",
             "Thông tin đơn hàng: ngày đặt, ngày giao (in ở đầu PDF).",
         ])))
 
@@ -321,7 +325,7 @@ def zh() -> list[tuple[str, str]]:
               "用于把当前图纸的名称与规则对照。")))
 
     S.append(("3. 基本工作流程（单个零件）", steps([
-        "打开 DXF：Ctrl+O、把文件拖入窗口，或从“最近”中选择。",
+        "打开 DXF：Ctrl+O、把文件拖入窗口，从“最近打开”中选择，或点击起始界面上的“最近打开的文件”。",
         "查看左侧图层表：每个图层显示已识别的类型和深度。可直接修改类型 / 数值，或双击 / 右键打开完整编辑窗口。",
         "查看错误列表：点击某一行即切换到 3D，红色箭头指向错误位置。",
         "点击“生成 3D”（F6）生成模型。点击模型可查看正面深度、背面深度和剩余厚度；还有剖面、透视穿透、测距、换色、截图。"
@@ -459,7 +463,10 @@ def zh() -> list[tuple[str, str]]:
             "导出装配 STEP 时会自动同时导出 PDF。",
             "导出 BOM Excel：.xlsx 文件，仅含加工件（零件编号、材料、数量）。",
             "保存状态（Ctrl+S）：把已填写的全部参数保存到 `<DXF 名>.trangthai.json`；下次打开时询问是否恢复。",
+            "DXF 改名后：打开新文件名的图纸时，软件会询问是否沿用旧文件名下已填写的参数（同一文件夹，零件名称相同）。",
             "PDF 上的项目编号：从列表选择 KTD 编号或输入其他编号，打印在 PDF 标题中。留空则自动取本套中图号最多的 KTD 编号。",
+            "调整 BOM 行顺序：按住行序号上下拖动（或选中行后点 ▲ 上移 / ▼ 下移）。PDF 和 Excel 按此顺序输出。右键 → 恢复自动顺序 可取消。",
+            "PDF 默认黑白；如需保留零件颜色，请勾选“彩色 PDF”。",
             "订单信息：下单日期、交货日期（打印在 PDF 页头）。",
         ])))
 

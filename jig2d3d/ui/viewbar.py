@@ -67,7 +67,7 @@ def make_view_bar(plotter, tx: Bind | None = None, zoom: float = 1.2) -> QtWidge
     tx.add(label.setText, " Màu nền: ")
     bar.addWidget(label)
     bg = PaletteButton(view_bg(), "Mặc định")
-    tx.add(lambda t: (bg.btn_auto.setText(t), bg.set_color(bg.color)), "Mặc định")
+    tx.add(lambda _: bg.set_auto_text(), "Mặc định")
     bg.changed.connect(set_view_bg)
     bar.addWidget(bg)
     bar.bg = bg

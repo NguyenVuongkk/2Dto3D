@@ -1182,3 +1182,27 @@ def test_big_chamfer_is_one_clean_surface(tmp_path, shape, max_len, coarse):
     x0, y0 = m.plate.bounds[:2]
     if vat is plate:
         assert not any(inside.contains(Point(q[:, 0].mean() + x0, q[:, 1].mean() + y0)) for q in p[wall])
+
+
+@pytest.mark.parametrize("gap", (0.1, 0.3, 0.45, 0.55))
+@pytest.mark.parametrize("other", ("lo", "vuong", "mep"))
+def test_thin_wall_next_to_round_hole(tmp_path, gap, other):
+    """Lỗ tròn sát lỗ tròn / hốc vuông / mép phôi: báo đúng bề rộng thật (trước đây khe từ 0.4 bị bỏ sót)."""
+    d = ezdxf.new()
+    m = d.modelspace()
+    rect(m, "PHOI 8", 0, 0, 80, 60)
+    x = 8 + gap if other == "mep" else 25
+    m.add_circle((x, 30), 8, dxfattribs={"layer": "THR"})
+    if other == "lo":
+        m.add_circle((41 + gap, 30), 8, dxfattribs={"layer": "THR"})
+    elif other == "vuong":
+        rect(m, "THR", 33 + gap, 22, 20, 16)
+    d.saveas(tmp_path / "a.dxf")
+    ribs = [i.message for i in JigModel(str(tmp_path / "a.dxf")).issues if "Thành ngang mỏng" in i.message]
+    assert len(ribs) == 1 and f"mỏng {gap:g} mm" in ribs[0] and "1 vị trí" in ribs[0]
+
+
+def test_layer_names_written_as_dxf_unicode_codes():
+    """DXF 2004 trở về trước lưu bằng bảng mã Trung: 'PHÔI 10' nằm trong file là 'PH\\U+00D4I 10'."""
+    from jig2d3d.core.rules import parse_layer
+    assert parse_layer("PH\\U+00D4I 10") == parse_layer("PHÔI 10") and parse_layer("Th\\U+00F4ng").kind == "THR"

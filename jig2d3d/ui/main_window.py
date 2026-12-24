@@ -14,13 +14,14 @@ from ..i18n import LANGS, Bind, tr
 from ..core.materials import COLOR_MAP as MATERIALS
 from ..core.naming_config import get_load_warning
 from ..core.rules import KINDS, LayerRule, fmt, is_gerber_layer
+from ..core.safe_file import check_writable, why
 from . import busy, lazy, theme
 from .contrast import aci_rgb
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .icons import load_icon
 from .dxf_watch import DxfWatcher
 from .view2d import View2D
-from .widgets import NoWheelCombo
+from .widgets import NoWheelCombo, dispose
 
 
 # Thư viện nặng (ezdxf, shapely, VTK…) chỉ import khi dùng tới để cửa sổ hiện ra ngay – xem ui/lazy.py.
@@ -155,6 +156,7 @@ COPYRIGHT = "Bản quyền © 2026 thuộc về Nguyễn Văn Vương. Bảo lư
 KIND_KEYS = list(KINDS)
 EDIT_KINDS = [k for k in KIND_KEYS if k not in ("LAPGHEP", "XUAT")]
 MAX_RECENT = 10
+OPEN_EXT = (".dxf", ".trangthai.json", ".truockhoiphuc.json")      # file mở được bằng nút Mở DXF và kéo thả
 HOVER_DELAY_MS = 60        # lướt chuột qua bảng layer không tô sáng từng dòng đi qua
 WALL_DELAY_MS = 400        # đợi người dùng gõ / bấm xong ngưỡng rồi mới kiểm tra lại
 COL_ON, COL_COLOR, COL_NAME, COL_KIND, COL_VAL, COL_INFO, COL_N = range(7)
@@ -390,6 +392,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_watch = DxfWatcher(self)           # bản vẽ nhiều linh kiện / lắp ghép đang xem trước
         self._batch_watch.changed.connect(self._on_batch_file_changed)
         self._batch_box = None                         # hộp thoại xem trước đang mở (nếu có)
+        self._old_box = None                           # hộp thoại xem trước vừa đóng, chờ huỷ (_drop_box)
         self._batch_stale = False                      # DXF đã đổi lúc không có hộp thoại nào mở
         self._revealed: set[str] = set()               # layer ẩn đã bấm xem từ danh sách kiểm tra
 
@@ -438,12 +441,12 @@ class MainWindow(QtWidgets.QMainWindow):
                         (COL_VAL, h.ResizeMode.Fixed), (COL_INFO, h.ResizeMode.Stretch),
                         (COL_N, h.ResizeMode.Fixed)]:
             h.setSectionResizeMode(c, mode)
-        self.table.setColumnWidth(COL_ON, 34)
-        self.table.setColumnWidth(COL_COLOR, 42)
+        self.table.setColumnWidth(COL_ON, 42)
+        self.table.setColumnWidth(COL_COLOR, 38)
         self.table.setColumnWidth(COL_NAME, 82)
         self._fit_kind_column()
-        self.table.setColumnWidth(COL_VAL, 44)
-        self.table.setColumnWidth(COL_N, 34)
+        self.table.setColumnWidth(COL_VAL, 50)
+        self.table.setColumnWidth(COL_N, 40)
         self.table.itemChanged.connect(self._item_changed)
         # rê chuột / chọn dòng layer -> nét layer đó dày + sáng trên bản vẽ 2D, layer khác mờ
         self.table.setMouseTracking(True)
@@ -500,6 +503,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(lambda t: self.tabs.setTabText(1, t), "Mô hình 3D")
         self.view2d.mouse_at.connect(lambda x, y: self.lbl_xy.setText(f"X {x:.3f}   Y {y:.3f}"))
         self.view2d.picked.connect(self._picked)
+        self.view2d.start.opened.connect(self.open_file)
+        self._rebuild_recent_menu()
         self.split = QtWidgets.QSplitter()
         left.setMinimumWidth(510)
         self.split.addWidget(left)
@@ -513,6 +518,9 @@ class MainWindow(QtWidgets.QMainWindow):
         sstate = self.settings.value("splitter_state")
         if isinstance(sstate, QtCore.QByteArray):
             self.split.restoreState(sstate)
+        if not self.settings.value("left_wide"):      # 1 lần: màn hình rộng thì bảng layer rộng hơn, đọc được cột Ý nghĩa
+            self.settings.setValue("left_wide", "1")
+            self._widen_left = True
         self.lbl_xy = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.lbl_xy)
         self.lbl_copy = QtWidgets.QLabel()
@@ -696,7 +704,13 @@ class MainWindow(QtWidgets.QMainWindow):
         f.setPixelSize(13)
         fm = QtGui.QFontMetrics(f)
         w = max(fm.horizontalAdvance(tr(t)) for t in KINDS.values())
-        self.table.setColumnWidth(COL_KIND, w + 44)
+        self.table.setColumnWidth(COL_KIND, w + 52)
+
+    def _fit_name_column(self):
+        """Cột "Layer" vừa tên dài nhất đang hiện (có chặn trên), khỏi phải kéo tay."""
+        fm = self.table.fontMetrics()
+        w = max((fm.horizontalAdvance(self.table.item(r, COL_NAME).text()) for r in range(self.table.rowCount())), default=0)
+        self.table.setColumnWidth(COL_NAME, min(max(w + 16, 82), 150))
 
     def _lang_changed(self):
         code = self.cb_lang.currentData()
@@ -736,6 +750,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 except RuntimeError:
                     pass
 
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if getattr(self, "_widen_left", False):
+            self._widen_left = False
+            total, left = sum(self.split.sizes()), self.split.sizes()[0]
+            want = min(max(round(total * 0.33), 590), round(total * 0.42))
+            if left < want:
+                self.split.setSizes([want, total - want])
+
     def _ask(self, text) -> bool:
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(APP)
@@ -753,6 +776,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._step_job[0].wait()
         if getattr(self, "_solid_job", None) is not None:
             self._solid_job[0].wait()
+        self.hide()
+        sheet_ui.wait_jobs()
         try:
             if self._view3d is not None:
                 self.view3d.plotter.close()
@@ -778,6 +803,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _rebuild_recent_menu(self):
         self.recent_menu.clear()
         items = [p for p in self._recent_list() if os.path.isfile(p)]
+        if getattr(self, "view2d", None) is not None:
+            self.view2d.start.set_files(items)
         if not items:
             a = self.recent_menu.addAction(tr("(Chưa có file gần đây)"))
             a.setEnabled(False)
@@ -812,12 +839,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._batch_box.show_changed()
 
     def dragEnterEvent(self, ev):
-        if any(u.toLocalFile().lower().endswith(".dxf") for u in ev.mimeData().urls()):
+        if any(u.toLocalFile().lower().endswith(OPEN_EXT) for u in ev.mimeData().urls()):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
         for u in ev.mimeData().urls():
-            if u.toLocalFile().lower().endswith(".dxf"):
+            if u.toLocalFile().lower().endswith(OPEN_EXT):
                 # trả lời phần mềm kéo thả trước rồi mới đọc file, kẻo cửa sổ nguồn bị treo theo
                 QtCore.QTimer.singleShot(0, lambda fn=u.toLocalFile(): self.open_file(fn))
                 break
@@ -826,8 +853,8 @@ class MainWindow(QtWidgets.QMainWindow):
         d = self.settings.value("last_dir", "")
         fn, _ = QtWidgets.QFileDialog.getOpenFileName(
             self, tr("Mở bản vẽ DXF"), d,
-            tr("Bản vẽ DXF hoặc bản lưu trạng thái") + " (*.dxf *.trangthai.json);;DXF (*.dxf);;"
-            + tr("Bản lưu trạng thái") + " (*.trangthai.json)")
+            tr("Bản vẽ DXF hoặc bản lưu trạng thái") + " (*.dxf *.trangthai.json *.truockhoiphuc.json);;DXF (*.dxf);;"
+            + tr("Bản lưu trạng thái") + " (*.trangthai.json *.truockhoiphuc.json)")
         if fn:
             self.settings.setValue("last_dir", os.path.dirname(fn))
             self.open_file(fn)
@@ -870,8 +897,16 @@ class MainWindow(QtWidgets.QMainWindow):
                     overrides=overrides)
 
         def read():
-            m = JigModel(fn, **opts)
-            return m, select_parts(m)
+            def load(light):
+                m = JigModel(fn, **opts, auto_analyze=False, light=light)
+                sel = select_parts(m)
+                return m, sel, m.export_marked or len(sel.parts) > 1 or bool(m.asm_inserts)
+            m, sel, many = load(True)
+            if not many and m.partial:
+                m, sel, many = load(False)      # hoá ra chỉ 1 linh kiện: khung 2D cần đủ mọi nét
+            if not many:
+                m.analyze()         # nhiều linh kiện / lắp ghép: từng linh kiện phân tích riêng, khỏi phân tích cả bản vẽ
+            return m, sel
         return self._run_busy(tr("Đang đọc bản vẽ..."), read)
 
     def reset(self):
@@ -947,7 +982,7 @@ class MainWindow(QtWidgets.QMainWindow):
             LOG.exception("Không đọc được file DXF: %s", fn)
             traceback.print_exc()
             self._clear_state()  # không để lại trạng thái nửa cũ nửa mới
-            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
+            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=why(e, reading=True)))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         if multi:
@@ -958,11 +993,13 @@ class MainWindow(QtWidgets.QMainWindow):
         Trả về đường dẫn DXF cần mở (None = không mở)."""
         from ..core import snapshot
         self._snap_ui = None
-        direct = fn.lower().endswith(snapshot.EXT)
+        src, direct = "", fn.lower().endswith((snapshot.EXT, snapshot.UNDO_EXT))
         if direct:
             try:
-                fn = snapshot.dxf_of(fn)
-            except (OSError, ValueError):
+                src, fn = fn, snapshot.dxf_of(fn)
+            except (OSError, ValueError, AttributeError):
+                src = ""
+            if not src or snapshot.load_snapshot(fn, src) is None:
                 QtWidgets.QMessageBox.warning(self, APP, tr("Không đọc được bản lưu trạng thái."))
                 return None
             if not os.path.exists(fn):
@@ -970,18 +1007,26 @@ class MainWindow(QtWidgets.QMainWindow):
                 return None
         elif overrides is not None or not snapshot.differs(fn):
             return fn
-        if direct or self._ask(tr("Có bản lưu trạng thái lúc {t} khác với thông số hiện tại.\n"
-                                  "Khôi phục để làm tiếp từ chỗ đã lưu?", t=snapshot.saved_at(fn))):
+        # mở file .truockhoiphuc.json là chủ ý lấy lại bản đó: không cần hỏi "mới hơn"
+        newer = "" if src.lower().endswith(snapshot.UNDO_EXT) else snapshot.newer_than_snapshot(fn, src)
+        if newer:
+            ask = tr("Thông số hiện tại (sửa lúc {n}) MỚI HƠN bản lưu trạng thái lúc {t}.\n"
+                     "Bỏ phần đã làm sau đó để quay về bản lưu?", n=newer, t=snapshot.saved_at(fn, src))
+        else:
+            ask = tr("Có bản lưu trạng thái lúc {t} khác với thông số hiện tại.\n"
+                     "Khôi phục để làm tiếp từ chỗ đã lưu?", t=snapshot.saved_at(fn))
+        if (direct and not newer) or self._ask(ask):
             try:
-                snap = snapshot.restore_snapshot(fn)
+                snap = snapshot.restore_snapshot(fn, src)
                 self._snap_ui = (snap or {}).get("giao_dien")
-            except OSError as e:
-                QtWidgets.QMessageBox.warning(self, APP, tr("Không khôi phục được trạng thái:\n{e}", e=e))
+            except (OSError, ValueError) as e:
+                QtWidgets.QMessageBox.warning(self, APP, tr("Không khôi phục được trạng thái:\n{e}", e=why(e)))
         return fn
 
     # ======================================================== xuất hàng loạt
     def _offer_batch(self, base, sel):
         """Nhiều viền phôi hoặc có khung 'xuatbanve': hỏi có xuất không. Không -> về trạng thái ban đầu."""
+        self._offer_donor(base)
         parts = sel.parts
         note = "\n".join(export_notes(base, sel))
         if base.export_marked:
@@ -1000,11 +1045,11 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             q = tr("Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\n"
                    "Bạn có muốn xuất hàng loạt 3D không?", n=len(parts))
-        if self._ask(q):
+        names = [s.name for s in asm_sets(base)]
+        if len(names) > 1 or self._ask(q):            # nhiều bộ: hộp thoại chọn bộ đã là câu hỏi, không hỏi Có / Không trước
             self._set_pick = None
-            names = [s.name for s in asm_sets(base)]
             if len(names) > 1:
-                self._set_pick = self._pick_sets(names)
+                self._set_pick = self._pick_sets(names, note)
                 if self._set_pick is None:
                     self._clear_state()
                     self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
@@ -1014,11 +1059,46 @@ class MainWindow(QtWidgets.QMainWindow):
             self._clear_state()
             self.statusBar().showMessage(tr("Đã huỷ. Xem lại bản vẽ rồi mở lại file."))
 
-    def _pick_sets(self, names: list[str]):
+    def _offer_donor(self, base):
+        """Bản vẽ vừa đổi tên: thông số đã điền nằm lại ở tên cũ -> hỏi có dùng tiếp không. Trả lời Không thì nhớ,
+        lần sau không hỏi lại cho bản vẽ đó."""
+        from ..core import snapshot
+        me = os.path.normcase(os.path.abspath(base.path))
+        try:
+            declined = json.loads(str(self.settings.value("donor_declined", "[]")))
+        except ValueError:
+            declined = []
+        if not base.asm_inserts or me in declined:
+            return
+        try:
+            sets = asm_sets(base)
+            from ..core.asm_sets import _parts_of
+            used = _parts_of(base, base.asm_inserts)[1]        # chỉ block đang chèn, không kể block thừa chưa PURGE
+            found = snapshot.find_donor(base.path, {b.name for b in base.doc.blocks if b.name.lower() in used},
+                                        [s.name for s in sets if s.name])
+            if not found:
+                return
+            if self._ask(tr(
+                    "Bản vẽ này chưa có thông số nào, nhưng '{old}' trong cùng thư mục có sẵn thông số đã điền cho {k} "
+                    "linh kiện trùng tên (bản vẽ này có {n} linh kiện).\nDùng lại cho bản vẽ này?",
+                    old=found[0], k=found[1], n=found[2])):
+                snapshot.adopt(base.path, found[0])
+            else:
+                self.settings.setValue("donor_declined", json.dumps([*declined, me][-200:], ensure_ascii=False))
+        except (OSError, ValueError) as e:
+            LOG.warning("Không chép được thông số của bản vẽ cũ: %s", e)
+
+    def _pick_sets(self, names: list[str], note: str = ""):
         """Bản vẽ có nhiều bộ lắp ghép: chọn 1 hoặc nhiều bộ để mở, hoặc mở hết. -> danh sách tên, None nếu huỷ."""
         dlg = QtWidgets.QDialog(self)
         dlg.setWindowTitle(APP)
         lay = QtWidgets.QVBoxLayout(dlg)
+        if note:
+            info = QtWidgets.QLabel(note)
+            info.setWordWrap(True)
+            info.setMinimumWidth(520)
+            theme.set_prop(info, tone="warning" if "⚠" in note else "info")
+            lay.addWidget(info)
         lay.addWidget(QtWidgets.QLabel(tr("Bản vẽ có {s} bộ lắp ghép. Chọn bộ muốn mở (1 hoặc nhiều):", s=len(names))))
         lst = QtWidgets.QListWidget()
         for n in names:
@@ -1027,6 +1107,9 @@ class MainWindow(QtWidgets.QMainWindow):
             it.setCheckState(QtCore.Qt.Checked)
             lst.addItem(it)
         lay.addWidget(lst)
+        tip = QtWidgets.QLabel(tr("Bấm đúp vào tên bộ: chỉ mở bộ đó."))
+        theme.set_prop(tip, role="muted")
+        lay.addWidget(tip)
         row = QtWidgets.QHBoxLayout()
         b_sel = QtWidgets.QPushButton(tr("Mở các bộ đã chọn"))
         b_all = QtWidgets.QPushButton(tr("Mở hết"))
@@ -1050,6 +1133,11 @@ class MainWindow(QtWidgets.QMainWindow):
         def pick_all():
             out[0] = list(names)
             dlg.accept()
+
+        def pick_one(it):
+            out[0] = [it.text()]
+            dlg.accept()
+        lst.itemDoubleClicked.connect(pick_one)
         b_sel.clicked.connect(pick_sel)
         b_all.clicked.connect(pick_all)
         b_no.clicked.connect(dlg.reject)
@@ -1151,7 +1239,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             LOG.exception("Lỗi mở file hàng loạt: %s", fn)
             traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=e))
+            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=why(e, reading=True)))
             return
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -1161,6 +1249,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, APP, err)
             self.show_name_check(err, model=base)
             return
+        self._set_pick = None               # lần mở trước có thể chỉ chọn 1 bộ: ở đây luôn mở đủ
+        self._offer_donor(base)
         self._run_batch(base, sel.parts, note)
 
     def _wait(self, job):
@@ -1252,9 +1342,19 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             self._batch_watch.stop()
             self._batch_box = None
+            self._drop_box()
+
+    def _drop_box(self, collect: bool = True):
+        """Huỷ cửa sổ xem trước đã đóng. Nó là con của cửa sổ chính nên không tự mất: giữ nguyên cả bản vẽ, lưới 3D
+        và khung VTK của lần xem đó, mỗi lần cập nhật bản vẽ tốn thêm hàng trăm MB."""
+        box, self._old_box = self._old_box, None
+        if box is not None:
+            dispose(box, collect)
 
     def _batch_loop(self, base, items, sets, asms, note, state, current, exported, warn, reload_now):
         while True:
+            box = None                               # biến còn trỏ tới hộp cũ thì dọn rác không thu được bản vẽ của nó
+            self._drop_box(collect=reload_now)       # chỉ đổi bộ / ngôn ngữ thì khỏi dọn rác (0,2-0,8 giây)
             if reload_now:      # người dùng bấm cập nhật: đọc lại, dựng lại, giữ bộ + mức tách đang xem
                 reload_now = self._batch_stale = False
                 try:
@@ -1264,7 +1364,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     items, sets, asms = self._build_batch(nb, nsel.parts)
                 except Exception as e:
                     traceback.print_exc()
-                    warn = "⚠ " + tr("Không nạp lại được DXF mới, đang hiện bản cũ: {e}", e=e)
+                    warn = "⚠ " + tr("Không nạp lại được DXF mới, đang hiện bản cũ: {e}", e=why(e, reading=True))
                     self._batch_stale = True             # vẫn còn bản mới chưa nạp: giữ nút để thử lại
                 else:
                     base, warn = nb, ""
@@ -1281,7 +1381,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if state is not None:
                 box.restore_state(state)
                 state = None
-            self._batch_box = box
+            self._batch_box = self._old_box = box
             if self._batch_stale:
                 box.show_changed()
             try:
@@ -1293,7 +1393,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     if other is not asm:
                         for q in (*other.parts, *other.extra):
                             q.material = renames.get(q.material, q.material)
-                        save_positions(other)
+                        try:
+                            save_positions(other)
+                        except OSError as e:              # 1 bộ không ghi được thì các bộ sau vẫn phải lưu
+                            QtWidgets.QMessageBox.warning(self, APP, tr("Không lưu được: {e}", e=why(e)))
             if code == BatchDialog.RELOAD:           # CAD vừa lưu DXF
                 state = box.view_state()
                 current = box.chosen_set
@@ -1368,9 +1471,13 @@ class MainWindow(QtWidgets.QMainWindow):
             msg += "\n\n" + tr("File lắp ghép dùng cung tròn thật, không có phần vát V.")
         if job.fail:
             msg += "\n\n" + tr("Lỗi:") + "\n" + "\n".join(f"• {nm}: {tr(e)}" for nm, e in job.fail)
+        missed = job.missed()
+        if missed:
+            msg += "\n\n⚠ " + tr("File STEP thiếu vát hoặc lệch so với hình 3D (kiểm lại trước khi gia công):") + "\n"
+            msg += "\n".join(f"• {nm}: {tr(t)}" for nm, t in missed[:12]) + ("\n…" if len(missed) > 12 else "")
         if pdf_note:
             msg += "\n\n" + pdf_note
-        bad = bool(job.fail) or pdf_note.startswith("⚠")
+        bad = bool(job.fail) or bool(missed) or pdf_note.startswith("⚠")
         (QtWidgets.QMessageBox.warning if bad else QtWidgets.QMessageBox.information)(self, APP, msg)
         if job.fail:
             self.show_name_check(msg, model=base)
@@ -1397,7 +1504,9 @@ class MainWindow(QtWidgets.QMainWindow):
         t.setRowCount(0)
         order = {k: i for i, k in enumerate(["PHOI", "THR", "F", "B", "DAO", "VAT", "VTOOL", "LASER", "IGNORE"])}
         order.update({k: len(order) for k in KIND_KEYS if k not in order})
-        names = sorted(m.layers, key=lambda n: (order[m.rule(n).kind], m.rule(n).depth or 0, n))
+        # layer phôi không có nét nào trong phôi (phôi của linh kiện khác) xuống cuối, đừng chiếm mấy dòng đầu
+        names = sorted(m.layers, key=lambda n: (m.rule(n).kind == "PHOI" and not m.layers[n].count,
+                                                order[m.rule(n).kind], m.rule(n).depth or 0, n))
         hidden = self._hidden_layers()
         for n in names:
             if n in hidden:
@@ -1429,6 +1538,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 x.setFlags(QtCore.Qt.ItemIsEnabled | (QtCore.Qt.ItemIsEditable if c == COL_VAL else QtCore.Qt.NoItemFlags))
                 t.setItem(r, c, x)
             self._update_row(r)
+        self._fit_name_column()
         self._filling = False
 
     def _hidden_layers(self) -> set[str]:
@@ -1485,7 +1595,9 @@ class MainWindow(QtWidgets.QMainWindow):
                           "VTOOL": "Độ sâu mũi dao"}.get(rule.kind, "")))
         desc = rule.describe() + (tr("   (đã sửa tay)") if n in m.overrides else "")
         self.table.item(r, COL_INFO).setText(desc)
-        self.table.item(r, COL_INFO).setToolTip(tr("Nhấp đúp hoặc bấm chuột phải để sửa chi tiết quy tắc layer"))
+        tip = f"{n}: {desc}\n" + tr("Nhấp đúp hoặc bấm chuột phải để sửa chi tiết quy tắc layer")
+        self.table.item(r, COL_INFO).setToolTip(tip)
+        self.table.item(r, COL_NAME).setToolTip(tip)
         self.table.item(r, COL_N).setText(f"{info.count}")
         grey = rule.kind == "IGNORE"
         self.table.item(r, COL_NAME).setForeground(QtGui.QColor(theme.TEXT_MUTED if grey else theme.TEXT))
@@ -1817,6 +1929,11 @@ class MainWindow(QtWidgets.QMainWindow):
         fn, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Lưu STEP"), base, "STEP (*.step *.stp)")
         if not fn:
             return
+        try:
+            check_writable(fn)            # đang mở ở CAD thì báo ngay, khỏi dựng khối vài chục giây rồi mới biết
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi xuất STEP:\n{m}", m=why(e)))
+            return
         dlg = QtWidgets.QProgressDialog(tr("Đang dựng khối STEP (vài giây đến vài chục giây)..."), None, 0, 0, self)
         dlg.setWindowTitle(APP)
         dlg.setWindowModality(QtCore.Qt.WindowModal)
@@ -1865,7 +1982,7 @@ class _StepJob(QtCore.QThread):
                                         p=self.path, nf=nf, mb=f"{mb:.1f}", v=f"{vol / 1000:.2f}"))
             except Exception as e:
                 traceback.print_exc()
-                self.done.emit(False, str(e))
+                self.done.emit(False, why(e))
             return
         try:
             from ..core.step import build_step_shape, save_step, shape_volume
@@ -1879,7 +1996,7 @@ class _StepJob(QtCore.QThread):
                                     p=self.path, v=f"{vol / 1000:.2f}", extra=extra))
         except Exception as e:
             traceback.print_exc()
-            self.done.emit(False, str(e))
+            self.done.emit(False, why(e))
 
 
 class _Job(QtCore.QThread):
@@ -1895,4 +2012,4 @@ class _Job(QtCore.QThread):
             self.done.emit(True, self.fn())
         except Exception as e:
             traceback.print_exc()
-            self.done.emit(False, str(e))
+            self.done.emit(False, why(e))

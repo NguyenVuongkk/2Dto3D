@@ -291,11 +291,9 @@ class Window(QtWidgets.QMainWindow):
 
 def main():
     os.environ.setdefault("QT_API", "pyside6")
-    for name in ("stdout", "stderr"):           # pythonw.exe: không có bảng đen
-        if getattr(sys, name) is None:
-            setattr(sys, name, open(os.devnull, "w"))
-    from ..main import app_icon_path, setup_logging
+    from ..main import app_icon_path, safe_streams, setup_logging
     setup_logging()
+    safe_streams()
     app = QtWidgets.QApplication(sys.argv)
     apply_theme(app)
     ico = app_icon_path()

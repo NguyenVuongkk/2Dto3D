@@ -1,8 +1,11 @@
 """Điểm khởi động phần mềm Jig 2D -> 3D."""
+import faulthandler
+import io
 import logging
 from logging.handlers import RotatingFileHandler
 import os
 import sys
+import threading
 
 
 LOG_PATH = os.path.join(os.path.expanduser("~"), ".jig2d3d", "jig2d3d.log")
@@ -18,8 +21,57 @@ def setup_logging():
         root.setLevel(logging.INFO)
         if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
             root.addHandler(handler)
+        # ezdxf ghi 1 dòng INFO cho MỖI nét ẩn bị bỏ qua: 1 lần mở bản vẽ lớn đẩy trôi sạch lỗi thật khỏi nhật ký
+        logging.getLogger("ezdxf").setLevel(logging.WARNING)
     except OSError:
         pass
+    try:                       # sập ở thư viện C++ (VTK, OpenCascade): Python không kịp báo gì, ghi lại đang chạy tới đâu
+        global _crash_file
+        path = os.path.join(os.path.dirname(LOG_PATH), "sap.log")
+        big = os.path.exists(path) and os.path.getsize(path) > 500_000
+        _crash_file = open(path, "w" if big else "a", encoding="utf-8")
+        faulthandler.enable(_crash_file)
+    except (OSError, RuntimeError):
+        pass
+
+
+_crash_file = None
+
+
+class LogStream(io.TextIOBase):
+    """Thay stdout / stderr khi chạy bằng pythonw (không có bảng đen): chữ in ra đi thẳng vào nhật ký.
+
+    Không dùng open(os.devnull, "w"): file đó theo bảng mã của Windows (gbk trên máy tiếng Trung), gặp chữ Việt là
+    văng UnicodeEncodeError ngay trong khối except -> hộp báo lỗi không hiện, luồng nền không báo xong, treo máy."""
+
+    encoding, errors = "utf-8", "backslashreplace"
+
+    def __init__(self, level: int):
+        super().__init__()
+        self._level, self._mine = level, threading.local()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text) -> int:
+        if text.strip() and not getattr(self._mine, "on", False):      # chính logging báo lỗi ghi: không gọi vòng lại
+            self._mine.on = True
+            try:
+                logging.getLogger("jig2d3d.in_ra").log(self._level, "%s", text.rstrip().encode(
+                    "utf-8", "backslashreplace").decode("utf-8"))
+            finally:
+                self._mine.on = False
+        return len(text)
+
+
+def safe_streams():
+    """In chữ Việt / Trung không bao giờ làm văng lỗi, dù chạy bằng pythonw hay bảng đen bảng mã gbk."""
+    for name, level in (("stdout", logging.INFO), ("stderr", logging.ERROR)):
+        stream = getattr(sys, name)
+        if stream is None:
+            setattr(sys, name, LogStream(level))
+        elif hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
 
 
 def app_icon_path() -> str | None:
@@ -88,15 +140,44 @@ def selftest() -> int:
     return 0 if ok else 1
 
 
+def install_excepthook():
+    """Lỗi lọt ra ngoài mọi try: ghi nhật ký và BÁO cho người dùng (chỉ ghi nhật ký thì bấm nút không thấy gì xảy ra,
+    người dùng tưởng đã xong). Cùng 1 chỗ lỗi lặp lại (vd trong lúc vẽ lại) chỉ báo 1 lần."""
+    from PySide6 import QtCore, QtWidgets
+    seen: set[tuple] = set()
+    shown: list = []
+
+    def hook(exc_type, exc_value, exc_tb):
+        logging.getLogger("jig2d3d").error("Lỗi không mong muốn", exc_info=(exc_type, exc_value, exc_tb))
+        if not isinstance(sys.stderr, LogStream):          # chạy --debug có bảng đen: vẫn in ra đó
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+        tb = exc_tb
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        where = (exc_type, tb.tb_frame.f_code.co_filename, tb.tb_lineno) if tb is not None else (exc_type,)
+        app = QtWidgets.QApplication.instance()
+        if where in seen or app is None or threading.current_thread() is not threading.main_thread():
+            return
+        seen.add(where)
+
+        def show():
+            from jig2d3d.i18n import tr
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Jig 2D → 3D", tr(
+                "Có lỗi ngoài dự kiến, thao tác vừa rồi có thể chưa làm xong:\n{e}\n\nChi tiết đã ghi ở:\n{fn}",
+                e=f"{exc_type.__name__}: {exc_value}", fn=LOG_PATH), parent=app.activeWindow())
+            shown.append(box)                       # không có cửa sổ cha: phải giữ lại kẻo hộp bị huỷ ngay
+            box.finished.connect(lambda *_: (shown.remove(box), box.deleteLater()))
+            box.open()
+        QtCore.QTimer.singleShot(0, show)
+    sys.excepthook = hook
+
+
 def main():
     os.environ.setdefault("QT_API", "pyside6")
+    safe_streams()
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     setup_logging()
-    # pythonw.exe (chạy không bảng đen) để stdout/stderr là None → gán tạm để thư viện in chữ không bị lỗi
-    for nm in ("stdout", "stderr"):
-        if getattr(sys, nm) is None:
-            setattr(sys, nm, open(os.devnull, "w"))
     from PySide6 import QtCore, QtGui, QtWidgets
     from jig2d3d.ui import lazy
     from jig2d3d.ui.main_window import MainWindow
@@ -107,11 +188,7 @@ def main():
     if ico:
         app.setWindowIcon(QtGui.QIcon(ico))
 
-    def _excepthook(exc_type, exc_value, exc_tb):
-        logging.getLogger("jig2d3d").error("Lỗi không mong muốn", exc_info=(exc_type, exc_value, exc_tb))
-        sys.__excepthook__(exc_type, exc_value, exc_tb)
-
-    sys.excepthook = _excepthook
+    install_excepthook()
     w = MainWindow()
     w.show()
     app.processEvents()
@@ -124,6 +201,8 @@ def main():
             break
     rc = app.exec()
     lazy.wait()                # đóng ngay khi vừa mở: đợi luồng nạp trước xong rồi mới thoát
+    for job in list(getattr(sys.modules.get("jig2d3d.ui.cost_dialog"), "_rate_jobs", [])):
+        job.wait(10000)        # đang lấy tỷ giá dở: cửa sổ đã đóng rồi, đợi thêm không ai thấy
     sys.exit(rc)
 
 

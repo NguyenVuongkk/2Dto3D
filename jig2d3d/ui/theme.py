@@ -19,7 +19,7 @@ BORDER_SUBTLE = "#2d3542"     # đường kẻ nhẹ trong bảng / danh sách
 
 TEXT = "#e6edf3"              # chữ chính
 TEXT_MUTED = "#8b98a9"        # chữ phụ, ghi chú, layer bỏ qua
-TEXT_DISABLED = "#5c6675"     # chữ khi bị khoá
+TEXT_DISABLED = "#6b7686"     # chữ khi bị khoá
 
 ACCENT = "#3b82f6"            # màu nhấn chính
 ACCENT_HOVER = "#60a5fa"      # màu nhấn khi rê chuột
@@ -158,6 +158,9 @@ QPushButton[primary="true"], QPushButton:default {{
     background-color: {ACCENT};
     border-color: {ACCENT};
     color: #ffffff;
+}}
+/* chữ đậm chỉ đặt theo thuộc tính: đặt ở :default thì Qt không tính vào bề rộng nút -> chữ bị cắt */
+QPushButton[primary="true"] {{
     font-weight: 600;
 }}
 QPushButton[primary="true"]:hover, QPushButton:default:hover {{
@@ -175,7 +178,7 @@ QPushButton[primary="true"]:disabled, QPushButton:default:disabled {{
 }}
 
 /* ==== ô nhập liệu, spinbox, combobox ==== */
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit {{
     background-color: {INPUT_BG};
     color: {TEXT};
     border: 1px solid {BORDER};
@@ -185,13 +188,13 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     selection-background-color: {ACCENT};
     selection-color: #ffffff;
 }}
-QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{
+QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover, QDateEdit:hover {{
     border-color: {BORDER_LIGHT};
 }}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {{
     border-color: {ACCENT};
 }}
-QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled, QDateEdit:disabled {{
     background-color: {SURFACE_ALT};
     border-color: {BORDER_SUBTLE};
     color: {TEXT_DISABLED};
@@ -202,7 +205,7 @@ QComboBox {{
 QSpinBox, QDoubleSpinBox {{
     padding-right: 22px;
 }}
-QComboBox::drop-down {{
+QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 22px;
@@ -212,15 +215,15 @@ QComboBox::drop-down {{
     border-bottom-right-radius: 6px;
     background-color: transparent;
 }}
-QComboBox::drop-down:hover {{
+QComboBox::drop-down:hover, QDateEdit::drop-down:hover {{
     background-color: {SURFACE_HOVER};
 }}
-QComboBox::down-arrow {{
+QComboBox::down-arrow, QDateEdit::down-arrow {{
     image: url("{{ARROW_DOWN}}");
     width: 10px;
     height: 10px;
 }}
-QComboBox::down-arrow:disabled {{
+QComboBox::down-arrow:disabled, QDateEdit::down-arrow:disabled {{
     image: url("{{ARROW_DOWN_DIS}}");
 }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
@@ -513,7 +516,6 @@ QLabel[role="section"] {{
 }}
 QLabel[role="muted"] {{
     color: {TEXT_MUTED};
-    padding: 0 4px;
 }}
 QLabel[role="metric"] {{
     color: {SUCCESS};
@@ -620,7 +622,7 @@ class _ThemeStyle(QtWidgets.QProxyStyle):
                 bdr = ACCENT_HOVER if (enabled and hovered) else fill
             else:
                 fill = INPUT_BG if enabled else SURFACE_ALT
-                bdr = ACCENT if (enabled and hovered) else (BORDER_LIGHT if enabled else BORDER_SUBTLE)
+                bdr = ACCENT if (enabled and hovered) else (TEXT_MUTED if enabled else BORDER_SUBTLE)
             painter.setBrush(QtGui.QColor(fill))
             painter.setPen(QtGui.QPen(QtGui.QColor(bdr), 1.4))
             painter.drawRoundedRect(box.adjusted(0.7, 0.7, -0.7, -0.7), 3.5, 3.5)

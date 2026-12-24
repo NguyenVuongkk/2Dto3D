@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..i18n import get_lang, tr
+from . import safe_file
 
 LOG = logging.getLogger("jig2d3d")
 CONFIG_VERSION = 2                 # 2: thêm vật liệu "Nhựa" (file cũ hơn được tự bổ sung khi nạp)
@@ -148,10 +149,13 @@ def load_from_file(path: str, *, warn_if_missing: bool = True) -> tuple[Material
         errs = validate_config(cfg)
         if errs:
             raise ValueError(errs[0][1])
+        safe_file.read_ok(path)
         return cfg, ""
     except (OSError, ValueError, TypeError, KeyError) as exc:
         msg = tr("File vật liệu '{fn}' bị hỏng ({err}), đã dùng lại danh sách mặc định.", fn=path, err=exc)
         LOG.warning("%s", msg)
+        if path == config_path():            # file người dùng chọn để nhập thì đừng đụng tới
+            safe_file.read_failed(path, exc)
         return default_config(), msg
 
 
@@ -161,8 +165,7 @@ def export_to_file(cfg: MaterialConfig, path: str) -> None:
         raise ValueError("\n".join(m for _, m in errs))
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(cfg.to_dict(), fh, ensure_ascii=False, indent=2)
+    safe_file.write_json(path, cfg.to_dict(), indent=2)
 
 
 def save_config(cfg: MaterialConfig) -> None:

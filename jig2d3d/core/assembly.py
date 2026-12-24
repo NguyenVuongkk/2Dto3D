@@ -27,12 +27,12 @@ import numpy as np
 from shapely import affinity
 from shapely.geometry import Polygon
 
-from . import alias_memory, ignored
+from . import alias_memory, ignored, safe_file
 from .groups import expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
 from .bom import (ExtraRow, drop_height, extra_from_json, extra_to_json, is_standard, own_height_tag,
-                  strip_standard)
+                  part_code_of, strip_standard)
 from .model import Issue, JigModel, LayerInfo, _entity_shapes
 from .part_colors import PART_COLORS, part_rgb
 from .naming_config import CompiledNaming, NamingConfig, _ensure_compiled, normalize
@@ -134,7 +134,18 @@ class AsmPart:
 
     @property
     def volume(self) -> float:
-        return mesh_volume(self.verts, self.tris)
+        # bảng BOM, khối lượng, khoá gộp dòng hỏi lại con số này hàng trăm lần mỗi thao tác: tính 1 lần cho mỗi lưới
+        c = self.__dict__.get("_vol")
+        if c is None or c[0] is not self.verts or c[1] is not self.tris:
+            c = self.__dict__["_vol"] = (self.verts, self.tris, mesh_volume(self.verts, self.tris))
+        return c[2]
+
+    def local_bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        """(góc nhỏ nhất, góc lớn nhất) của lưới trong toạ độ riêng, nhớ theo lưới như `volume`."""
+        c = self.__dict__.get("_box")
+        if c is None or c[0] is not self.verts:
+            c = self.__dict__["_box"] = (self.verts, self.verts.min(axis=0), self.verts.max(axis=0))
+        return c[1], c[2]
 
     def world_verts(self) -> np.ndarray:
         return self.verts + np.array([self.x0, self.y0, self.z0])
@@ -151,11 +162,13 @@ class Assembly:
     interferences: list[tuple] = field(default_factory=list)  # [(block_a, block_b, vol, verts, tris)]
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
+    row_order: list[str] = field(default_factory=list)        # thứ tự dòng BOM tự xếp (khoá '_part_keys'), rỗng = tự động
     sets: int = 1                                             # số bộ jig cần sản xuất
     ordered: str = ""                                         # ngày khách đặt đơn 'YYYY-MM-DD', '' = chưa điền
     delivery: str = ""                                        # ngày giao hàng, cùng dạng
     item_code: str = ""                                       # mã hạng mục tự ghi cho tiêu đề PDF, '' = tự lấy
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
+    unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
 
     @property
@@ -167,7 +180,9 @@ class Assembly:
         if all(p.shown for p in self.parts):
             return self
         import dataclasses
-        return dataclasses.replace(self, parts=[p for p in self.parts if p.shown])
+        out = dataclasses.replace(self, parts=[p for p in self.parts if p.shown])
+        out.__dict__["_hole_cache"] = self.__dict__.setdefault("_hole_cache", {})     # lỗ đã dò (core/hole_axes.py)
+        return out
 
     @property
     def volume(self) -> float:
@@ -183,8 +198,9 @@ class Assembly:
         """Kích thước bao ngoài cả bộ đã lắp (X, Y, Z), gồm cả khe hở và chốt."""
         if not self.parts:
             return 0.0, 0.0, 0.0
-        lo = np.min([p.world_verts().min(axis=0) for p in self.parts], axis=0)
-        hi = np.max([p.world_verts().max(axis=0) for p in self.parts], axis=0)
+        at = [np.array([p.x0, p.y0, p.z0]) for p in self.parts]
+        lo = np.min([p.local_bounds()[0] + o for p, o in zip(self.parts, at)], axis=0)
+        hi = np.max([p.local_bounds()[1] + o for p, o in zip(self.parts, at)], axis=0)
         x, y, z = (float(v) for v in hi - lo)
         return x, y, z
 
@@ -210,7 +226,11 @@ def block_model(base: JigModel, insert) -> JigModel:
     m.shapes = {}
     m._laser_entities = []
     m._laser_cache = {}
+    m.unread = {}
+    m._line_cache = {}
+    m._later = {}
     for ve in insert.virtual_entities():
+        m.note_unread(ve, insert.dxf.layer if ve.dxf.layer == "0" else ve.dxf.layer)
         if ve.dxftype() in ("TEXT", "MTEXT"):
             if ve.dxf.layer == "0":
                 ve.dxf.layer = insert.dxf.layer
@@ -417,9 +437,13 @@ def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart 
     if scaled:
         add(Issue("warning", f"Block '{name}': bị phóng to/thu nhỏ trong CAD, khối 3D vẫn giữ kích thước thật."))
     x0, y0 = float(verts[:, 0].min()), float(verts[:, 1].min())
-    # cùng file + cùng hướng/góc xoay -> dùng chung 1 khối (STEP chỉ ghi 1 lần, các chỗ đặt khác nhau là bản sao vị trí)
-    shape = cache.setdefault(("PLACED", *key, *placement_key(ins)), _shifted(shape, -x0, -y0, 0.0))
-    return AsmPart(name, bn, None, verts - np.array([x0, y0, 0.0]), tris, [], x0, y0, outline,
+    # cùng file + cùng hướng/góc xoay -> dùng chung 1 khối + 1 lưới (STEP chỉ ghi 1 lần, các chỗ đặt khác nhau là bản
+    # sao vị trí)
+    placed = ("PLACED", *key, *placement_key(ins))
+    if placed not in cache:
+        cache[placed] = _shifted(shape, -x0, -y0, 0.0), verts - np.array([x0, y0, 0.0]), tris
+    shape, verts, tris = cache[placed]
+    return AsmPart(name, bn, None, verts, tris, [], x0, y0, outline,
                    cache[key].height, named=bn, shape=shape)
 
 
@@ -532,10 +556,14 @@ def _assign_layers(asm: Assembly, solids: dict | None = None):
         else:
             sign[i] = 1 if p.z0 + p.z1 >= base.z0 + base.z1 else -1
 
+    boxes = {i: f.bounds() for i, f in foot.items() if f is not None}
+
     def stacked(i, j):
         if foot[i] is None or foot[j] is None:
             return asm.parts[i].plate.intersection(asm.parts[j].plate).area > MIN_STACK
-        return (foot[i] ^ foot[j]).area() > MIN_STACK
+        a, b = boxes[i], boxes[j]                           # phần chung không thể rộng hơn phần chung của 2 hộp bao
+        w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        return w > 0 and h > 0 and w * h > MIN_STACK and (foot[i] ^ foot[j]).area() > MIN_STACK
 
     def center(i):
         return (asm.parts[i].z0 + asm.parts[i].z1) / 2
@@ -543,8 +571,11 @@ def _assign_layers(asm: Assembly, solids: dict | None = None):
     for s in (1, -1):
         done: list[int] = []
         for i in sorted((i for i in moving if sign[i] == s), key=lambda i: s * center(i)):
-            under = [abs(asm.parts[j].lift) for j in done if s * (center(i) - center(j)) > 0.01 and stacked(i, j)]
-            asm.parts[i].lift = s * (1 + max(under, default=0))
+            # chỉ cần nấc cao nhất trong số chi tiết bị che: xét từ nấc cao xuống, gặp cái đầu tiên là đủ
+            lower = sorted((j for j in done if s * (center(i) - center(j)) > 0.01),
+                           key=lambda j: -abs(asm.parts[j].lift))
+            under = next((abs(asm.parts[j].lift) for j in lower if stacked(i, j)), 0)
+            asm.parts[i].lift = s * (1 + under)
             done.append(i)
     top = max((p.lift for p in asm.parts), default=0)
     for p in asm.parts:
@@ -566,6 +597,7 @@ def _check_floating(asm: Assembly, solids: dict):
         A = boxes[i]
         near = [j for j, B in enumerate(boxes) if j != i
                 and all(A[k] <= B[k + 3] + TOUCH_GAP and B[k] <= A[k + 3] + TOUCH_GAP for k in range(3))]
+        near.sort(key=lambda j: len(asm.parts[j].tris))     # chạm được chi tiết nhỏ thì khỏi đo tới tấm nền nhiều mặt
         try:
             held = any(_solid(asm, solids, i).min_gap(_solid(asm, solids, j), 1.0) <= TOUCH_GAP for j in near)
         except Exception:
@@ -620,8 +652,50 @@ def _part_keys(asm: Assembly):
         yield f"{p.block}#{k}", p
 
 
+def _key_code(key: str) -> str:
+    """Mã bản vẽ của 1 khoá lưu 'tên block#lần chèn', không kể đuôi '_H..'."""
+    block = drop_height(key.rpartition("#")[0])
+    bn = parse_block_name(block)
+    return (bn.code if bn else strip_standard(block)).casefold()
+
+
+def manual_ranks(asm: Assembly) -> dict[int, int]:
+    """{id(linh kiện): thứ hạng} của các linh kiện nằm trong thứ tự người dùng tự xếp (Assembly.row_order).
+    Tên block đã đổi chiều cao trong CAD (GA_Z20 -> GA_Z25) hoặc chèn thêm thì nhận theo mã bản vẽ."""
+    if not asm.row_order:
+        return {}
+    exact = {k: n for n, k in enumerate(asm.row_order)}
+    by_code: dict[str, int] = {}
+    for n, k in enumerate(asm.row_order):
+        by_code.setdefault(_key_code(k), n)
+    out = {}
+    for key, p in _part_keys(asm):
+        n = exact.get(key, by_code.get(drop_height(part_code_of(p)).casefold()))
+        if n is not None:
+            out[id(p)] = n
+    return out
+
+
+def set_row_order(asm: Assembly, parts: list, manual: bool = True):
+    """Nhớ thứ tự người dùng vừa xếp cho `parts` (mọi linh kiện của 1 bảng); manual=False: bảng đó trở về tự động.
+    Linh kiện của bảng khác giữ nguyên chỗ của nó trong danh sách."""
+    keys = {id(p): k for k, p in _part_keys(asm)}
+    ranks = manual_ranks(asm)
+    mine = {id(p) for p in parts}
+    left = list(parts) if manual else []
+    out = []
+    for p in sorted((p for p in asm.parts if id(p) in ranks), key=lambda p: ranks[id(p)]):
+        if id(p) not in mine:
+            out.append(p)
+        elif left:
+            out.append(left.pop(0))
+    asm.row_order = [keys[id(p)] for p in out + left]
+
+
 def save_positions(asm: Assembly):
     """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, mã hạng mục, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    if asm.unread:
+        raise safe_file.NotReadYet(asm.unread)
     data = {}
     for key, p in _part_keys(asm):
         entry = {}
@@ -641,6 +715,8 @@ def save_positions(asm: Assembly):
             data[key] = entry
     if asm.sort:
         data["_sort"] = [*asm.sort, 3]           # 3: bảng không còn cột Vị trí / Cấp / Khe
+    if asm.row_order:
+        data["_rows"] = asm.row_order
     if asm.sets != 1:
         data["_sets"] = asm.sets
     if asm.item_code:
@@ -651,11 +727,9 @@ def save_positions(asm: Assembly):
         data["_extra"] = extra_to_json(asm)
     path = positions_path(asm)
     if data:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
+        safe_file.write_json(path, data)
     elif asm.tag and os.path.exists(_shared_path(asm)):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("{}")                        # không để đọc lại thiết lập cũ trong file chung
+        safe_file.write_text(path, "{}")         # không để đọc lại thiết lập cũ trong file chung
     elif os.path.exists(path):
         os.remove(path)
 
@@ -678,6 +752,7 @@ def load_positions(asm: Assembly):
             if version != [3] and col >= 4:          # file cũ còn 3 cột vị trí (4, 5, 6)
                 col = col - 3 if col >= 7 else None
             asm.sort = None if col is None else (col, bool(down))
+        asm.row_order = [str(k) for k in data.get("_rows", [])]
         asm.sets = max(1, int(data.get("_sets", 1)))
         code = str(data.get("_item", ""))
         # file chung (ghi lúc bản vẽ còn 1 bộ): chỉ bộ có linh kiện mang mã đó mới giữ, bộ khác vẫn tự lấy mã của nó
@@ -720,7 +795,13 @@ def load_positions(asm: Assembly):
             asm.read_issues.append(Issue(
                 "warning", f"Vị trí từng đổi trong bảng lắp ghép không còn dùng ({', '.join(sorted(set(old)))}): "
                            "chỉnh trên hình chiếu đứng hoặc sửa tên block."))
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError:                              # đang bị chương trình khác giữ: dữ liệu vẫn còn, đừng ghi đè
+        asm.unread = path
+        asm.read_issues.append(Issue("error", f"Chưa đọc được file thông số '{os.path.basename(path)}' (đang bị chương "
+                                              "trình khác giữ): mở lại bản vẽ rồi hãy sửa, thông số sửa lúc này không "
+                                              "được lưu."))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        safe_file.keep_broken(path)              # sửa 1 ô là file bị ghi đè: giữ bản hỏng để còn cứu
         asm.read_issues.append(Issue("warning", "File lưu vị trí lắp bị hỏng, dùng vị trí theo tên block."))
 
 
@@ -737,19 +818,34 @@ def _check_interference(asm: Assembly, man: dict | None = None):
         x0, y0, x1, y1 = p.plate.bounds
         boxes.append((x0, y0, p.z0, x1, y1, p.z1))
     man = {} if man is None else man
+    broken: set[int] = set()            # lưới hở (thường là file STEP mua ngoài): không giao khối được
+
+    def solid(k: int):
+        if k not in broken:
+            try:
+                m = _solid(asm, man, k)
+                if m.status() == Error.NoError:
+                    return m
+            except Exception:
+                pass
+            broken.add(k)
+        return None
+
+    from manifold3d import Error
     for i, a in enumerate(asm.parts):
         for j in range(i + 1, len(asm.parts)):
             b = asm.parts[j]
             A, B = boxes[i], boxes[j]
             if any(A[k] >= B[k + 3] - 1e-6 or B[k] >= A[k + 3] - 1e-6 for k in range(3)):
                 continue
+            ma, mb = solid(i), solid(j)
+            if ma is None or mb is None:
+                continue
             try:
-                for k, p in ((i, a), (j, b)):
-                    if k not in man:
-                        man[k] = _manifold(p)
-                inter = man[i] ^ man[j]
+                inter = ma ^ mb
                 v = inter.volume()
             except Exception:
+                broken |= {i, j}
                 continue
             if v > MIN_INTERFERE:
                 im = inter.to_mesh()
@@ -758,6 +854,13 @@ def _check_interference(asm: Assembly, man: dict | None = None):
                 asm.interferences.append((a.block, b.block, float(v), iv, it))
                 asm.issues.append(Issue("error", f"'{a.block}' và '{b.block}' chạm nhau "
                                                  f"(thể tích chồng {v:.1f} mm³)."))
+    if broken:                          # đừng để người dùng tưởng là không chạm
+        count: dict[str, int] = {}
+        for k in sorted(broken):
+            count[strip_standard(asm.parts[k].block)] = count.get(strip_standard(asm.parts[k].block), 0) + 1
+        names = ", ".join(n + (f" (×{c})" if c > 1 else "") for n, c in count.items())
+        asm.issues.append(Issue("warning", f"Không kiểm được chạm nhau cho {len(broken)} linh kiện vì khối 3D bị hở: "
+                                           f"{names}. Hãy tự xem trên hình 3D."))
     _sort_issues(asm)
 
 
@@ -768,13 +871,18 @@ def _sort_issues(asm: Assembly):
 
 
 # ------------------------------------------------------------------------------ STEP
-def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
+def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: dict | None = None,
+                       notes: list | None = None):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
-    Trả về thể tích (mm³)."""
+    Trả về thể tích (mm³). shapes: {id(model): khối đã dựng} từ lượt xuất từng linh kiện (batch.export_asm_part).
+    notes: nhận thêm (tên, ghi chú) của các khối dựng ở đây."""
     from .step import _fn, build_step_shape, save_step, shape_volume
     from .step_mesh import mesh_shape, save_step_assembly
     from .step_surfaces import arc_centers
     asm = asm.only_shown()
+
+    def build(p):
+        return build_step_shape(p.model, None if notes is None else lambda text: notes.append((p.name, text)))
     meshes: dict[int, tuple] = {}
     centers: dict[int, np.ndarray] = {}
     for p in asm.parts:     # dao vát V chỉ có trong khối lưới
@@ -784,7 +892,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
             centers[id(p.model)] = arc_centers(p.model)
 
     # có linh kiện dạng lưới -> ghi thẳng file (giữ mặt trụ / côn); linh kiện đã là khối OpenCascade được chép vào
-    cache: dict[int, object] = {}
+    cache: dict[int, object] = {k: s for k, s in (shapes or {}).items() if k not in meshes}
     if meshes:
         protos, keys, instances, vols = [], {}, [], []
         for p in asm.parts:
@@ -798,7 +906,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
                 else:
                     shape = p.shape
                     if shape is None:
-                        shape = cache[id(p.model)] = cache.get(id(p.model)) or build_step_shape(p.model)
+                        shape = cache[id(p.model)] = cache.get(id(p.model)) or build(p)
                     protos.append((None, shape, p.name, part_rgb(p.color)))
                     # khối từ file STEP (vd bảng mạch hàng trăm khối): tính theo lưới, nhanh gấp hàng chục lần
                     vols.append(mesh_volume(p.verts, p.tris) if p.shape is not None else shape_volume(shape))
@@ -816,7 +924,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP"):
         if shape is None:
             if id(p.model) not in cache:
                 cache[id(p.model)] = (mesh_shape(*meshes[id(p.model)]) if id(p.model) in meshes
-                                      else build_step_shape(p.model))
+                                      else build(p))
             shape = cache[id(p.model)]
         if id(shape) not in part_vol:
             part_vol[id(shape)] = mesh_volume(p.verts, p.tris) if p.shape is not None else shape_volume(shape)

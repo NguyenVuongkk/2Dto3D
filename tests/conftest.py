@@ -19,6 +19,16 @@ def _isolated_materials(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_naming(tmp_path_factory):
+    from jig2d3d.core import naming_config
+    naming_config.set_config_path(str(tmp_path_factory.mktemp("quytac") / "quy_tac_ten.json"))
+    try:
+        yield
+    finally:
+        naming_config.set_config_path(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_alias_memory(tmp_path_factory):
     alias_memory.set_memory_path(str(tmp_path_factory.mktemp("tenphu") / "ten_phu.json"))
     try:
@@ -71,3 +81,18 @@ def _no_3d_render_on_ci(monkeypatch):
         return img
 
     monkeypatch.setattr(pv.Plotter, "screenshot", blank)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(tmp_path_factory, monkeypatch):
+    """Cài đặt giao diện (Registry) của máy không bị test đụng tới."""
+    try:
+        from PySide6 import QtCore
+    except ImportError:
+        return
+    real, ini = QtCore.QSettings, str(tmp_path_factory.mktemp("caidat") / "s.ini")
+
+    class Settings(real):
+        def __init__(self, *_):
+            super().__init__(ini, real.IniFormat)
+    monkeypatch.setattr(QtCore, "QSettings", Settings)

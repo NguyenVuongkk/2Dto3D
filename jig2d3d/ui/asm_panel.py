@@ -8,15 +8,16 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import alias_memory, extra_store
-from ..core.assembly import Assembly, explode_offsets, save_positions, set_side
+from ..core.assembly import Assembly, explode_offsets, manual_ranks, save_positions, set_row_order, set_side
 from ..core.asm_views import export_front_view
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
 from ..core.drawing_sheet import part_code as sheet_code
 from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
+from ..core.safe_file import why
 from ..core.solid import PART_DENSITY
-from ..i18n import tr
+from ..i18n import get_lang, tr
 from . import busy, theme
 from .icons import load_icon
 from .issue_actions import ISSUE_ROLE, IssueActions
@@ -25,7 +26,9 @@ from .viewbar import apply_bg, make_view_bar
 from . import cost_dialog, sheet_ui
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
-from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, is_priority, natural, part_code,
+from .row_drag import RowDrag
+from . import pdf_style
+from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, group_key, is_priority, natural, part_code,
                       project_code, project_codes, total_mass_text)
 from .bom_excel import export_bom_excel
 from .help_dialog import show_name_check_for
@@ -77,6 +80,8 @@ def make_plotter(parent, center):
 
 CHROME_COMBO = 44     # lề + nút thả xuống của ô chọn trong bảng (theme.py: padding 6 + 18, viền 2)
 CHROME_CELL = 22      # lề trái phải của ô chữ trong bảng
+CELL_PAD = 10         # lề QTableWidget::item (theme.py) chừa quanh ô nhập / ô chọn đặt trong bảng
+ALIAS_W = (130, 190)  # bề rộng cột tên thay thế: nhỏ nhất, lớn nhất
 
 
 class MaterialBox(QtWidgets.QComboBox):
@@ -110,7 +115,7 @@ class MaterialBox(QtWidgets.QComboBox):
     def _fit(self):
         f13 = QtGui.QFont("Segoe UI")
         f13.setPixelSize(13)
-        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(material_label(n)) for n in PART_DENSITY)
+        w = max(QtGui.QFontMetrics(f13).horizontalAdvance(t) for t in (*map(material_label, PART_DENSITY), self.currentText()))
         self.setMinimumWidth(w + CHROME_COMBO)
 
     def wheelEvent(self, e):
@@ -125,7 +130,7 @@ class _Date(QtWidgets.QDateEdit):
         self.setDisplayFormat("dd/MM/yyyy")
         self.setCalendarPopup(True)
         self.setDate(QtCore.QDate.fromString(iso, QtCore.Qt.ISODate) if iso else QtCore.QDate.currentDate())
-        self.setMinimumWidth(140)
+        self.setMinimumWidth(120)
 
     def wheelEvent(self, e):
         e.ignore()
@@ -143,13 +148,27 @@ class _ItemCode(QtWidgets.QComboBox):
         self.addItems(codes)
         self.setCurrentIndex(-1)
         self.setEditText(current)
-        self.setMinimumWidth(230)
+        self.setMinimumWidth(150)                        # khung hẹp thì co lại
+        self.setMaximumWidth(230)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
 
     def show_auto(self, code: str):
         self.lineEdit().setPlaceholderText(tr("Tự động: {code}", code=code))
 
     def wheelEvent(self, e):
         e.ignore()
+
+
+class _AliasEdit(QtWidgets.QLineEdit):
+    """Ô tên thay thế: rời ô thì cuộn về đầu tên (tên dài hơn ô vẫn đọc được phần đầu, không phải phần đuôi)."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setCursorPosition(0)
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self.setCursorPosition(0)
 
 
 HEADERS = ("Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", "Màu", "Khối lượng", "In")
@@ -168,7 +187,7 @@ class PartTable(QtWidgets.QTableWidget):
     renamed = QtCore.Signal()      # đổi tên thay thế
     picked = QtCore.Signal(object)  # bấm vào dòng -> linh kiện
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
-    resorted = QtCore.Signal()       # người dùng sắp lại -> nhớ theo file DXF
+    resorted = QtCore.Signal()       # người dùng sắp lại (bấm tiêu đề cột, kéo dòng) -> nhớ theo file DXF
     print_changed = QtCore.Signal()  # tích / bỏ tích cột 'In' (khung bản vẽ)
     side_changed = QtCore.Signal()   # đổi hướng tách lên / xuống
 
@@ -180,7 +199,8 @@ class PartTable(QtWidgets.QTableWidget):
         self._sort = col_down if col_down and 0 <= col_down[0] < len(HEADERS) else None
         self._order_groups()
         self.setHorizontalHeaderLabels([tr(t) for t in HEADERS])
-        self.verticalHeader().setVisible(False)
+        self.drag = RowDrag(self)
+        self.drag.moved.connect(self.move_row)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -198,24 +218,32 @@ class PartTable(QtWidgets.QTableWidget):
         self.itemSelectionChanged.connect(self._selected)
         self.itemChanged.connect(self._check_changed)
         self.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._side_menu)
+        self.customContextMenuRequested.connect(self._row_menu)
 
-    def _side_menu(self, at):
-        """Chuột phải: hướng tách tự tính chưa đúng ý thì chọn tay."""
+    def _row_menu(self, at):
+        """Chuột phải: đổi chỗ dòng, và chọn tay hướng tách khi hướng tự tính chưa đúng ý."""
         row = self.rowAt(at.y())
-        if row < 0 or self.parts[row].bn.pos in ("BASE", "CHOT"):
+        if row < 0:
             return
         menu = QtWidgets.QMenu(self)
-        menu.addSection(tr("Hướng tách"))
-        for side, text in (("", "Tự động"), ("up", "Lên trên"), ("down", "Xuống dưới")):
-            act = menu.addAction(tr(text))
-            act.setCheckable(True)
-            act.setChecked(self.parts[row].side == side)
-            act.setData(side)
-        chosen = menu.exec(self.viewport().mapToGlobal(at))
-        if chosen is not None:
-            set_side(self.asm, self.groups[row], chosen.data())
-            self.side_changed.emit()
+        menu.addSection(tr("Thứ tự dòng"))
+        last = len(self.groups) - 1
+        for text, to in (("Lên đầu bảng", 0), ("Lên 1 dòng", row - 1), ("Xuống 1 dòng", row + 1), ("Xuống cuối bảng", last)):
+            act = menu.addAction(tr(text), lambda to=to: self.move_row(row, to))
+            act.setEnabled(0 <= to <= last and to != row)
+        act = menu.addAction(tr("Trở về thứ tự tự động"), self.auto_order)
+        act.setEnabled(self.manual or self._sort is not None)
+        if self.parts[row].bn.pos not in ("BASE", "CHOT"):
+            menu.addSection(tr("Hướng tách"))
+            for side, text in (("", "Tự động"), ("up", "Lên trên"), ("down", "Xuống dưới")):
+                act = menu.addAction(tr(text), lambda side=side: self._set_side(row, side))
+                act.setCheckable(True)
+                act.setChecked(self.parts[row].side == side)
+        menu.exec(self.viewport().mapToGlobal(at))
+
+    def _set_side(self, row: int, side: str):
+        set_side(self.asm, self.groups[row], side)
+        self.side_changed.emit()
 
     @staticmethod
     def _group(parts) -> list[list]:
@@ -248,6 +276,17 @@ class PartTable(QtWidgets.QTableWidget):
             h += self.horizontalScrollBar().sizeHint().height()
         self.setFixedHeight(h)
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.size().width() != e.oldSize().width():      # hẹp / rộng ra: thanh cuộn ngang hiện hay mất
+            QtCore.QTimer.singleShot(0, self._refit)
+
+    def _refit(self):
+        try:
+            self.fit_height()
+        except RuntimeError:            # cửa sổ vừa đóng
+            pass
+
     def _fill(self):
         """Dựng các dòng theo thứ tự self.groups."""
         self.blockSignals(True)
@@ -263,7 +302,6 @@ class PartTable(QtWidgets.QTableWidget):
         for row, p in enumerate(self.parts):
             name_item = QtWidgets.QTableWidgetItem(_row_name(self.groups[row]))
             name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
-            name_item.setToolTip(tr("Chuột phải để đổi hướng tách (lên / xuống)"))
             name_item.setCheckState(QtCore.Qt.Checked if p.shown else QtCore.Qt.Unchecked)
             self.setItem(row, 0, name_item)
             qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
@@ -272,9 +310,9 @@ class PartTable(QtWidgets.QTableWidget):
             total = QtWidgets.QTableWidgetItem(str(len(self.groups[row]) * self.asm.sets))
             total.setTextAlignment(QtCore.Qt.AlignCenter)
             self.setItem(row, C_TOTAL, total)
-            alias = QtWidgets.QLineEdit(p.alias)
+            alias = _AliasEdit(p.alias)
             alias.setPlaceholderText(part_code(p))
-            alias.setToolTip(tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
+            alias.setToolTip((p.alias + "\n" if p.alias else "") + tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
             mat = MaterialBox(p.material, p.mat_cad, locked=True)
@@ -297,25 +335,61 @@ class PartTable(QtWidgets.QTableWidget):
             color.changed.connect(lambda _, r=row: self._paint(r))
             alias.textChanged.connect(lambda _, r=row: self._alias(r))
         self.sync()
+        self.show_numbers()
         self.resizeRowsToContents()
         self.blockSignals(False)
 
+    def show_numbers(self):
+        """Số thứ tự đúng như cột STT của PDF: dòng bỏ tích không in nên không có số."""
+        numbers: dict[tuple, int] = {}
+        for row, grp in enumerate(self.groups):
+            shown = next((q for q in grp if q.shown), None)
+            n = numbers.setdefault(group_key(shown), len(numbers) + 1) if shown is not None else "–"
+            self.setVerticalHeaderItem(row, QtWidgets.QTableWidgetItem(str(n)))
+
     def sort_by(self, col: int):
-        """Sắp theo cột vừa bấm; bấm lại cột đó thì đảo chiều."""
-        down = self._sort is not None and self._sort[0] == col and not self._sort[1]
-        self._sort = self.asm.sort = (col, down)
+        """Sắp theo cột vừa bấm (bỏ thứ tự tự xếp của bảng này); bấm lại cột đó thì đảo chiều."""
+        down = not self.manual and self._sort is not None and self._sort[0] == col and not self._sort[1]
+        self._resort((col, down))
+
+    def auto_order(self):
+        """Bỏ thứ tự tự xếp / sắp theo cột, trở về mặc định (mã KTD trước)."""
+        self._resort(None)
+
+    def _resort(self, sort: tuple[int, bool] | None):
+        self._sort = self.asm.sort = sort
+        set_row_order(self.asm, [q for g in self.groups for q in g], manual=False)
         current = self.parts[self.currentRow()] if self.currentRow() >= 0 else None
         self._order_groups()
+        self._refill(current)
+
+    def move_row(self, row: int, to: int):
+        """Đưa dòng `row` tới vị trí `to`; từ đó bảng giữ thứ tự người dùng xếp."""
+        if row == to or not (0 <= row < len(self.groups) and 0 <= to < len(self.groups)):
+            return
+        self.groups.insert(to, self.groups.pop(row))
+        set_row_order(self.asm, [q for g in self.groups for q in g])
+        self.manual = True
+        self._refill(self.groups[to][0])
+
+    def _refill(self, current):
+        """Dựng lại các dòng theo thứ tự mới, giữ dòng đang chọn."""
         self._fill()
         self._show_sort()
         if current is not None:
-            self.selectRow(self.parts.index(current))
+            self.selectRow(next(r for r, p in enumerate(self.parts) if p is current))      # so theo đối tượng: == so cả lưới, lỗi
         self.resorted.emit()
 
     def _order_groups(self):
-        """Thứ tự dòng: mặc định mã KTD trước; đang sắp theo cột thì các dòng bằng nhau giữ thứ tự mặc định.
+        """Thứ tự dòng: người dùng đã tự xếp thì theo đó, linh kiện mới thêm vào bản vẽ nằm cuối. Chưa xếp thì
+        mặc định mã KTD trước; đang sắp theo cột thì các dòng bằng nhau giữ thứ tự mặc định.
         Sắp theo cột tên linh kiện thì mã KTD vẫn đứng trên ở cả hai chiều."""
         self.groups.sort(key=lambda g: default_key(g[0]))
+        ranks = manual_ranks(self.asm)
+        self.manual = any(id(q) in ranks for g in self.groups for q in g)
+        if self.manual:
+            self.groups.sort(key=lambda g: min(ranks.get(id(q), len(self.asm.row_order)) for q in g))
+            return
         if self._sort is None:
             return
         col, down = self._sort
@@ -338,16 +412,17 @@ class PartTable(QtWidgets.QTableWidget):
             self.groups.sort(key=lambda g: not is_priority(g[0]))
 
     def _show_sort(self):
-        if self._sort is None:
+        hh = self.horizontalHeader()
+        hh.setSortIndicatorShown(self._sort is not None and not self.manual)
+        if not hh.isSortIndicatorShown():
             return
         col, down = self._sort
-        hh = self.horizontalHeader()
-        hh.setSortIndicatorShown(True)
         hh.setSortIndicator(col, QtCore.Qt.DescendingOrder if down else QtCore.Qt.AscendingOrder)
 
     def _check_changed(self, it):
         """Tích / bỏ tích ở cột tên: áp cho cả nhóm giống nhau, hình 3D đổi theo."""
         if it.column() == C_PRINT and 0 <= it.row() < len(self.groups):
+            self._freeze(C_PRINT)
             on = it.checkState() == QtCore.Qt.Checked
             for q in self.groups[it.row()]:
                 q.sheet = on
@@ -361,6 +436,7 @@ class PartTable(QtWidgets.QTableWidget):
             return
         for q in grp:
             q.shown = on
+        self.show_numbers()
         self.shown_changed.emit()
 
     def _mass_text(self, row: int) -> str:
@@ -375,17 +451,17 @@ class PartTable(QtWidgets.QTableWidget):
         fb.setBold(True)
         fmb = QtGui.QFontMetrics(fb)
         head = [fmb.horizontalAdvance(tr(t)) + CHROME_CELL for t in HEADERS]
-        mat = self.rows[0] if self.rows else None
         want = [
             max((fm.horizontalAdvance(strip_standard(p.block)) for p in self.parts), default=0) + CHROME_CELL + 22,
-            130,                                                              # cột tên thay thế
+            min(max((fm.horizontalAdvance(p.alias) + CHROME_CELL + CELL_PAD for p in self.parts), default=0), ALIAS_W[1]),
             fm.horizontalAdvance("0000") + CHROME_CELL,
             fm.horizontalAdvance("000000") + CHROME_CELL,
-            mat.minimumWidth() if mat else 0,
-            fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO,
+            max((m.minimumWidth() + CELL_PAD for m in self.rows), default=0),
+            fm.horizontalAdvance(tr("Tự động")) + CHROME_COMBO + 6,
             max((fm.horizontalAdvance(self._mass_text(r)) for r in range(len(self.parts))), default=0) + CHROME_CELL,
             fm.horizontalAdvance("00") + CHROME_CELL + 12,                    # ô tích 'In'
         ]
+        want[C_ALIAS] = max(want[C_ALIAS], ALIAS_W[0])
         self.set_widths([max(a, b) for a, b in zip(want, head)])
 
     def set_widths(self, widths: list[int]):
@@ -395,7 +471,8 @@ class PartTable(QtWidgets.QTableWidget):
 
     def needed_width(self) -> int:
         """Bề rộng khung bảng để thấy đủ mọi cột mà không có thanh cuộn ngang."""
-        return sum(self._col_w) + self.verticalScrollBar().sizeHint().width() + 2 * self.frameWidth() + 4
+        return (sum(self._col_w) + self.verticalHeader().width()
+                + self.verticalScrollBar().sizeHint().width() + 2 * self.frameWidth() + 4)
 
     def sync(self):
         """Đưa giá trị đang dùng của từng linh kiện lên bảng."""
@@ -405,20 +482,32 @@ class PartTable(QtWidgets.QTableWidget):
             tip = tr("{name}: z {a} → {b} mm, dày {t} mm", name=p.block, a=f"{p.z0:g}", b=f"{p.z1:g}", t=f"{p.T:g}")
             if p.view_z is not None:
                 tip += "\n" + tr("Chiều cao theo hình chiếu đứng")
+            tip += "\n" + tr("Kéo lên / xuống để đổi thứ tự dòng, chuột phải để chọn thêm")
             it.setToolTip(tip)
 
+    def _freeze(self, *cols):
+        """Vừa sửa giá trị của cột đang sắp: giữ thứ tự đang thấy, kẻo mở lại thì dòng nhảy chỗ, STT khác PDF đã in."""
+        if not self.manual and self._sort is not None and self._sort[0] in cols:
+            set_row_order(self.asm, [q for g in self.groups for q in g])
+            self.manual = True
+            self._show_sort()
+
     def _pick(self, row: int):
+        self._freeze(C_MAT, C_MASS)
         for q in self.groups[row]:
             q.material = self.rows[row].currentData()
         self.item(row, C_MASS).setText(self._mass_text(row))
+        self.show_numbers()              # đổi vật liệu có thể gộp / tách dòng trên PDF
         self.changed.emit()
 
     def _paint(self, row: int):
+        self._freeze(C_COLOR)
         for q in self.groups[row]:
             q.color = self.colors[row].color
         self.painted.emit()
 
     def _alias(self, row: int):
+        self._freeze(C_ALIAS)
         alias = self.aliases[row].text().strip()
         codes = {q.bn.code.casefold() for q in self.groups[row]}
         for q in self.asm.parts:                        # cùng tên linh kiện (khác chiều cao) dùng chung tên phụ
@@ -428,6 +517,7 @@ class PartTable(QtWidgets.QTableWidget):
             if other != row and self.parts[other].bn.code.casefold() in codes:
                 edit.blockSignals(True)
                 edit.setText(alias)
+                edit.setCursorPosition(0)
                 edit.blockSignals(False)
         alias_memory.remember(codes, alias)
         self.renamed.emit()
@@ -435,6 +525,7 @@ class PartTable(QtWidgets.QTableWidget):
     def reload_materials(self):
         for mat, p in zip(self.rows, self.parts):
             mat.reload(p.material)
+        self.show_numbers()
         self._fit_columns()
 
     def show_values(self):
@@ -446,6 +537,7 @@ class PartTable(QtWidgets.QTableWidget):
             mat.blockSignals(False)
             self.colors[row].set_color(p.color)
             self.item(row, C_MASS).setText(self._mass_text(row))
+        self.show_numbers()
 
     def _selected(self):
         self.picked.emit(self.current_part())
@@ -478,7 +570,8 @@ class ExtraTable(QtWidgets.QTableWidget):
         super().__init__(0, len(EXTRA_HEADERS))
         self.asm = asm
         self.setHorizontalHeaderLabels([tr(t) if t else "" for t in EXTRA_HEADERS])
-        self.verticalHeader().setVisible(False)
+        self.drag = RowDrag(self)
+        self.drag.moved.connect(self.move_row)
         self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -517,7 +610,7 @@ class ExtraTable(QtWidgets.QTableWidget):
             w["mat"].currentIndexChanged.connect(lambda _, o=row, box=w["mat"]: self._material(o, box.currentData()))
             back = QtWidgets.QPushButton(tr("Trả về") if row.block else tr("Xoá"))
             back.setAutoDefault(False)
-            back.setStyleSheet("padding: 2px 8px;")          # lề nút thường làm chữ bị cắt trong ô bảng
+            back.setStyleSheet("padding: 1px 8px; min-height: 22px;")      # cỡ nút thường cao hơn ô bảng, bị lệch và cắt chữ
             back.setMinimumWidth(back.fontMetrics().horizontalAdvance(back.text()) + 28)
             back.clicked.connect(lambda _=False, o=row: self._remove(o))
             w["back"] = back
@@ -525,9 +618,30 @@ class ExtraTable(QtWidgets.QTableWidget):
                 self.setCellWidget(r, col, w[key])
             self.setItem(r, X_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
             self.widgets.append(w)
+        self.show_numbers()
         self.resizeRowsToContents()
+        for r in range(self.rowCount()):                 # cao như bảng linh kiện, ô nhập không chạm mép dòng
+            self.setRowHeight(r, max(self.rowHeight(r), 36))
         self.blockSignals(False)
         self.fit_height()
+
+    def show_numbers(self):
+        """Số thứ tự như cột STT của PDF (linh kiện bỏ tích không in)."""
+        n = 0
+        for r, row in enumerate(self.asm.extra):
+            printed = not row.block or any(p.shown for p in row_parts(self.asm, row))
+            n += printed
+            self.setVerticalHeaderItem(r, QtWidgets.QTableWidgetItem(str(n) if printed else "–"))
+
+    def move_row(self, row: int, to: int):
+        """Đưa dòng `row` tới vị trí `to`; PDF in theo đúng thứ tự này."""
+        rows = self.asm.extra
+        if row == to or not (0 <= row < len(rows) and 0 <= to < len(rows)):
+            return
+        rows.insert(to, rows.pop(row))
+        self.refill()
+        self.selectRow(to)
+        self.changed.emit()
 
     def fit_height(self):
         h = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth() + 2
@@ -646,7 +760,8 @@ def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float) -> st
     QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
     try:
         with busy.notice(parent, tr("Đang xuất bản vẽ PDF...")):
-            export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode)
+            export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode,
+                                mono=not pdf_style.in_color())
         return ""
     except Exception as e:
         traceback.print_exc()
@@ -685,7 +800,7 @@ def ask_export_excel(parent, asm: Assembly):
         export_bom_excel(asm, path)
     except Exception as e:          # hay gặp: file đang mở trong Excel
         traceback.print_exc()
-        QtWidgets.QMessageBox.warning(parent, "Excel", tr("Lỗi xuất Excel:\n{e}", e=str(e)))
+        QtWidgets.QMessageBox.warning(parent, "Excel", tr("Lỗi xuất Excel:\n{e}", e=why(e)))
         return
     settings.setValue("excel_dir", os.path.dirname(path))
     QtWidgets.QMessageBox.information(parent, "Excel", tr("Đã lưu: {fn}", fn=path))
@@ -705,28 +820,34 @@ def ask_export_views(parent, asm: Assembly):
         busy.run(parent, tr("Đang xuất hình chiếu đứng..."), lambda: export_front_view(asm, path))
     except Exception as e:
         traceback.print_exc()
-        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Lỗi xuất hình chiếu:\n{e}", e=str(e)))
+        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Lỗi xuất hình chiếu:\n{e}", e=why(e)))
         return
     QtWidgets.QMessageBox.information(parent, "DXF", tr(
         "Đã lưu: {fn}\n\nMở trong CAD, chép các block HC_… vào bản vẽ gốc (ngoài khung 'lapghep'), kéo lên / "
         "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.", fn=path))
 
 
-def _big_buttons(*buttons):
-    """Các nút xuất chính: icon màu, chữ to, rộng bằng nhau cho thẳng cột."""
+BIG = (28, "min-height: 46px; padding: 0 16px; font-size: 16px; font-weight: 600;")
+COMPACT = (20, "min-height: 36px; padding: 0 6px; font-size: 13px; font-weight: 600;")
+
+
+def _big_buttons(buttons, compact: bool = False):
+    """Các nút xuất chính: icon màu, chữ to (khung hẹp thì cỡ gọn), rộng bằng nhau cho thẳng cột."""
+    size, style = COMPACT if compact else BIG
     for b, icon, color in buttons:
         b.setIcon(load_icon(icon, color, 28))
-        b.setIconSize(QtCore.QSize(28, 28))
-        b.setStyleSheet("min-height: 46px; padding: 0 16px; font-size: 16px; font-weight: 600;")
+        b.setIconSize(QtCore.QSize(size, size))
+        b.setStyleSheet(style)
         b.setCursor(QtCore.Qt.PointingHandCursor)
-    width = max(b.sizeHint().width() for b, _, _ in buttons)
-    for b, _, _ in buttons:
-        b.setMinimumWidth(width)
+        b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
 
 
 def size_text(asm: Assembly) -> str:
     x, y, z = (f"{round(v, 2):g}" for v in asm.only_shown().size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
+
+
+VIEW_MIN_W = 634       # đủ thanh nút hướng nhìn (tiếng Việt) và 3 nút xuất cỡ gọn trên 1 hàng
 
 
 class AssemblyView(QtWidgets.QWidget):
@@ -744,15 +865,19 @@ class AssemblyView(QtWidgets.QWidget):
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
         self._active_hit: tuple[str, str] | None = None
+        shapes: dict[int, tuple] = {}                    # ốc, chốt lặp lại dùng chung 1 lưới (toạ độ riêng)
         for p in asm.parts:
-            mesh, edges = poly_and_edges(p.verts + np.array([p.x0, p.y0, 0.0]), p.tris)
-            self.actors.append(self.plotter.add_mesh(mesh, color=part_color(p), smooth_shading=False,
-                                                     specular=0.25, ambient=0.15))
-            self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5))
+            if id(p.verts) not in shapes:
+                shapes[id(p.verts)] = poly_and_edges(p.verts, p.tris)
+            mesh, edges = shapes[id(p.verts)]
+            self.actors.append(self.plotter.add_mesh(mesh, color=part_color(p), smooth_shading=False, specular=0.25,
+                                                     ambient=0.15, render=False, reset_camera=False))
+            self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5, render=False,
+                                                    reset_camera=False))
 
         bar = QtWidgets.QVBoxLayout()            # 3 hàng để thanh trượt luôn đủ rộng ở cửa sổ 1280px
         bar.setSpacing(4)
-        row1, row2, row3 = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
+        row1, row2 = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
         self.level = QtWidgets.QLabel()
         row1.addWidget(self.level)
         self.sl = QtWidgets.QSlider(QtCore.Qt.Horizontal)
@@ -766,12 +891,18 @@ class AssemblyView(QtWidgets.QWidget):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
         row2.addStretch(1)
+        grid = QtWidgets.QGridLayout()            # 6 nút xuất: 3 cột bằng nhau, chiếm hết bề ngang
+        grid.setSpacing(6)
         pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
         pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
         self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
         st = QtCore.QSettings("jig2d3d", "jig2d3d")
         self.cb_open_pdf.setChecked(str(st.value("pdf_open", "true")).lower() == "true")      # mặc định bật
         self.cb_open_pdf.toggled.connect(lambda on: QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_open", bool(on)))
+        self.cb_color_pdf = QtWidgets.QCheckBox(tr("PDF có màu"))
+        self.cb_color_pdf.setToolTip(tr("Bỏ tích: mọi PDF (lắp ráp, chi phí) in đen trắng. Tích: giữ màu linh kiện như trên hình 3D"))
+        self.cb_color_pdf.setChecked(pdf_style.in_color())
+        self.cb_color_pdf.toggled.connect(pdf_style.set_in_color)
         pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100,
                                                    self.cb_open_pdf.isChecked()))
         pdf.setEnabled(bool(asm.parts))
@@ -782,12 +913,9 @@ class AssemblyView(QtWidgets.QWidget):
         b_time = QtWidgets.QPushButton(tr("Nhập thời gian gia công"))
         b_time.setToolTip(tr("File JSON thời gian gia công từng linh kiện (xuất từ phần mềm gia công)"))
         b_time.clicked.connect(lambda: cost_dialog.ask_import_times(self, asm))
-        row3.addWidget(self.cb_open_pdf)
-        row3.addStretch(1)
-        row3.addWidget(b_time)
-        row3.addWidget(views)
-        row3.addWidget(pdf)
-        row4 = QtWidgets.QHBoxLayout()            # khung bản vẽ tự động (core/drawing_sheet.py)
+        row2.addWidget(self.cb_open_pdf)
+        row2.addWidget(self.cb_color_pdf)
+        # khung bản vẽ tự động (core/drawing_sheet.py)
         b_set = QtWidgets.QPushButton(tr("Cài đặt khung…"))
         b_set.clicked.connect(lambda: sheet_ui.SheetSettingsDialog(self).exec())
         b_frames = QtWidgets.QPushButton(tr("Xuất khung bản vẽ"))
@@ -799,24 +927,34 @@ class AssemblyView(QtWidgets.QWidget):
         b_cost = QtWidgets.QPushButton(tr("Kiểm tra chi phí"))
         b_cost.setToolTip(tr("Chi phí 1 bộ: vật liệu + gia công + linh kiện mua; xuất báo cáo PDF"))
         b_cost.clicked.connect(lambda: cost_dialog.open_cost(self, asm, name))
-        row4.addWidget(b_set)
-        row4.addStretch(1)
-        row4.addWidget(b_cost)
-        row4.addWidget(b_frames)
-        row4.addWidget(b_prev)
+        row2.addWidget(b_set)
+        for k, b in enumerate((b_time, views, pdf, b_cost, b_frames, b_prev)):
+            grid.addWidget(b, k // 3, k % 3)
+            grid.setColumnStretch(k % 3, 1)
         for b in (b_set, b_frames, b_prev, b_time, b_cost):
             b.setEnabled(bool(asm.parts))
-        _big_buttons((views, "frontview", "#6ea8fe"), (pdf, "pdf", "#ff8a80"),
+        self._big = ((views, "frontview", "#6ea8fe"), (pdf, "pdf", "#ff8a80"),
                      (b_frames, "sheetframe", "#7ee2a8"), (b_prev, "printview", "#ffd479"),
                      (b_time, "importtime", "#b39ddb"), (b_cost, "cost", "#80deea"))
-        for r in (row1, row2, row3, row4):
+        _big_buttons(self._big)
+        self._big_w = 3 * max(b.sizeHint().width() for b, _, _ in self._big) + 2 * grid.spacing()
+        self._compact = False
+        for r in (row1, row2, grid):
             bar.addLayout(r)
         v.addLayout(bar)
+        self.setMinimumWidth(VIEW_MIN_W)          # hẹp nữa thì nút xuất chuyển cỡ gọn (resizeEvent), không đẩy cửa sổ tràn màn hình
 
         self.sl.valueChanged.connect(lambda _: self.place(refit=True))
         self.sl.setValue(round(DEFAULT_EXPLODE * 100))       # luôn mở ở mức chưa phân tách
         self.place()
         set_view(self.plotter, zoom=1.2)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        compact = self.width() < self._big_w
+        if compact != self._compact:
+            self._compact = compact
+            _big_buttons(self._big, compact)
 
     def _center(self):
         if not self.asm.parts:
@@ -830,10 +968,10 @@ class AssemblyView(QtWidgets.QWidget):
         self.level.setText(tr("Mức tách các chi tiết: {p}%", p=self.sl.value()))
         offs = explode_offsets(self.asm, self.sl.value() / 100) if self.asm.parts else []
         for p, a, e, dz in zip(self.asm.parts, self.actors, self.edges, offs):
-            a.SetPosition(0, 0, p.z0 + dz)
-            e.SetPosition(0, 0, p.z0 + dz)
+            a.SetPosition(p.x0, p.y0, p.z0 + dz)
+            e.SetPosition(p.x0, p.y0, p.z0 + dz)
         if refit:
-            self.plotter.reset_camera()      # giữ góc nhìn, thu/phóng cho vừa các tấm đã tách xa
+            self.plotter.reset_camera(render=False)      # giữ góc nhìn, thu/phóng cho vừa các tấm đã tách xa
         self._draw_hits()
         self.restyle()
 
@@ -899,18 +1037,22 @@ class AssemblyEditor(QtWidgets.QWidget):
         super().__init__()
         self.asm, self.view = asm, view
         v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(4, 9, 4, 9)
         hint = QtWidgets.QLabel(tr("Chiều cao lắp lấy theo hình chiếu đứng (block HC_…) trong bản vẽ; không có "
                                    "thì theo tên block."))
         hint.setWordWrap(True)
         theme.set_prop(hint, role="muted")
         v.addWidget(hint)
-        self.size_lb = QtWidgets.QLabel()
-        self.size_lb.setWordWrap(True)
+        self.size_lb = QtWidgets.QLabel()                # kích thước + khối lượng chung 1 hàng, nhường chỗ cho bảng
         theme.set_prop(self.size_lb, role="heading")
-        v.addWidget(self.size_lb)
         self.mass_lb = QtWidgets.QLabel()
         theme.set_prop(self.mass_lb, role="metric")
-        v.addWidget(self.mass_lb)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(0)
+        row.addWidget(self.size_lb)
+        row.addWidget(self.mass_lb)
+        row.addStretch(1)
+        v.addLayout(row)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel(tr("Số bộ jig cần sản xuất:")))
         self.sets = QtWidgets.QSpinBox()
@@ -926,7 +1068,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.item_code.setToolTip(tr("Mã in ở tiêu đề bản vẽ PDF: chọn trong danh sách hoặc gõ mã khác. Để trống thì tự lấy "
                                      "mã KTD có nhiều mã bản vẽ nhất trong bộ"))
         self.item_code.editTextChanged.connect(self._item_code_changed)
-        row.addWidget(self.item_code)
+        row.addWidget(self.item_code, 100)
         row.addStretch(1)
         v.addLayout(row)
 
@@ -960,7 +1102,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         title("Linh kiện gia công")
         self.table = PartTable(asm, machined_parts(asm))
         tables.addWidget(self.table)
-        title("Linh kiện tiêu chuẩn")
+        self.standard_title = title("Linh kiện tiêu chuẩn")
         self.standard = PartTable(asm, standard_parts(asm))
         tables.addWidget(self.standard)
         self.tables = (self.table, self.standard)
@@ -972,6 +1114,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.renamed.connect(self._material_changed)
             t.picked.connect(lambda p, src=t: self._picked(src, p))
             t.shown_changed.connect(self._shown_changed)
+            t.resorted.connect(lambda src=t: self._follow_sort(src))
             t.resorted.connect(self._material_changed)
             t.print_changed.connect(self._material_changed)
             t.side_changed.connect(self._side_changed)
@@ -984,6 +1127,13 @@ class AssemblyEditor(QtWidgets.QWidget):
         add.clicked.connect(self._add_row)
         row.addWidget(self.btn_move)
         row.addWidget(add)
+        row.addSpacing(16)
+        self.btn_up, self.btn_down = QtWidgets.QPushButton("▲ " + tr("Lên")), QtWidgets.QPushButton("▼ " + tr("Xuống"))
+        for b, by in ((self.btn_up, -1), (self.btn_down, 1)):
+            b.setAutoDefault(False)
+            b.setToolTip(tr("Bấm chọn 1 dòng rồi bấm nút này để đổi thứ tự trong bảng và trong PDF (hoặc kéo số thứ tự)"))
+            b.clicked.connect(lambda _=False, by=by: self._step_row(by))
+            row.addWidget(b)
         row.addStretch(1)
         tables.addLayout(row)
         self.extra_title = title("Bảng phụ")
@@ -1036,6 +1186,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issue_actions.changed.connect(self._issues_changed)
         v.addWidget(self.issue_actions)
         self.save_error = ""
+        self._issues_key = None                  # nội dung danh sách thông báo đang hiện
         self.refresh()
 
     def needed_width(self) -> int:
@@ -1048,12 +1199,14 @@ class AssemblyEditor(QtWidgets.QWidget):
         for t in self.tables:
             t.set_widths(widths)
             t.fit_height()
+        for w in (self.standard_title, self.standard):        # bộ không có linh kiện mua sẵn: đỡ 1 bảng trống
+            w.setVisible(bool(self.standard.groups))
         self.extra.setVisible(bool(self.asm.extra))
         self.extra_title.setVisible(bool(self.asm.extra))
 
     def _picked(self, source, part):
         for t in (*self.tables, self.extra):
-            if t is not source and part is not None:
+            if t is not source and (part is not None or source.selectionModel().hasSelection()):
                 t.blockSignals(True)
                 t.clearSelection()
                 t.setCurrentCell(-1, -1)
@@ -1068,6 +1221,23 @@ class AssemblyEditor(QtWidgets.QWidget):
         self._align_columns()
         self.view.select(None)
         self._material_changed()
+
+    def _follow_sort(self, source):
+        """Kiểu sắp cột lưu chung 1 chỗ (Assembly.sort): bảng kia theo ngay, không đợi mở lại mới đổi thứ tự."""
+        for t in self.tables:
+            if t is not source and not t.manual and t._sort != self.asm.sort:
+                t._sort = self.asm.sort
+                t._order_groups()
+                t._fill()
+                t._show_sort()
+
+    def _step_row(self, by: int):
+        """Nút Lên / Xuống: đổi chỗ dòng đang chọn ở bảng nào thì bảng đó."""
+        table = next((t for t in (*self.tables, self.extra) if t.selectionModel().selectedRows()), None)
+        if table is None:
+            QtWidgets.QMessageBox.information(self, tr("Thứ tự dòng"), tr("Hãy bấm chọn 1 dòng trong bảng trước."))
+            return
+        table.drag.step(by)
 
     def _move_to_extra(self):
         part = next((p for p in (t.current_part() for t in self.tables) if p is not None), None)
@@ -1115,6 +1285,8 @@ class AssemblyEditor(QtWidgets.QWidget):
 
     def set_values(self, parts, **values):
         """Đặt vật liệu / màu cho các linh kiện (chọn ở thẻ linh kiện), cập nhật bảng, 3D và file lưu."""
+        for t in self.tables:
+            t._freeze(C_MAT, C_MASS, C_COLOR)
         for q in parts:
             for attr, value in values.items():
                 setattr(q, attr, value)
@@ -1135,6 +1307,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.materials_renamed.emit(renames)
 
     def _shown_changed(self):
+        self.extra.show_numbers()
         self.view.restyle()
         self.refresh()
 
@@ -1157,7 +1330,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             self.save_error = ""
         except OSError as e:
             traceback.print_exc()
-            self.save_error = str(e)
+            self.save_error = why(e)
         self.refresh()
 
     def flash(self, text: str, ms: int = 3000):
@@ -1182,6 +1355,12 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.size_lb.setText(size_text(self.asm))
         self.mass_lb.setText(tr("Khối lượng cả bộ: {m}", m=total_mass_text(self.asm.only_shown().parts) or "—"))
         self.item_code.show_auto(project_code(self.asm.only_shown().parts) or self.view.name)
+        key = (get_lang(), self.save_error, self.asm.ordered, self.asm.delivery,
+               [tuple(x[:3]) for x in self.asm.interferences],
+               [(i.level, i.message) for i in self.asm.issues])
+        if key == self._issues_key:             # không đổi thì để yên: giữ chỗ đang cuộn, dòng đang chọn
+            return
+        self._issues_key = key
         self.issues.clear()
         if self.save_error:
             self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
@@ -1190,15 +1369,35 @@ class AssemblyEditor(QtWidgets.QWidget):
             late.setForeground(QtGui.QColor(theme.WARNING))
             self.issues.addItem(late)
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
+        same: dict[tuple, list[int]] = {}             # cùng 1 câu (14 con ốc cùng chạm đai ốc) -> 1 dòng kèm số lần
         for row, i in enumerate(self.asm.issues):
-            it = QtWidgets.QListWidgetItem(f"{i.icon} {tr(i.message)}")
-            it.setData(ISSUE_ROLE, row)
+            same.setdefault((i.level, i.message), []).append(row)
+        for rows in same.values():
+            i = self.asm.issues[rows[0]]
+            text = f"{i.icon} " + (f"(×{len(rows)}) " if len(rows) > 1 else "") + tr(i.message)
+            it = QtWidgets.QListWidgetItem(text)
+            it.setToolTip(text)
+            it.setData(ISSUE_ROLE, rows)
             it.setForeground(QtGui.QColor(theme.LEVEL_COLORS.get(i.level, theme.WARNING)))
             for (ba, bb) in hit_pairs:
                 if f"'{ba}' và '{bb}' chạm nhau" in i.message:
                     it.setData(QtCore.Qt.UserRole, (ba, bb))
-                    it.setToolTip(tr("Bấm để xem vùng chạm nhau màu đỏ trên 3D"))
+                    it.setToolTip(text + "\n" + tr("Bấm để xem vùng chạm nhau màu đỏ trên 3D"))
                     break
             self.issues.addItem(it)
         self.issues.setVisible(self.issues.count() > 0)
+        self._fit_issues()
         self.issue_actions.update_state()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.size().width() != e.oldSize().width():
+            QtCore.QTimer.singleShot(0, self._fit_issues)
+
+    def _fit_issues(self):
+        """Ít thông báo thì danh sách thấp lại, nhường chỗ cho bảng linh kiện."""
+        try:
+            h = sum(self.issues.sizeHintForRow(r) for r in range(self.issues.count()))
+        except RuntimeError:            # cửa sổ vừa đóng
+            return
+        self.issues.setMaximumHeight(max(44, min(h + 2 * self.issues.frameWidth() + 6, 240)))
