@@ -21,7 +21,7 @@ from .issue_actions import ISSUE_ROLE, IssueActions
 from .icons import load_icon
 from .dxf_watch import DxfWatcher
 from .view2d import View2D
-from .widgets import NoWheelCombo, dispose
+from .widgets import NoWheelCombo, dispose, reserve_opengl
 
 
 # Thư viện nặng (ezdxf, shapely, VTK…) chỉ import khi dùng tới để cửa sổ hiện ra ngay – xem ui/lazy.py.
@@ -496,6 +496,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._view3d = None
         self._view3d_host = QtWidgets.QWidget()
         QtWidgets.QVBoxLayout(self._view3d_host).setContentsMargins(0, 0, 0, 0)
+        reserve_opengl(self._view3d_host)          # không có thì lúc tạo khung 3D cả cửa sổ nháy 1 phát
         self.tabs.addTab(self.view2d, "")
         self.tabs.addTab(self._view3d_host, "")
         self.tabs.currentChanged.connect(lambda i: i == 1 and self.view3d)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import gc
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def dispose(dlg: QtWidgets.QWidget, collect: bool = True):
@@ -21,6 +21,35 @@ def run_dialog(dlg: QtWidgets.QDialog) -> int:
         return dlg.exec()
     finally:
         dlg.deleteLater()
+
+
+def reserve_opengl(parent: QtWidgets.QWidget):
+    """Đặt sẵn 1 khung OpenGL rỗng (không bao giờ hiện) để cửa sổ thuộc loại OpenGL ngay từ lúc mở.
+
+    Khung 3D tạo sau khi cửa sổ đã hiện. Nếu đó là khung OpenGL đầu tiên của cửa sổ thì Qt phải huỷ cửa sổ thật rồi tạo
+    lại: cả phần mềm biến mất khoảng 1/4 giây (nháy 1 phát). Gọi trước khi cửa sổ hiện lần đầu."""
+    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    F = QtGui.QSurfaceFormat
+    fmt = F.defaultFormat()
+    if not (fmt.renderableType() == F.RenderableType.OpenGL and fmt.profile() == F.OpenGLContextProfile.CoreProfile
+            and (fmt.majorVersion(), fmt.minorVersion()) >= (3, 2)):
+        # giống hệt pyvistaqt.rwi._default_format: cửa sổ và khung 3D phải cùng loại thì mới dùng chung được
+        fmt = F()
+        fmt.setRenderableType(F.RenderableType.OpenGL)
+        fmt.setProfile(F.OpenGLContextProfile.CoreProfile)
+        fmt.setVersion(3, 2)
+        fmt.setSwapBehavior(F.SwapBehavior.DoubleBuffer)
+        fmt.setRedBufferSize(8)
+        fmt.setGreenBufferSize(8)
+        fmt.setBlueBufferSize(8)
+        fmt.setAlphaBufferSize(8)
+        fmt.setDepthBufferSize(8)
+        fmt.setStencilBufferSize(0)
+        fmt.setSamples(0)
+        F.setDefaultFormat(fmt)
+    seed = QOpenGLWidget(parent)
+    seed.hide()
+    return seed
 
 
 class NoWheelCombo(QtWidgets.QComboBox):

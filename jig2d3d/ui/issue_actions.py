@@ -29,7 +29,7 @@ class IssueActions(QtWidgets.QWidget):
 
     def __init__(self, listw: QtWidgets.QListWidget, target):
         """target() -> (owner, đường dẫn DXF) hoặc None; owner là JigModel / Assembly."""
-        super().__init__()
+        super().__init__(listw)         # có cha ngay từ đầu: update_state() bên dưới gọi setVisible, không cha thì loé 1 cửa sổ
         self.listw, self.target = listw, target
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

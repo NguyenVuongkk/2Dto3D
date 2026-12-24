@@ -77,7 +77,7 @@ class RulesTable(QtWidgets.QTableWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
-        QtCore.QTimer.singleShot(0, self._fit)
+        QtCore.QTimer.singleShot(0, self, self._fit)        # bảng đã đóng thì thôi
 
     def filter(self, text: str):
         q = normalize(text)
