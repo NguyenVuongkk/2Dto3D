@@ -22,6 +22,7 @@ from .palette import PaletteButton
 from .measure_tool import FaceMeasure, Target
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
+from .view_settings import ViewSettingsDialog
 from .viewbar import apply_bg, make_view_bar, view_bg
 from .widgets import MinimizableDialog, run_dialog
 
@@ -325,7 +326,7 @@ class PartDialog(MinimizableDialog):
         self.plotter = None
         if b.verts is not None:
             center = (b.verts.min(axis=0) + b.verts.max(axis=0)) / 2
-            self.plotter, self.nav = make_plotter(self, lambda: tuple(center))
+            self.plotter, self.nav = make_plotter(self, lambda: tuple(center), axes=False)
             mesh, edges = poly_and_edges(b.verts, b.tris)
             mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True, b.color)
             self.mesh = mesh
@@ -555,7 +556,7 @@ class BatchDialog(MinimizableDialog):
             self.split, self.editor = split, editor
             editor.materials_renamed.connect(self._materials_renamed)
             editor.edited.connect(self._pull)
-            self.view.bar.bg.changed.connect(lambda _: self._repaint_thumbs())
+            self.view.btn_settings.clicked.connect(self._view_settings)
             hidden = str(QtCore.QSettings("jig2d3d", "jig2d3d").value("panel_hidden", "false")).lower() == "true"
             self.set_panel_visible(not hidden)
             lay.addWidget(split, 1)
@@ -658,10 +659,20 @@ class BatchDialog(MinimizableDialog):
             self.btn_views = QtWidgets.QPushButton(tr("Xuất hình chiếu đứng"))
             self.btn_views.setToolTip(tr("DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao"))
             self.btn_views.clicked.connect(self.view.export_views)
+            self.btn_sides = QtWidgets.QPushButton(tr("Hình chiếu để xem"))
+            self.btn_sides.setToolTip(tr("DXF hình chiếu trước / sau / trái / phải, mỗi linh kiện 1 block. Chỉ để xem: "
+                                         "chép vào bản vẽ hay kéo đi đâu cũng không đổi chiều cao lắp"))
+            menu = QtWidgets.QMenu(self.btn_sides)
+            for text, sides in (("Hình chiếu đứng – trước", ("FRONT",)), ("Hình chiếu đứng – sau", ("BACK",)),
+                                ("Hình chiếu cạnh – trái", ("LEFT",)), ("Hình chiếu cạnh – phải", ("RIGHT",)),
+                                ("Cả 4 hình trong 1 file", ("FRONT", "BACK", "LEFT", "RIGHT"))):
+                menu.addAction(tr(text), lambda s=sides: self.view.export_sides(s))
+            self.btn_sides.setMenu(menu)
             self.btn_pdf = QtWidgets.QPushButton(tr("Xuất PDF"))
             self.btn_pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
             self.btn_pdf.clicked.connect(self.view.export_pdf)
             row.addWidget(self.btn_views)
+            row.addWidget(self.btn_sides)
             row.addWidget(self.btn_pdf)
         self.btn_step = ok
         row.addWidget(ok)
@@ -758,11 +769,15 @@ class BatchDialog(MinimizableDialog):
                 card.refresh()
         repaint_cards(recolored)
 
-    def _enlarge(self, card: PartCard):
-        before, material, bg = card.b.color, card.b.material, view_bg()
-        run_dialog(PartDialog(self, card.b))
+    def _view_settings(self):
+        bg = view_bg()
+        run_dialog(ViewSettingsDialog(self))
         if view_bg() != bg:
             self._repaint_thumbs()
+
+    def _enlarge(self, card: PartCard):
+        before, material = card.b.color, card.b.material
+        run_dialog(PartDialog(self, card.b))
         if card.b.color != before:
             card.color.set_color(card.b.color)
             card.repaint_thumb()

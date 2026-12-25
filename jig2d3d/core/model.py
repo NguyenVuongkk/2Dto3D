@@ -80,6 +80,7 @@ def _to_xy(vs) -> np.ndarray:
 
 
 VIEW_PREFIX = "HC_"      # block hình chiếu đứng do phần mềm xuất (core/asm_views.py)
+LOOK_PREFIXES = ("XEM_TRUOC_", "XEM_SAU_", "XEM_TRAI_", "XEM_PHAI_")      # hình chiếu chỉ để xem: bỏ qua hoàn toàn khi đọc
 
 
 def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:
@@ -128,7 +129,7 @@ def _nested_views(doc) -> list:
 def _entity_shapes(e, layer_override: str | None = None):
     t = e.dxftype()
     if t == "INSERT":
-        if e.dxf.name.upper().startswith(VIEW_PREFIX):
+        if e.dxf.name.upper().startswith((VIEW_PREFIX, *LOOK_PREFIXES)):
             return                 # hình chiếu nằm trong block cụm: không phải nét gia công
         try:
             ves = list(e.virtual_entities())
@@ -471,7 +472,8 @@ class JigModel:
         # block hình chiếu chỉ để đọc chiều cao: không phải linh kiện, không phải nét gia công
         top = [e for e in doc.modelspace()
                if e.dxftype() == "INSERT" and e.dxf.name.upper().startswith(VIEW_PREFIX)]
-        views = {e.dxf.handle for e in top}
+        views = {e.dxf.handle for e in top} | {e.dxf.handle for e in doc.modelspace().query("INSERT")
+                                               if e.dxf.name.upper().startswith(LOOK_PREFIXES)}
         self.view_inserts = top + _nested_views(doc)        # kể cả block hình chiếu đã gom vào block cụm
         per = [(e, list(_entity_shapes(e))) for e in doc.modelspace() if e.dxf.handle not in views]
         # khung 'xuatbanve': chỉ những gì nằm hẳn trong khung mới được xuất (nét rời khít nhau cũng được)

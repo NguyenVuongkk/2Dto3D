@@ -35,7 +35,6 @@ INFO = "#60a5fa"              # thông tin
 
 VIEW2D_BG = "#1b2028"         # nền bản vẽ 2D
 VIEW3D_BG = "#181d24"         # nền đáy khung 3D
-VIEW3D_BG_TOP = "#2e3744"     # nền đỉnh khung 3D (chuyển sắc nhẹ)
 
 LEVEL_COLORS = {
     "error": ERROR,

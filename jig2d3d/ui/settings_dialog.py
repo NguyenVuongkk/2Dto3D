@@ -36,13 +36,14 @@ from ..core.safe_file import why
 from ..i18n import tr
 from . import theme
 from .cost_settings import CostTab
+from .view_settings import ViewTab
 from .widgets import NoWheelCombo
 
 COL_KW, COL_TYPE, COL_SYNTAX, COL_NOTE = range(4)
 (MCOL_NAME, MCOL_ZH, MCOL_FINISH, MCOL_DENS, MCOL_PRICE, MCOL_ADDL, MCOL_ADDW, MCOL_COLOR, MCOL_DEF,
  MCOL_NOTE) = range(10)
 MCOL_COST = (MCOL_PRICE, MCOL_ADDL, MCOL_ADDW)      # chi phí: đơn giá đ/kg, lượng dư dài / rộng (mm) – core/cost.py
-TAB_LAYER, TAB_BLOCK, TAB_MAT, TAB_COST = range(4)
+TAB_LAYER, TAB_BLOCK, TAB_MAT, TAB_COST, TAB_VIEW = range(5)
 
 _DEFAULT_NOTES = (
     {r.note.strip() for r in default_config().layer_rules if r.note.strip()}
@@ -188,6 +189,8 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.tabs.addTab(w_mat, "")
         self.cost_tab = CostTab(self._cost_cfg, cost_mod.PriceBook.load())
         self.tabs.addTab(self.cost_tab, "")
+        self.view_tab = ViewTab()
+        self.tabs.addTab(self.view_tab, "")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
 
@@ -235,6 +238,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.load_config_into_tables(initial_config if initial_config is not None else get_config())
         self.load_materials_into_table(mt.get_config())
         self.retranslate()
+        self._opened = self.build_config(), self.build_material_config()
         self._on_tab_changed()
 
     def _make_table(self) -> QtWidgets.QTableWidget:
@@ -487,7 +491,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
 
     def _on_tab_changed(self):
         is_mat = self.tabs.currentIndex() == TAB_MAT
-        is_cost = self.tabs.currentIndex() == TAB_COST
+        is_cost = self.tabs.currentIndex() in (TAB_COST, TAB_VIEW)       # 2 tab này không có bảng tên / vật liệu
         for w in self._probe_widgets:
             w.setVisible(not is_mat and not is_cost)
         for b in (self.btn_add, self.btn_del, self.btn_default, self.btn_import, self.btn_export):
@@ -652,6 +656,9 @@ class NamingSettingsDialog(QtWidgets.QDialog):
                 QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), tr(
                     "Không thể lưu vì còn lỗi ở phần chi phí:\n\n{errs}", errs="\n".join((cost_errs + book_errs)[:8])))
             return False
+        only_view = (self.view_tab.changed and self.build_config() == self._opened[0]
+                     and self.build_material_config() == self._opened[1])
+        self.view_tab.save()
         try:
             if self._unread:
                 raise safe_file.NotReadYet(self._unread)
@@ -663,7 +670,7 @@ class NamingSettingsDialog(QtWidgets.QDialog):
             if interactive:
                 QtWidgets.QMessageBox.warning(self, tr("Cài đặt"), tr("Không lưu được: {e}", e=why(e)))
             return False
-        if self._on_saved is not None:
+        if self._on_saved is not None and not only_view:       # chỉ đổi màu nền / PDF: khối 3D đang xem giữ nguyên
             self._on_saved()
         return True
 
@@ -686,7 +693,9 @@ class NamingSettingsDialog(QtWidgets.QDialog):
         self.tabs.setTabText(1, tr("Tên block"))
         self.tabs.setTabText(2, tr("Vật liệu"))
         self.tabs.setTabText(3, tr("Chi phí"))
+        self.tabs.setTabText(TAB_VIEW, tr("Hiển thị / PDF"))
         self.cost_tab.retranslate()
+        self.view_tab.retranslate()
         self.btn_up.setText(tr("Lên"))
         self.btn_down.setText(tr("Xuống"))
         self.lbl_mat_hint.setText(tr(

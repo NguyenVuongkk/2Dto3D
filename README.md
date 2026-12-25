@@ -50,7 +50,7 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   bảng **30 màu** kèm mục **Tự động**. Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
 - **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bộ lắp ghép (và PDF) đổi theo; vật liệu đổi ở bảng lắp ghép thì thẻ cũng đổi theo. Thẻ
   được ghép với linh kiện lắp ghép theo tên block / mã bản vẽ, tên không khớp thì so hình.
-- **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
+- **Màu nền 3D**: **Cài đặt → Hiển thị / PDF** (mặc định trắng, hoặc 1 trong 30 màu), áp dụng cho mọi khung 3D. Trong cửa sổ xem trước bấm nút **Cài đặt** cạnh **Đo mặt**.
 - **Thứ tự linh kiện**: mặc định mã có chữ **KTD** đứng trước (theo số -01, -02…), các linh kiện khác ở cuối;
   bấm tiêu đề cột để sắp lại. Bảng trong PDF đi đúng thứ tự đang hiện, thứ tự đã sắp được nhớ theo file DXF.
 - **Tự xếp thứ tự dòng BOM**: nhấn giữ **số thứ tự** (hoặc ô chữ) của dòng rồi kéo lên / xuống, vạch xanh chỉ chỗ sẽ
@@ -232,6 +232,7 @@ Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉ
 
 - Chiều cao trên hình chiếu **luôn thắng** tên block. Đo tương đối so với block của tấm **BASE** trong hình chiếu.
 - Vị trí XY và góc xoay **luôn theo bản vẽ gốc**: block hình chiếu dời ngang thế nào cũng không sao.
+- Nút **Hình chiếu để xem** (cạnh **Xuất hình chiếu đứng**) là loại khác, **không ràng buộc chiều cao**: xuất DXF hình chiếu đứng trước / sau, hình chiếu cạnh trái / phải, hoặc cả 4 hình trong 1 file. Mỗi linh kiện đang hiện là 1 block `XEM_TRUOC_…` / `XEM_SAU_…` / `XEM_TRAI_…` / `XEM_PHAI_…`; chép vào bản vẽ hay kéo đi đâu phần mềm cũng bỏ qua. Mỗi block vẽ đủ nét của linh kiện đó, không cắt phần bị linh kiện khác che.
 - Nội dung block hình chiếu do phần mềm sinh ra, sửa trong CAD không có tác dụng; linh kiện đổi hình thì xuất lại
   (tên block đổi theo nên CAD không dùng lại hình cũ) và xoá block cũ.
 - Tên block **không** có tiền tố `HC_` là block gốc (mặt bằng) như trước.
@@ -257,8 +258,8 @@ phóng bằng chuột) với:
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
   cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
-  càng nhỏ. PDF in **đen trắng** (màu linh kiện đổi thành xám); tích ô **PDF có màu** thì giữ màu như trên hình 3D –
-  lựa chọn này được nhớ, áp dụng cho mọi PDF. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. **Xuất STEP** chỉ ra file STEP,
+  càng nhỏ. PDF in **đen trắng** (màu linh kiện đổi thành xám); tích ô **PDF có màu** ở **Cài đặt → Hiển thị / PDF** thì giữ màu như trên hình 3D –
+  lựa chọn này được nhớ, áp dụng cho mọi PDF. Ô **Mở PDF sau khi xuất** (cùng chỗ, mặc định bật) tự mở file vừa tạo. **Xuất STEP** chỉ ra file STEP,
   không tự xuất kèm PDF;
 - **Mã hạng mục trên PDF** (tab Lắp ghép, cạnh số bộ jig): chọn mã KTD có trong bộ hoặc gõ mã bất kỳ để in ở tiêu đề
   PDF – dùng khi linh kiện của hạng mục khác nhiều mã hơn làm mã tự lấy bị sai. Để trống (bấm ✕ trong ô) thì tự lấy như

@@ -6,40 +6,34 @@ import weakref
 from PySide6 import QtCore, QtWidgets
 
 from ..i18n import Bind, tr
-from . import theme
-from .palette import PaletteButton
 from .nav3d import set_perspective, set_view
 
 BUTTONS = (("TOP", "Trên", "Mặt trước (mặt F)"), ("BOTTOM", "Dưới", "Mặt sau (mặt B)"), ("FRONT", "Trước", ""),
            ("BACK", "Sau", ""), ("LEFT", "Trái", ""), ("RIGHT", "Phải", ""), ("ISO", "ISO", ""))
 
 
-_OPEN: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()      # nút màu nền -> khung 3D của nó
+_OPEN: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()      # thanh góc nhìn -> khung 3D của nó
+DEFAULT_BG = "#ffffff"
 
 
 def view_bg() -> str:
-    """Màu nền khung 3D người dùng chọn; "" = nền chuyển sắc mặc định."""
-    return str(QtCore.QSettings("jig2d3d", "jig2d3d").value("view_bg", "") or "")
+    """Màu nền khung 3D người dùng chọn (Cài đặt → Hiển thị / PDF), chưa chọn thì trắng."""
+    return str(QtCore.QSettings("jig2d3d", "jig2d3d").value("view_bg", "") or "") or DEFAULT_BG
 
 
-def apply_bg(plotter, color: str | None = None):
-    color = view_bg() if color is None else color
-    if color:
-        plotter.set_background(color)
-    else:
-        plotter.set_background(theme.VIEW3D_BG, top=theme.VIEW3D_BG_TOP)
+def apply_bg(plotter):
+    plotter.set_background(view_bg())
 
 
 def set_view_bg(color: str):
-    """Lưu màu nền và đổi ngay mọi khung 3D đang mở."""
+    """Lưu màu nền ("" = mặc định) và đổi ngay mọi khung 3D đang mở."""
     QtCore.QSettings("jig2d3d", "jig2d3d").setValue("view_bg", color)
-    for button, plotter in list(_OPEN.items()):
+    for bar, plotter in list(_OPEN.items()):
         try:
-            button.set_color(color)
-            apply_bg(plotter, color)
+            apply_bg(plotter)
             plotter.render()
         except Exception:          # khung của hộp thoại đã đóng
-            _OPEN.pop(button, None)
+            _OPEN.pop(bar, None)
 
 
 def make_view_bar(plotter, tx: Bind | None = None, zoom: float = 1.2) -> QtWidgets.QToolBar:
@@ -62,15 +56,6 @@ def make_view_bar(plotter, tx: Bind | None = None, zoom: float = 1.2) -> QtWidge
         plotter.renderer.ResetCameraClippingRange()
         plotter.render()
     persp.toggled.connect(toggle)
-    bar.addSeparator()
-    label = QtWidgets.QLabel()
-    tx.add(label.setText, " Màu nền: ")
-    bar.addWidget(label)
-    bg = PaletteButton(view_bg(), "Mặc định")
-    tx.add(lambda _: bg.set_auto_text(), "Mặc định")
-    bg.changed.connect(set_view_bg)
-    bar.addWidget(bg)
-    bar.bg = bg
-    _OPEN[bg] = plotter
+    _OPEN[bar] = plotter
     apply_bg(plotter)
     return bar

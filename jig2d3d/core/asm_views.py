@@ -10,6 +10,9 @@ Người dùng chép các block này vào bản vẽ gốc (ngoài khung 'lapghe
 
 Điểm chèn của block = đáy linh kiện. Đuôi tên ghi handle của (các) block gốc để phân biệt nhiều lần chèn cùng
 tên, không phụ thuộc XDATA (CAD nào chép cũng giữ tên block); handle không còn thì khớp theo tên.
+
+Hình chiếu CHỈ ĐỂ XEM (`export_side_views`: trước / sau / trái / phải) dùng block 'XEM_…': bộ đọc bản vẽ bỏ qua hoàn
+toàn các block này nên chép vào bản vẽ hay kéo lên xuống không đổi chiều cao lắp.
 """
 from __future__ import annotations
 
@@ -17,19 +20,22 @@ import hashlib
 
 import ezdxf
 import numpy as np
+from ezdxf.enums import TextEntityAlignment
 from shapely.geometry import LineString
 from shapely.ops import linemerge, unary_union
 
 from .bom import drop_height
-from .model import VIEW_PREFIX, Issue
+from .model import LOOK_PREFIXES, VIEW_PREFIX, Issue
 
 LAYER = "HC_NET"
+LOOK_LAYER, TEXT_LAYER = "XEM_NET", "XEM_CHU"      # hình chiếu chỉ để xem
 GAP = 30.0            # khoảng cách từ mép dưới mặt bằng xuống hình chiếu (mm)
 Z_TOL = 0.01
 
 
-def _segments(verts, tris) -> list[tuple]:
-    """Nét của linh kiện nhìn từ phía trước (-Y): cạnh gấp từ 30° và đường bao mặt cong. Toạ độ (x, z)."""
+def _segments(verts, tris, near: bool = False) -> list[tuple]:
+    """Nét của linh kiện nhìn từ phía trước (-Y): cạnh gấp từ 30° và đường bao mặt cong. Toạ độ (x, z).
+    near: bỏ cạnh chỉ thuộc các mặt quay lưng lại (nét khuất phía sau linh kiện)."""
     n = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
     front = n[:, 1] < -1e-6
@@ -40,6 +46,8 @@ def _segments(verts, tris) -> list[tuple]:
     out = set()
     for (a, b), ks in owner.items():
         if len(ks) == 2 and float(n[ks[0]] @ n[ks[1]]) > 0.866 and front[ks[0]] == front[ks[1]]:
+            continue
+        if near and not front[ks].any():
             continue
         p = tuple(round(float(v), 3) for v in verts[a, [0, 2]])
         q = tuple(round(float(v), 3) for v in verts[b, [0, 2]])
@@ -86,6 +94,57 @@ def export_front_view(asm, path: str) -> int:
         msp.add_blockref(name, (float(part.x0), base_y + z), dxfattribs={"layer": LAYER})
     doc.saveas(path)
     return len(groups)
+
+
+# hướng nhìn -> (tên block, chữ dưới hình, phép xoay đưa hướng đó về nhìn từ phía trước)
+SIDES = {
+    "FRONT": (LOOK_PREFIXES[0], "HÌNH CHIẾU ĐỨNG - TRƯỚC", ((1, 0, 0), (0, 1, 0), (0, 0, 1))),
+    "BACK": (LOOK_PREFIXES[1], "HÌNH CHIẾU ĐỨNG - SAU", ((-1, 0, 0), (0, -1, 0), (0, 0, 1))),
+    "LEFT": (LOOK_PREFIXES[2], "HÌNH CHIẾU CẠNH - TRÁI", ((0, -1, 0), (1, 0, 0), (0, 0, 1))),
+    "RIGHT": (LOOK_PREFIXES[3], "HÌNH CHIẾU CẠNH - PHẢI", ((0, 1, 0), (-1, 0, 0), (0, 0, 1))),
+}
+
+
+def export_side_views(asm, path: str, sides=tuple(SIDES)) -> int:
+    """Ghi DXF hình chiếu chỉ để xem, mỗi linh kiện đang hiện 1 block; các hình xếp thành hàng ngang, cùng cao độ.
+    Trả về số block đã chèn."""
+    parts = [p for p in asm.parts if p.shown]
+    if not parts:
+        raise ValueError("Bộ lắp ghép không có linh kiện nào.")
+    doc = ezdxf.new("R2018", units=4)
+    doc.layers.new(LOOK_LAYER, dxfattribs={"color": 7})
+    doc.layers.new(TEXT_LAYER, dxfattribs={"color": 3})
+    doc.styles.new("XEM_CHU", dxfattribs={"font": "arial.ttf"})
+    msp = doc.modelspace()
+    x, n = 0.0, 0
+    bottom = min(p.z0 for p in parts)
+    for side in sides:
+        prefix, title, turn = SIDES[side]
+        m = np.array(turn, float)
+        names: dict[tuple, str] = {}            # linh kiện giống nhau dùng chung 1 định nghĩa block
+        placed = []
+        for p in parts:
+            verts = np.asarray(p.verts, float) @ m.T
+            lo, hi = verts.min(axis=0), verts.max(axis=0)
+            at = m @ np.array([p.x0, p.y0, p.z0]) + lo
+            key = (p.block, id(p.verts))
+            if key not in names:
+                k = sum(b == p.block for b, _ in names)
+                names[key] = f"{prefix}{p.block}" + (f"~{k + 1}" if k else "")      # cùng tên nhưng xoay khác
+                blk = doc.blocks.new(names[key])
+                for line in _lines(_segments(verts - lo, np.asarray(p.tris), near=True)):
+                    blk.add_lwpolyline(line, dxfattribs={"layer": LOOK_LAYER})
+            placed.append((names[key], at[0], at[2], at[0] + hi[0] - lo[0]))
+        left, right = min(q[1] for q in placed), max(q[3] for q in placed)
+        for name, u, z, _ in placed:
+            msp.add_blockref(name, (x + u - left, z), dxfattribs={"layer": LOOK_LAYER})
+        size = max(3.5, (right - left) / 40)
+        msp.add_text(title, height=size, dxfattribs={"layer": TEXT_LAYER, "style": "XEM_CHU"}).set_placement(
+            (x + (right - left) / 2, bottom - 2.5 * size), align=TextEntityAlignment.MIDDLE_CENTER)
+        x += (right - left) * 1.15 + 2 * GAP
+        n += len(placed)
+    doc.saveas(path)
+    return n
 
 
 def _entry(ins) -> tuple[str, str, set, float]:

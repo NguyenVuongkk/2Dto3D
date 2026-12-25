@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .model import CURVE_TYPES, VIEW_PREFIX
+from .model import CURVE_TYPES, LOOK_PREFIXES, VIEW_PREFIX
 from .rules import parse_layer
 
 MAX_DEPTH = 8
+_VIEWS = (VIEW_PREFIX, *LOOK_PREFIXES)
 
 
 @dataclass
@@ -36,7 +37,7 @@ def _children(insert) -> list:
     """Các block con đã đổi sang toạ độ bản vẽ; layer '0' lấy theo layer của block cha."""
     try:
         out = [e for e in insert.virtual_entities()
-               if e.dxftype() == "INSERT" and not e.dxf.name.upper().startswith(VIEW_PREFIX)]
+               if e.dxftype() == "INSERT" and not e.dxf.name.upper().startswith(_VIEWS)]
     except Exception:            # thiếu định nghĩa / không biến đổi được
         return []
     for e in out:
@@ -138,5 +139,5 @@ def _only_views(doc, name: str, depth: int = 0) -> bool:
     items = list(doc.blocks.get(name) or ())
     if not items or depth >= MAX_DEPTH:
         return False
-    return all(e.dxftype() == "INSERT" and (e.dxf.name.upper().startswith(VIEW_PREFIX)
+    return all(e.dxftype() == "INSERT" and (e.dxf.name.upper().startswith(_VIEWS)
                                             or _only_views(doc, e.dxf.name, depth + 1)) for e in items)

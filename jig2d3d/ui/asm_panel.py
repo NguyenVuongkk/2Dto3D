@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import alias_memory, extra_store
 from ..core.assembly import Assembly, explode_offsets, manual_ranks, save_positions, set_row_order, set_side, set_tier_height, tier_code
-from ..core.asm_views import export_front_view
+from ..core.asm_views import SIDES, export_front_view, export_side_views
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
 from ..core.materials import material_label
@@ -62,14 +62,15 @@ def poly_and_edges(verts, tris):
     return mesh, edges
 
 
-def make_plotter(parent, center):
-    """Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks (tôn trọng tuỳ chọn đảo chiều lăn)."""
+def make_plotter(parent, center, axes: bool = True):
+    """axes: hiện 3 trục toạ độ ở góc. Khung 3D nhúng trong hộp thoại, điều khiển chuột kiểu SolidWorks (tôn trọng tuỳ chọn đảo chiều lăn)."""
     from pyvistaqt import QtInteractor
     from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
     from .nav3d import SWNavigator, set_perspective
     pl = QtInteractor(parent)
     apply_bg(pl)
-    pl.add_axes(line_width=2)
+    if axes:
+        pl.add_axes(line_width=2)
     set_perspective(pl.renderer.GetActiveCamera(), False)
     pl.iren.interactor.SetInteractorStyle(vtkInteractorStyleUser())
     return pl, SWNavigator(pl, pl.interactor, center, lambda: _setting("wheel_reverse", False))
@@ -919,7 +920,26 @@ def ask_export_views(parent, asm: Assembly):
         "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.", fn=path))
 
 
-VIEW_MIN_W = 634       # đủ thanh nút hướng nhìn (tiếng Việt) trên 1 hàng
+def ask_export_sides(parent, asm: Assembly, sides: tuple):
+    """Hỏi nơi lưu rồi xuất DXF hình chiếu trước / sau / trái / phải chỉ để xem."""
+    stem = os.path.splitext(asm.source)[0] + (f"_{asm.tag}" if asm.tag else "")
+    tail = "_4phia" if len(sides) > 1 else "_" + SIDES[sides[0]][0].split("_")[1].lower()
+    path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất hình chiếu để xem"), stem + tail + ".dxf", "DXF (*.dxf)")
+    if not path:
+        return
+    if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(asm.source)):
+        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Không được ghi đè lên bản vẽ gốc, hãy chọn tên khác."))
+        return
+    try:
+        busy.run(parent, tr("Đang xuất hình chiếu..."), lambda: export_side_views(asm, path, sides))
+    except Exception as e:
+        traceback.print_exc()
+        QtWidgets.QMessageBox.warning(parent, "DXF", tr("Lỗi xuất hình chiếu:\n{e}", e=why(e)))
+        return
+    QtWidgets.QMessageBox.information(parent, "DXF", tr("Đã lưu: {fn}", fn=path))
+
+
+VIEW_MIN_W = 704       # đủ ô Nét cạnh, Khung dây và thanh nút hướng nhìn (tiếng Việt) trên 1 hàng
 
 
 class HideBar(QtWidgets.QFrame):
@@ -974,9 +994,8 @@ class AssemblyView(QtWidgets.QWidget):
         self.selected = None
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        self.plotter, self.nav = make_plotter(self, self._center)
+        self.plotter, self.nav = make_plotter(self, self._center, axes=False)
         self.bar = make_view_bar(self.plotter)
-        v.addWidget(self.bar)
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
         self.faces = FaceMeasure(self.plotter, self._measure_targets)      # đo khoảng cách giữa 2 mặt
@@ -1008,23 +1027,17 @@ class AssemblyView(QtWidgets.QWidget):
         b_measure = QtWidgets.QToolButton()
         b_measure.setDefaultAction(self.faces.action)
         row1.addWidget(b_measure)
+        self.btn_settings = QtWidgets.QToolButton()      # cửa sổ xem trước nối vào (BatchDialog)
+        self.btn_settings.setText(tr("Cài đặt"))
+        self.btn_settings.setToolTip(tr("Màu nền khung 3D, PDF có màu, mở PDF sau khi xuất"))
+        row1.addWidget(self.btn_settings)
         self.cb_edges = QtWidgets.QCheckBox(tr("Nét cạnh"))
         self.cb_edges.setChecked(True)
         self.cb_wire = QtWidgets.QCheckBox(tr("Khung dây (nhìn xuyên)"))
         for cb in (self.cb_edges, self.cb_wire):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
-        row2.addStretch(1)
-        self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
-        st = QtCore.QSettings("jig2d3d", "jig2d3d")
-        self.cb_open_pdf.setChecked(str(st.value("pdf_open", "true")).lower() == "true")      # mặc định bật
-        self.cb_open_pdf.toggled.connect(lambda on: QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_open", bool(on)))
-        self.cb_color_pdf = QtWidgets.QCheckBox(tr("PDF có màu"))
-        self.cb_color_pdf.setToolTip(tr("Bỏ tích: mọi PDF (lắp ráp, chi phí) in đen trắng. Tích: giữ màu linh kiện như trên hình 3D"))
-        self.cb_color_pdf.setChecked(pdf_style.in_color())
-        self.cb_color_pdf.toggled.connect(pdf_style.set_in_color)
-        row2.addWidget(self.cb_open_pdf)
-        row2.addWidget(self.cb_color_pdf)
+        row2.addWidget(self.bar, 1)                      # 6 hướng nhìn, ISO, phối cảnh
         for r in (row1, row2):
             bar.addLayout(r)
         v.addLayout(bar)
@@ -1073,10 +1086,13 @@ class AssemblyView(QtWidgets.QWidget):
 
     def export_pdf(self):
         """Bản vẽ lắp ráp PDF, đúng mức tách đang chọn (nút ở góc phải dưới cửa sổ xem trước)."""
-        ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, self.cb_open_pdf.isChecked())
+        ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, pdf_style.open_after())
 
     def export_views(self):
         ask_export_views(self, self.asm)
+
+    def export_sides(self, sides: tuple):
+        ask_export_sides(self, self.asm, sides)
 
     def _center(self):
         if not self.asm.parts:

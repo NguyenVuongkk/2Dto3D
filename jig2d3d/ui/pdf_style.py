@@ -15,6 +15,15 @@ def set_in_color(on: bool):
     QtCore.QSettings("jig2d3d", "jig2d3d").setValue(KEY, bool(on))
 
 
+def open_after() -> bool:
+    """Tự mở PDF vừa xuất (mặc định bật)."""
+    return str(QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_open", "true")).lower() == "true"
+
+
+def set_open_after(on: bool):
+    QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_open", bool(on))
+
+
 def gray(color: str, darkest: float = 0.0) -> str:
     """Màu xám cùng độ sáng với `color`; darkest > 0: nâng màu tối lên ít nhất độ sáng đó (0..1)."""
     c = QtGui.QColor(color)

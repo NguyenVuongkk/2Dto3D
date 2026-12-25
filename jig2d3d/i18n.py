@@ -297,6 +297,13 @@ ZH = {
         "装配高度按图中的主视图（HC_… 块）；没有则按块名称。",
     "Xuất hình chiếu đứng": "导出主视图",
     "Xuất BOM Excel": "导出 BOM Excel",
+    "Hình chiếu để xem": "参考视图", "Xuất hình chiếu để xem": "导出参考视图", "Đang xuất hình chiếu...": "正在导出视图...",
+    "Hình chiếu đứng – trước": "主视图 – 前", "Hình chiếu đứng – sau": "主视图 – 后",
+    "Hình chiếu cạnh – trái": "侧视图 – 左", "Hình chiếu cạnh – phải": "侧视图 – 右",
+    "Cả 4 hình trong 1 file": "四个视图放在一个文件",
+    "DXF hình chiếu trước / sau / trái / phải, mỗi linh kiện 1 block. Chỉ để xem: chép vào bản vẽ hay kéo đi đâu cũng "
+    "không đổi chiều cao lắp":
+        "前 / 后 / 左 / 右视图 DXF，每个零件一个块。仅供查看：复制到图纸或移动都不会改变装配高度",
     "Chiều cao bộ phụ:": "副装配组高度：", "Theo bản vẽ ({z} mm)": "按图纸（{z} mm）",
     "Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "
     "Cả bộ phụ dời theo, bản vẽ DXF không bị sửa":
@@ -342,7 +349,8 @@ ZH = {
     "PDF của các khung đã có bản vẽ linh kiện trong file DXF gốc": "原DXF中已放入零件图的图框PDF",
     "Chưa có file DXF gốc.": "没有原DXF文件。",
     "Chưa có khung nào có bản vẽ linh kiện bên trong DXF gốc.": "原DXF中还没有放入零件图的图框。",
-    "Tự động": "自动", " Màu nền: ": " 背景色：", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称", "Xử lý bề mặt": "表面处理",
+    "Tự động": "自动", "Màu nền khung 3D:": "3D 背景色：", "Mặc định (trắng)": "默认（白色）", "Hiển thị / PDF": "显示 / PDF",
+    "Màu nền khung 3D, PDF có màu, mở PDF sau khi xuất": "3D 背景色、彩色 PDF、导出后打开 PDF", "Tên thay thế": "替换名称", "Tên tiếng Trung": "中文名称", "Xử lý bề mặt": "表面处理",
     "Đổi tên vật liệu": "修改材料名称", "Đổi tên vật liệu…": "修改材料名称…",
     "Thêm vật liệu": "添加材料", "Xoá vật liệu đang chọn": "删除所选材料", "Khối lượng riêng (g/cm³)": "密度 (g/cm³)",
     "Khối lượng riêng của '{n}' phải là số lớn hơn 0.": "“{n}”的密度必须是大于 0 的数字。",
