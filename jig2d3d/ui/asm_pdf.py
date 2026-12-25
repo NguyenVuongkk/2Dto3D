@@ -18,7 +18,7 @@ from __future__ import annotations
 import datetime
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from PySide6 import QtCore, QtGui
@@ -29,7 +29,7 @@ from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from . import pdf_style
-from .asm_drawing import (AUTO_VIEWS, ELBOW, MAX_SIDE, RENDER, Camera, Layout, Scene, fit_picture, place_labels, profile,
+from .asm_drawing import (AUTO_VIEWS, COVER, MAX_SIDE, RENDER, Camera, Fit, Item, Layout, Scene, fit_picture, place_labels, profile,
                           view_axes)
 from .view3d import fmt_mass
 
@@ -46,6 +46,8 @@ PAD_X, PAD_Y = 14, 4        # lề trong ô bảng
 LABEL_W = 620               # nhãn rộng hơn thì xuống dòng (1 nhãn 3 dòng làm mọi nhãn tốn chỗ, nên để rộng)
 LABEL_KS = (1.0, 0.92, 0.85, 0.78)      # cỡ chữ chú thích so với chữ bảng: thử bằng nhau trước
 GOOD = 0.88                 # hình đạt chừng này so với cỡ to nhất có thể thì giữ cỡ chữ lớn, không đổi lấy hình to hơn
+TRY_VIEWS = 5               # số góc dựng thử đầy đủ khi tự chọn góc
+QR_K = 1.35                 # dòng 'Nội dung QR' to hơn chữ bảng
 DPI = 600                   # độ nét của hình khi in
 MIN_PIC_H = 1200            # vùng hình 3D cao ít nhất chừng này, bảng dài hơn thì phải thu nhỏ
 # tiêu đề cột; bảng gọn gộp Dài/Rộng/Cao thành 1 cột (khổ dọc, hoặc bảng đặt bên phải)
@@ -82,20 +84,6 @@ def _pixels_by_part(ids: np.ndarray, n: int) -> list[tuple[np.ndarray, np.ndarra
     return [(ys[a:b], xs[a:b]) for a, b in zip(ends[:n], ends[1:n + 1])]
 
 
-def anchor_points(ids: np.ndarray, n: int, hidden: dict) -> list[tuple[float, float]]:
-    """Điểm đặt đầu mũi tên của từng linh kiện: điểm NHÌN THẤY ĐƯỢC gần trọng tâm phần nhìn thấy nhất,
-    lùi vào cách mép ANCHOR_INSET (phần hẹp hơn thì lấy chỗ sâu nhất) để không nhầm sang linh kiện che nó."""
-    out = []
-    for i, c in enumerate(_candidates(ids, n)):
-        if c is None:
-            out.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
-            continue
-        xs, ys, cx, cy, _ = c
-        k = np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)
-        out.append((float(xs[k]), float(ys[k])))
-    return out
-
-
 def _candidates(ids: np.ndarray, n: int, keep: int = 600):
     """Từng linh kiện: (xs, ys, cx, cy, r) – các điểm có thể đặt đầu mũi tên (đã lùi vào cách mép ANCHOR_INSET,
     lấy thưa tối đa keep điểm), trọng tâm phần nhìn thấy và bán kính cỡ của nó; không nhìn thấy thì None."""
@@ -122,46 +110,30 @@ def _candidates(ids: np.ndarray, n: int, keep: int = 600):
     return out
 
 
-def spread_anchors(ids: np.ndarray, n: int, groups: list[list[int]], hidden: dict,
-                   gap: float = ANCHOR_GAP) -> list[tuple[float, float]]:
-    """Đầu mũi tên của từng nhóm nhãn (groups: chỉ số các linh kiện cùng 1 nhãn) – vẫn ưu tiên gần trọng tâm
-    phần nhìn thấy, nhưng dời đi (trong linh kiện đó, hoặc sang linh kiện khác cùng nhóm) cho cách các đầu
-    mũi tên khác ít nhất gap điểm ảnh khung RENDER khi được."""
+def tip_choices(ids: np.ndarray, n: int, groups: list[list[int]], hidden: dict) -> list[list[tuple[float, float, float]]]:
+    """Các đầu mũi tên được phép của từng nhóm chú thích: [(x, y, phạt)] trên ảnh mã số. Mỗi linh kiện trong nhóm góp điểm
+    gần trọng tâm phần nhìn thấy; tấm lớn góp thêm vài điểm rải đều (phạt theo độ xa trọng tâm)."""
     cand = _candidates(ids, n)
-    default = []
-    for i, c in enumerate(cand):
-        if c is None:
-            default.append(hidden.get(i, (ids.shape[1] / 2, ids.shape[0] / 2)))
-        else:
-            k = np.argmin((c[0] - c[2]) ** 2 + (c[1] - c[3]) ** 2)
-            default.append((float(c[0][k]), float(c[1][k])))
-    opts = []                                             # mỗi nhóm: (xs, ys, phạt xa trọng tâm)
+    out = []
     for g in groups:
-        seen = [cand[i] for i in g if cand[i] is not None]
-        if not seen:
-            opts.append(None)
-            continue
-        opts.append((np.concatenate([c[0] for c in seen]), np.concatenate([c[1] for c in seen]),
-                     np.concatenate([np.hypot(c[0] - c[2], c[1] - c[3]) / c[4] for c in seen])))
-    pts = [default[next((i for i in g if cand[i] is not None), g[0])] for g in groups]
-    for _ in range(4):
-        moved = False
-        for k, o in enumerate(opts):
-            if o is None or len(pts) < 2:
+        pts = []
+        for i in g:
+            c = cand[i]
+            if c is None:
                 continue
-            others = np.array([p for j, p in enumerate(pts) if j != k])
-            xs, ys, far = o
-            d = np.sqrt(((xs[:, None] - others[None, :, 0]) ** 2
-                         + (ys[:, None] - others[None, :, 1]) ** 2).min(axis=1))
-            score = np.minimum(d, gap) / gap - 0.25 * far
-            best = int(np.argmax(score))
-            cur = (pts[k][0] - xs) ** 2 + (pts[k][1] - ys) ** 2
-            if score[best] > score[int(np.argmin(cur))] + 1e-9:
-                pts[k] = (float(xs[best]), float(ys[best]))
-                moved = True
-        if not moved:
-            break
-    return pts
+            xs, ys, cx, cy, r = c
+            k = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
+            pts.append((float(xs[k]), float(ys[k]), 0.0))
+            if r > 2 * ANCHOR_INSET:
+                near = np.hypot(xs - xs[k], ys - ys[k])
+                for _ in range(max(2, 8 // len(g))):        # mỗi lần lấy điểm xa mọi điểm đã lấy nhất
+                    m = int(np.argmax(near))
+                    if near[m] < ANCHOR_GAP / 2:
+                        break
+                    pts.append((float(xs[m]), float(ys[m]), 40.0 * math.hypot(xs[m] - cx, ys[m] - cy) / r))
+                    near = np.minimum(near, np.hypot(xs - xs[m], ys - ys[m]))
+        out.append(pts or [(*hidden.get(g[0], (ids.shape[1] / 2, ids.shape[0] / 2)), 0.0)])
+    return out
 
 
 def drawing_code(p) -> str:
@@ -201,6 +173,23 @@ def part_cells(p) -> tuple:
     """(mã, tên, dài, rộng, dày, vật liệu) ghi vào bảng BOM."""
     x0, y0, x1, y1 = p.plate.bounds
     return drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material
+
+
+def label_groups(asm: Assembly) -> tuple[list[list[int]], list[int]]:
+    """(các nhóm linh kiện giống nhau – mỗi nhóm 1 chú thích, khu của từng nhóm) đúng thứ tự các dòng BOM: gia công (0),
+    tiêu chuẩn (1), bảng phụ (2)."""
+    index = {id(p): i for i, p in enumerate(asm.parts)}
+    extra = [p for row in asm.extra for p in row_parts(asm, row)]
+    groups, areas, used = [], [], set()
+    for area, parts in enumerate((table_order(asm, machined_parts(asm)), table_order(asm, standard_parts(asm)), extra)):
+        same: dict[tuple, list[int]] = {}
+        for p in parts:
+            if id(p) in index and id(p) not in used:
+                used.add(id(p))
+                same.setdefault(group_key(p), []).append(index[id(p)])
+        groups += same.values()
+        areas += [area] * len(same)
+    return groups, areas
 
 
 def total_mass_text(parts) -> str:
@@ -514,7 +503,8 @@ class Page:
     head: list[tuple[int, bool, list[str]]]      # tiêu đề: (cỡ chữ, đậm, các dòng)
     table: Table | None          # None: trang không có bảng
     table_scale: float           # < 1: bảng phải thu nhỏ thêm cho vừa trang
-    qr: str = ""                 # nội dung khắc QR, in 1 dòng ngay trên bảng ('' = không in)
+    qr: str = ""                 # nội dung khắc QR, in ngay trên bảng ('' = không in)
+    qr_lines: list[str] = field(default_factory=list)      # dòng 'Nội dung QR', dài quá thì xuống dòng
 
     @property
     def right(self) -> float:
@@ -535,8 +525,11 @@ def plan_page(device, px: int, rows, heading, table_scale: float = 1.0) -> Page 
         return None
     bottom = H - M - (table.height * table_scale + 30 if table else 0)
     qr = heading[3] if len(heading) > 3 and heading[3] else ""
+    qr_lines: list[str] = []
     if qr:                                       # dòng 'Nội dung QR' nằm ngay trên bảng
-        bottom -= math.ceil(QtGui.QFontMetricsF(_font(px, True), device).lineSpacing()) + 10
+        fm = QtGui.QFontMetricsF(_font(round(px * QR_K), True), device)
+        qr_lines = wrap_text(fm, tr("Nội dung QR: {q}", q=qr), right - M)
+        bottom -= len(qr_lines) * math.ceil(fm.lineSpacing()) + 10
     head, top = [], float(M)
     groups = [([heading[0]], round(px * 1.3), True), (heading[1], px, False), (heading[2], px, True)]
     for segments, size, bold in groups:
@@ -554,7 +547,7 @@ def plan_page(device, px: int, rows, heading, table_scale: float = 1.0) -> Page 
     area = QtCore.QRectF(M, top, right - M, bottom - top)
     if area.height() < MIN_PIC_H:
         return None
-    return Page(px, (W, H), area, head, table, table_scale, qr)
+    return Page(px, (W, H), area, head, table, table_scale, qr, qr_lines)
 
 
 def page_options(device, rows, heading) -> list[Page]:
@@ -598,21 +591,25 @@ def make_labels(device, px: int, parts: list[tuple]) -> Labels:
     return Labels(px, texts, widths, 1.17 * px, *(max(len(t[k]) for t in texts) for k in (0, 1)))
 
 
-def choose_page(pages: list[Page], sides, width: float, labels_at) -> tuple[Page, Labels, tuple]:
-    """Chữ to nhất mà hình vẫn gần to nhất có thể. sides, width: bao hình (asm_drawing.profile); labels_at(px) -> Labels.
+def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[int]) -> tuple[Page, Labels, Fit]:
+    """Chữ to nhất mà hình vẫn gần to nhất có thể. sides, width: bao hình (asm_drawing.profile); labels_at(px) -> Labels;
+    areas: khu của từng chú thích (Item.area).
     Trả về (khung trang, chú thích, kết quả fit_picture)."""
     last = pages[-1]
     full = min(last.area.width() / width, last.area.height() / len(sides))       # hình to nhất: chưa kể chú thích
+    def items(labels):
+        return [Item(w, a) for w, a in zip(labels.widths, areas)]
+
     best = None
     for page in pages:
         for k in LABEL_KS:
             labels = labels_at(round(page.px * k))
-            fit = fit_picture(sides, width, page.box, labels.widths, labels.height)
+            fit = fit_picture(sides, width, page.box, items(labels), labels.height)
             if fit is None:
                 continue
-            if fit[0] >= GOOD * full:
+            if fit.scale >= GOOD * full:
                 return page, labels, fit
-            if best is None or fit[0] > best[2][0] * 1.08:       # chữ nhỏ hơn phải đổi được hình to hơn hẳn
+            if best is None or fit.scale > best[2].scale * 1.08:       # chữ nhỏ hơn phải đổi được hình to hơn hẳn
                 best = page, labels, fit
     px = last.px
     while best is None:                                          # quá nhiều chú thích: thu nhỏ chữ chú thích tới khi đủ chỗ
@@ -620,7 +617,7 @@ def choose_page(pages: list[Page], sides, width: float, labels_at) -> tuple[Page
         if px < 4:
             raise ValueError(tr("Quá nhiều linh kiện, không xếp vừa 1 trang A4."))
         labels = labels_at(px)
-        fit = fit_picture(sides, width, last.box, labels.widths, labels.height, 0.25)
+        fit = fit_picture(sides, width, last.box, items(labels), labels.height, 0.25)
         best = (last, labels, fit) if fit is not None else None
     return best
 
@@ -657,6 +654,12 @@ class Drawing:
     camera: Camera               # đúng phần hình đã cắt viền, ở độ phân giải RENDER
     anchors: list[tuple]         # đầu mũi tên trên giấy
     axes: list[tuple]            # nét đứt trên giấy
+    worth: float                 # điểm để so các góc nhìn: hình to, đường dẫn gọn
+
+
+def _tidy(messy: float) -> float:
+    """Hệ số trừ điểm vì đường dẫn đè chữ (6% mỗi chỗ) hoặc cắt nhau."""
+    return 0.94 ** (messy / COVER)
 
 
 class AsmDrawing:
@@ -675,10 +678,7 @@ class AsmDrawing:
         _setup(self.device, title)
         self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), [] if asm.overview else order_info(asm),
                                                                      "" if asm.overview else asm.qr))
-        self.members: dict[tuple, list[int]] = {}
-        for i, p in enumerate(asm.parts):
-            self.members.setdefault(group_key(p), []).append(i)
-        self.groups = list(self.members.values())                   # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
+        self.groups, self.areas = label_groups(asm)
         self._labels: dict[int, Labels] = {}
         self.scene = Scene(asm, explode)
         self.pins = pin_axes(asm, self.scene.offsets)
@@ -703,11 +703,13 @@ class AsmDrawing:
                 cam = self.scene.camera(view, (400, 320), self._ends())
                 ids = self.scene.ids(cam)
                 sides, (x0, _, x1, _) = profile(ids, [cam.on_image(p) for p in self._ends()])
-                page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at)
-                return np.count_nonzero(ids) * fit[0] ** 2 * (labels.px / self.pages[0].px) ** 0.5
-            scores = [score(v) for v in AUTO_VIEWS]
-            top = max(scores)
-            self._auto = next(v for v, s in zip(AUTO_VIEWS, scores) if s >= 0.97 * top)      # hơn kém ít thì lấy góc quen dùng
+                page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas)
+                return np.count_nonzero(ids) * fit.scale ** 2 * (labels.px / self.pages[0].px) ** 0.5
+            scores = {v: score(v) for v in AUTO_VIEWS}
+            short = sorted(AUTO_VIEWS, key=lambda v: -scores[v])[:TRY_VIEWS]      # vài góc hình to nhất: dựng thử cả chú thích
+            worth = {v: self.plan(v).worth for v in short}
+            top = max(worth.values())
+            self._auto = next(v for v in AUTO_VIEWS if worth.get(v, 0) >= 0.97 * top)       # hơn kém ít thì lấy góc quen dùng
         return self._auto
 
     def plan(self, view: tuple[float, float] | None = None) -> Drawing:
@@ -723,18 +725,34 @@ class AsmDrawing:
             links = visible_spans(links, np.concatenate([m.points[m.faces.reshape(-1, 4)[:, 1:]] for m in self.scene.meshes]),
                                   toward)
         axes = [(cam.on_image(a), cam.on_image(b)) for a, b in [*self.pins, *links]]
-        tips = spread_anchors(ids, len(self.asm.parts), self.groups, hidden)        # đầu mũi tên không chụm vào nhau
+        tips = tip_choices(ids, len(self.asm.parts), self.groups, hidden)
         sides, (x0, y0, x1, y1) = profile(ids, [p for a in axes for p in a])
-        page, labels, (s, x, y, slots) = choose_page(self.pages, sides, x1 - x0, self.labels_at)
+        page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas)
+        s, x, y = fit.scale, fit.x, fit.y
 
         def on_page(p):
             return x + (p[0] - x0) * s, y + (p[1] - y0) * s
-        anchors = [on_page(p) for p in tips]
-        order = place_labels(anchors, labels.widths, slots, page.box, labels.height, labels.line)
+        items = [Item(w, a) for w, a in zip(labels.widths, self.areas)]
+        best = None
+        for most in (1.0, 0.92, 0.85):              # đường dẫn còn đè chữ thì thử thu hình lại chút cho nhãn có chỗ tốt hơn
+            if most < 1:
+                small = fit_picture(sides, x1 - x0, page.box, items, labels.height, 0.25, most)
+                if small is None or small.scale >= fit.scale:
+                    continue
+                fit = small
+            s, x, y = fit.scale, fit.x, fit.y
+            spots, anchors, messy = place_labels([[(*on_page(p), p[2]) for p in t] for t in tips], items, fit, sides, page.box,
+                                                 labels.height, labels.line)
+            worth = s * s * _tidy(messy)
+            if best is None or worth > best[0]:
+                best = worth, s, x, y, spots, anchors, messy
+            if messy < COVER:
+                break
+        _, s, x, y, spots, anchors, messy = best
         right, up, _ = view_axes(view)
         focus = cam.focus + (right * ((x0 + x1 - cam.size[0]) / 2) - up * ((y0 + y1 - cam.size[1]) / 2)) * cam.unit
-        return Drawing(view, page, labels, Layout(s, x, y, slots, order), Camera(view, focus, (x1 - x0, y1 - y0), cam.unit),
-                       anchors, [(on_page(a), on_page(b)) for a, b in axes])
+        return Drawing(view, page, labels, Layout(s, x, y, spots), Camera(view, focus, (x1 - x0, y1 - y0), cam.unit),
+                       anchors, [(on_page(a), on_page(b)) for a, b in axes], np.count_nonzero(ids) * s * s * _tidy(messy))
 
     def image(self, d: Drawing, dpi: float = DPI) -> QtGui.QImage:
         """Hình in, nét đúng bề dày trên giấy."""
@@ -773,8 +791,7 @@ class AsmDrawing:
         f = _font(labels.px, True)
         fm = QtGui.QFontMetricsF(f, self.device)
         pt.setFont(f)
-        for (above, below), tw, tip, s in zip(labels.texts, labels.widths, d.anchors, lay.order):
-            slot = lay.slots[s]
+        for (above, below), tw, tip, slot in zip(labels.texts, labels.widths, d.anchors, lay.spots):
             tx = page.area.left() if slot.left else page.area.right() - tw
             ly = slot.top + labels.line
             pt.setPen(QtGui.QPen(black, 3))
@@ -782,7 +799,7 @@ class AsmDrawing:
             for lines, first in ((above, ly - 6 - 0.2 * labels.px - (len(above) - 1) * labels.line_h), (below, ly + 4 + 0.95 * labels.px)):
                 for j, t in enumerate(lines):
                     pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
-            start, elbow = (tx, tx + tw + ELBOW) if slot.left else (tx + tw, tx - ELBOW)
+            start, elbow = tx if slot.left else tx + tw, slot.elbow
             pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(*tip)])
             _arrow_head(pt, (elbow, ly), tip, black)
 
@@ -790,12 +807,13 @@ class AsmDrawing:
             return
         k = page.table_scale
         if page.qr:
-            f = _font(page.px, True)
+            f = _font(round(page.px * QR_K), True)
             pt.setFont(f)
             pt.setPen(QtGui.QPen(black, 3))
             qh = math.ceil(QtGui.QFontMetricsF(f, self.device).lineSpacing())
-            qy = H - M - page.table.height * k - qh - 8
-            pt.drawText(QtCore.QRectF(M, qy, page.right - M, qh), QtCore.Qt.AlignCenter, tr("Nội dung QR: {q}", q=page.qr))
+            qy = H - M - page.table.height * k - len(page.qr_lines) * qh - 8
+            for j, t in enumerate(page.qr_lines):
+                pt.drawText(QtCore.QRectF(M, qy + j * qh, page.right - M, qh), QtCore.Qt.AlignCenter, t)
         pt.save()
         pt.translate((W - page.table.width * k) / 2, H - M - page.table.height * k)
         pt.scale(k, k)

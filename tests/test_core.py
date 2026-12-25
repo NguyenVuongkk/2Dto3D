@@ -892,35 +892,30 @@ def test_assembly_step_and_i18n(tmp_path):
 def test_arrow_tip_stays_away_from_covering_part():
     """Tấm nền bị che ở giữa: đầu mũi tên phải nằm sâu trong phần nhìn thấy, không sát mép linh kiện đè lên."""
     import numpy as np
-    from jig2d3d.ui.asm_pdf import ANCHOR_INSET, anchor_points
+    from jig2d3d.ui.asm_pdf import ANCHOR_INSET, tip_choices
     ids = np.zeros((300, 400), int)
     ids[20:280, 20:380] = 1
     ids[60:240, 60:300] = 2
-    x, y = (int(v) for v in anchor_points(ids, 2, {})[0])
+    x, y = (int(v) for v in tip_choices(ids, 2, [[0], [1]], {})[0][0][:2])
     r = ANCHOR_INSET - 1
     assert np.all(ids[y - r:y + r + 1, x] == 1) and np.all(ids[y, x - r:x + r + 1] == 1)
 
 
-def test_arrow_tips_spread_apart():
-    """2 linh kiện sát nhau: đầu mũi tên không chụm vào chỗ giáp nhau; nhóm nhiều linh kiện giống nhau
-    thì chỉ vào cái xa đầu mũi tên khác."""
+def test_arrow_tip_choices():
+    """Mọi đầu mũi tên được phép đều nằm trong phần nhìn thấy của đúng linh kiện; nhóm giống nhau góp đủ các cái."""
     import numpy as np
-    from jig2d3d.ui.asm_pdf import ANCHOR_GAP, anchor_points, spread_anchors
+    from jig2d3d.ui.asm_pdf import tip_choices
     ids = np.zeros((600, 1200), int)
-    ids[100:500, 100:300] = 1          # thanh dọc
-    ids[100:500, 300:1100] = 2         # tấm lớn ngay cạnh, trọng tâm gần thanh dọc khi bị che 1 phần
-    ids[150:450, 500:1100] = 3         # che phần lớn tấm lớn
-    ids[260:300, 350:390] = 4          # ốc gần thanh dọc
-    ids[520:560, 1100:1140] = 5        # ốc giống hệt, nằm xa
-    base = anchor_points(ids, 5, {})
-    pts = spread_anchors(ids, 5, [[0], [1], [2], [3, 4]], {})
-    d = lambda a, b: np.hypot(a[0] - b[0], a[1] - b[1])
-    near = min(d(a, b) for k, a in enumerate(pts) for b in pts[k + 1:])
-    assert near >= min(d(a, b) for k, a in enumerate(base[:4]) for b in base[k + 1:4])
-    assert near >= ANCHOR_GAP * 0.5
-    assert ids[int(pts[3][1]), int(pts[3][0])] in (4, 5)
-    for k, g in enumerate([1, 2, 3]):
-        assert ids[int(pts[k][1]), int(pts[k][0])] == g
+    ids[100:500, 100:300] = 1
+    ids[100:500, 300:1100] = 2
+    ids[150:450, 500:1100] = 3
+    ids[260:300, 350:390] = 4
+    ids[520:560, 1100:1140] = 5
+    groups = [[0], [1], [2], [3, 4], [5]]
+    tips = tip_choices(ids, 6, groups, {5: (7.0, 8.0)})
+    for g, pts in zip(groups[:4], tips):
+        assert {ids[int(y), int(x)] - 1 for x, y, _ in pts} == set(g) and pts[0][2] == 0
+    assert len(tips[1]) > 2 and tips[4] == [(7.0, 8.0, 0.0)]              # tấm lớn có nhiều chỗ chọn; bị che hết: lấy tâm
 
 
 def test_laser_text_engraved_in_solid_and_step(tmp_path):

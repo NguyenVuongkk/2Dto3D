@@ -2,7 +2,8 @@
 
 - `Scene`: dựng ảnh offscreen. Ảnh mã số (mỗi linh kiện 1 màu) cho biết chỗ nào nhìn thấy được; ảnh in là nét đen trên
   nền trắng, chỉ có nét thấy: cạnh gấp + đường bao mặt cong (nét mảnh), đường ngăn giữa các linh kiện (nét đậm).
-- `place_labels`: hình được dùng hết bề ngang trang, nhãn nằm vào chỗ trống quanh hình ở lề trái và lề phải.
+- `fit_picture`, `place_labels`: hình được dùng hết bề ngang trang, chú thích nằm vào chỗ trống quanh hình: linh kiện gia
+  công ở lề trái, linh kiện tiêu chuẩn ở lề phải, từ trên xuống đúng thứ tự bảng BOM.
 """
 from __future__ import annotations
 
@@ -26,24 +27,30 @@ ELBOW = 14                  # đường dẫn kéo ngang qua hết chữ thêm c
 
 # ------------------------------------------------------------------------------ góc nhìn
 def view_axes(view) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(sang phải, lên trên, hướng về người xem) trên hình, toạ độ 3D."""
-    a, t = (math.radians(v) for v in view)
+    """(sang phải, lên trên, hướng về người xem) trên hình, toạ độ 3D. view: (xoay, nhìn từ trên xuống[, nghiêng hình]) –
+    độ; nghiêng hình = quay tờ giấy theo chiều kim đồng hồ, 180 = lật ngược trên dưới."""
+    a, t, r = (math.radians(v) for v in (*view, 0.0)[:3])
     right = np.array([math.cos(a), math.sin(a), 0.0])
     toward = np.array([math.sin(a) * math.cos(t), -math.cos(a) * math.cos(t), math.sin(t)])
-    return right, np.cross(toward, right), toward
+    up = np.cross(toward, right)
+    return math.cos(r) * right + math.sin(r) * up, math.cos(r) * up - math.sin(r) * right, toward
 
 
-def view_of(direction, up) -> tuple[float, float]:
+def view_of(direction, up) -> tuple[float, float, float]:
     """Góc nhìn ứng với camera đang xem: direction = từ mô hình tới camera, up = hướng lên trên màn hình."""
     d = np.asarray(direction, float) / np.linalg.norm(direction)
+    up = np.asarray(up, float)
     tilt = math.degrees(math.asin(max(-1.0, min(1.0, float(d[2])))))
-    flat = d if abs(tilt) < 80 else np.asarray(up, float) * (-1 if d[2] > 0 else 1)      # nhìn thẳng xuống: theo mép trên
-    return round(math.degrees(math.atan2(flat[0], -flat[1])), 1), round(tilt, 1)
+    flat = d if abs(tilt) < 89.5 else up * (-1 if d[2] > 0 else 1)      # nhìn thẳng xuống / lên: theo mép trên màn hình
+    turn = math.degrees(math.atan2(flat[0], -flat[1]))
+    right0, up0, _ = view_axes((turn, tilt))
+    roll = math.degrees(math.atan2(-float(up @ right0), float(up @ up0)))       # khung 3D xoay tự do: có thể đang lật ngược
+    return round(turn, 1), round(tilt, 1), round(roll, 1) + 0.0
 
 
 @dataclass
 class Camera:
-    view: tuple[float, float]
+    view: tuple                # (xoay, nhìn từ trên xuống[, nghiêng hình])
     focus: np.ndarray
     size: tuple[int, int]      # khung ảnh (điểm)
     unit: float                # mm mô hình trên 1 điểm ảnh
@@ -218,10 +225,17 @@ def profile(ids: np.ndarray, extra=()) -> tuple[np.ndarray, tuple[int, int, int,
 
 
 @dataclass
-class Slot:
+class Item:
+    """1 chú thích cần đặt. area: khu của nó (0 = gia công, 1 = tiêu chuẩn, 2 = bảng phụ)."""
+    width: float
+    area: int = 0
+
+
+@dataclass
+class Spot:
     left: bool          # lề trái hay lề phải
     top: float
-    room: float         # nhãn rộng nhất đặt được mà không chạm hình
+    elbow: float        # chỗ đường dẫn hết kéo ngang, bẻ vào hình
 
 
 @dataclass
@@ -229,49 +243,95 @@ class Layout:
     scale: float                 # đơn vị giấy trên 1 điểm ảnh
     x: float                     # góc trên-trái của hình trên giấy
     y: float
-    slots: list[Slot]
-    order: list[int]             # slot của từng nhãn
+    spots: list[Spot]            # chỗ của từng chú thích
 
 
-def _slots(sides, area, scale, x, y, h, pitch) -> list[Slot]:
+@dataclass
+class Fit:
+    scale: float
+    x: float
+    y: float
+    split: int                   # số chú thích đầu danh sách nằm ở lề trái, còn lại ở lề phải
+    pitch: float                 # khoảng cách tối thiểu 2 chú thích liền nhau
+
+
+STEP = 3                         # chỗ đặt dò theo bước 1/3 chiều cao chú thích
+COVER, CROSS = 1500, 400         # phạt đường dẫn đè lên chữ, 2 đường dẫn cắt nhau (0,1 mm đường dẫn)
+AREA_GAP = 0.8                   # khe giữa 2 khu trong cùng 1 lề, theo chiều cao chú thích
+
+
+def _rooms(sides, area, scale, x, y, h) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(các mép trên có thể đặt, chỗ trống lề trái, lề phải ở từng chỗ): chú thích rộng nhất không chạm hình."""
     ax, ay, aw, ah = area
-    half = aw / 2 - LABEL_GAP                       # nhãn 2 bên không chạm nhau ở giữa trang
-    n = int((ah - h) // pitch) + 1 if ah >= h else 0
-    out = []
-    for k in range(n):
-        top = ay + k * pitch
+    half = aw / 2 - LABEL_GAP                       # chú thích 2 bên không chạm nhau ở giữa trang
+    tops = np.arange(ay, ay + ah - h + 1e-6, h / STEP)
+    left, right = np.full(len(tops), half), np.full(len(tops), half)
+    for k, top in enumerate(tops):
         a = max(int((top - LABEL_GAP / 2 - y) / scale), 0)
         b = min(int(math.ceil((top + h + LABEL_GAP / 2 - y) / scale)), len(sides))
-        left = right = half
         if a < b:
-            left = min(half, x + sides[a:b, 0].min() * scale - LABEL_GAP - ax)
-            right = min(half, ax + aw - (x + sides[a:b, 1].max() * scale) - LABEL_GAP)
-        out += [Slot(True, top, left), Slot(False, top, right)]
-    return out
+            left[k] = min(half, x + sides[a:b, 0].min() * scale - LABEL_GAP - ax)
+            right[k] = min(half, ax + aw - (x + sides[a:b, 1].max() * scale) - LABEL_GAP)
+    return tops, left, right
 
 
-def _enough(widths_desc: list[float], slots: list[Slot]) -> bool:
-    rooms = sorted((s.room for s in slots), reverse=True)
-    return len(rooms) >= len(widths_desc) and all(r >= w for r, w in zip(rooms, widths_desc))
+def _steps(items: list[Item], h: float, pitch: float) -> list[int]:
+    """Cách chú thích liền trước ít nhất mấy bước dò; đổi khu thì cách xa hơn."""
+    return [0] + [math.ceil((pitch + (AREA_GAP * h if a.area != b.area else 0)) / (h / STEP) - 1e-6)
+                  for a, b in zip(items, items[1:])]
 
 
-def fit_picture(sides, width: float, area, widths: list[float], h: float, least: float = 0.4):
-    """Hình to nhất trong vùng (x, y, rộng, cao) mà mọi nhãn (rộng widths, cao h) vẫn có chỗ quanh hình:
-    (tỉ lệ, x, y, các chỗ đặt nhãn); không được thì None. sides, width: từ `profile`."""
+def _stack(items: list[Item], room: np.ndarray, steps: list[int]) -> bool:
+    """Các chú thích xếp từ trên xuống đúng thứ tự có vừa cột này không."""
+    k = 0
+    for it, step in zip(items, steps):
+        k += step
+        while k < len(room) and room[k] < it.width + ELBOW:
+            k += 1
+        if k >= len(room):
+            return False
+    return True
+
+
+def fit_picture(sides, width: float, area, items: list[Item], h: float, least: float = 0.4,
+                most: float = 1.0) -> Fit | None:
+    """Hình to nhất trong vùng (x, y, rộng, cao) mà mọi chú thích (cao h) vẫn xếp được quanh hình, đúng thứ tự đã cho:
+    khu gia công ở lề trái, các khu khác ở lề phải. Khu gia công dài quá làm hình nhỏ đi nhiều thì phần cuối của nó nối
+    sang đầu lề phải. sides, width: từ `profile`. most: hình không lớn hơn chừng này so với cỡ to nhất. Không được thì None."""
     ax, ay, aw, ah = area
-    want = sorted((w + ELBOW for w in widths), reverse=True)
-    full = min(aw / width, ah / len(sides))
-    s = full
-    while s >= full * least:
-        spare = ah - len(sides) * s
-        for t in (0.5, 0.3, 0.7, 0.1, 0.9, 0.0, 1.0):
-            x, y = ax + (aw - width * s) / 2, ay + spare * t
-            for pitch in (1.5, 1.25, 1.0):              # còn chỗ thì giãn nhãn ra cho dễ đọc
-                slots = _slots(sides, area, s, x, y, h, h * pitch)
-                if _enough(want, slots):
-                    return s, x, y, slots
-        s *= 0.97
-    return None
+    full = min(aw / width, ah / len(sides)) * most
+
+    def place(s, split, pitch):
+        x, spare = ax + (aw - width * s) / 2, ah - len(sides) * s
+        for t in (0.5, 0.25, 0.75, 0.0, 1.0):
+            y = ay + spare * t
+            _, left, right = _rooms(sides, area, s, x, y, h)
+            if _stack(items[:split], left, _steps(items[:split], h, pitch)) and _stack(items[split:], right, _steps(items[split:], h, pitch)):
+                return Fit(s, x, y, split, pitch)
+        return None
+
+    def biggest(split):
+        best = place(full, split, h)
+        if best is not None:
+            return best
+        low, high = full * least, full
+        best = place(low, split, h)
+        for _ in range(7 if best is not None else 0):
+            mid = (low + high) / 2
+            hit = place(mid, split, h)
+            low, high, best = (mid, high, hit) if hit is not None else (low, mid, best)
+        return best
+
+    first = sum(it.area == 0 for it in items)
+    out = biggest(first)
+    even = (len(items) + 1) // 2
+    if even < first and (out is None or out.scale < 0.97 * full):
+        other = biggest(even)
+        if other is not None and (out is None or other.scale > 1.1 * out.scale):
+            out = other
+    if out is None:
+        return None
+    return next((f for k in (1.4, 1.2) if (f := place(out.scale, out.split, h * k)) is not None), out)      # còn chỗ thì giãn ra
 
 
 def _cross(a, b, c, d) -> bool:
@@ -281,86 +341,109 @@ def _cross(a, b, c, d) -> bool:
     return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
 
 
-def place_labels(anchors, widths, slots: list[Slot], area, h: float, line: float) -> list[int]:
-    """Chọn chỗ cho từng nhãn: đường dẫn ngắn, không cắt nhau, không chạy qua chữ của nhãn khác.
-    line: đường dẫn nằm dưới mép trên của nhãn bao nhiêu. Gọi sau khi fit_picture báo đủ chỗ."""
+def place_labels(tips, items: list[Item], fit: Fit, sides, area, h: float, line: float) -> tuple[list[Spot], list[tuple], float]:
+    """(chỗ từng chú thích, đầu mũi tên đã chọn, điểm trừ vì đường dẫn đè chữ / cắt nhau). Thứ tự trên xuống trong mỗi lề giữ nguyên; trong khuôn đó chọn độ cao và
+    đầu mũi tên cho đường dẫn ngắn, ít cắt nhau, không chạy qua chữ.
+    tips: mỗi chú thích 1 danh sách (x, y, phạt) các đầu mũi tên được phép; line: đường dẫn nằm dưới mép trên bao nhiêu."""
     ax, _, aw, _ = area
-    n = len(anchors)
+    tops, *rooms = _rooms(sides, area, fit.scale, fit.x, fit.y, h)
+    n = len(items)
+    col = [0 if i < fit.split else 1 for i in range(n)]
+    steps = _steps(items[:fit.split], h, fit.pitch) + _steps(items[fit.split:], h, fit.pitch)
+    steps = steps[:n] if fit.split else [0, *steps[1:]][-n:]
+    ok = [rooms[c] >= it.width + ELBOW for c, it in zip(col, items)]
+    at = [0] * n
+    tip = [t[0] for t in tips]
+    # kéo ngang tới hết chữ dài nhất của cột rồi mới bẻ: đường dẫn không chạy qua chữ của chú thích trên / dưới. Đầu mũi tên
+    # nằm gần lề quá thì chỉ kéo hết chữ của chính nó
+    widest = [max((it.width for it, c in zip(items, col) if c == side), default=0.0) for side in (0, 1)]
+    full = [True] * n
 
-    def lead(i, s):
-        """(đầu gấp khúc, khung chữ) của nhãn i đặt ở chỗ s."""
-        w, slot = widths[i], slots[s]
-        if slot.left:
-            return (ax + w + ELBOW, slot.top + line), (ax, slot.top, ax + w, slot.top + h)
-        return (ax + aw - w - ELBOW, slot.top + line), (ax + aw - w, slot.top, ax + aw, slot.top + h)
+    def lead(i, k):
+        """(đầu gấp khúc, khung chữ)."""
+        w, top = items[i].width, tops[k]
+        out = (widest[col[i]] if full[i] else w) + ELBOW
+        if col[i] == 0:
+            return (ax + out, top + line), (ax, top, ax + w, top + h)
+        return (ax + aw - out, top + line), (ax + aw - w, top, ax + aw, top + h)
 
-    memo: dict[tuple, tuple] = {}
+    def back(i, p) -> float:
+        """Phạt đường dẫn quay ngược ra lề."""
+        x = lead(i, at[i])[0][0]
+        return 3 * max(0.0, (x - p[0]) if col[i] == 0 else (p[0] - x))
 
-    def at(i, s):
-        if (i, s) not in memo:
-            memo[i, s] = lead(i, s)
-        return memo[i, s]
+    def length(i, k, p):
+        e = lead(i, k)[0]
+        return math.hypot(e[0] - p[0], e[1] - p[1]) + p[2]
 
-    def length(i, s):
-        e = at(i, s)[0]
-        return math.hypot(e[0] - anchors[i][0], e[1] - anchors[i][1])
+    def order_column(ids):
+        """Độ cao cả cột cho tổng đường dẫn ngắn nhất, đúng thứ tự (quy hoạch động)."""
+        best, came = None, []
+        for i in ids:
+            own = np.array([length(i, k, tip[i]) if ok[i][k] else math.inf for k in range(len(tops))])
+            if best is not None:
+                low, where = np.minimum.accumulate(best), np.zeros(len(best), int)
+                for k in range(1, len(best)):
+                    where[k] = k if best[k] < low[k - 1] else where[k - 1]
+                prev = np.full(len(tops), math.inf)
+                src = np.zeros(len(tops), int)
+                prev[steps[i]:], src[steps[i]:] = low[:len(tops) - steps[i]], where[:len(tops) - steps[i]]
+                own = own + prev
+                came.append(src)
+            best = own
+        k = int(np.argmin(best))
+        for i, src in zip(reversed(ids), [*reversed(came), None]):
+            at[i] = k
+            if src is not None:
+                k = int(src[k])
 
-    def through(i, s, box) -> bool:
-        """Đường dẫn của nhãn i chạy qua khung chữ."""
-        e, (x0, y0, x1, y1) = at(i, s)[0], box
-        return _cross(e, anchors[i], (x0, y0), (x1, y1)) or _cross(e, anchors[i], (x0, y1), (x1, y0))
+    def through(i, k, p, box) -> bool:
+        e, (x0, y0, x1, y1) = lead(i, k)[0], box
+        return _cross(e, p, (x0, y0), (x1, y1)) or _cross(e, p, (x0, y1), (x1, y0))
 
-    def clash(i, s, j, t) -> int:
-        (e, box), (f, other) = at(i, s), at(j, t)
-        return _cross(e, anchors[i], f, anchors[j]) + through(i, s, other) + through(j, t, box)
-
-    order = [-1] * n
-    free = set(range(len(slots)))
-    for i in sorted(range(n), key=lambda i: -widths[i]):            # nhãn rộng chọn trước: luôn đủ chỗ cho mọi nhãn
-        s = min((s for s in free if slots[s].room >= widths[i] + ELBOW), key=lambda s: (length(i, s), s))
-        order[i] = s
-        free.discard(s)
-
-    def cost(i, s, skip=()):
-        return length(i, s) + 800 * through(i, s, at(i, s)[1]) + 800 * sum(clash(i, s, j, order[j]) for j in range(n) if j != i and j not in skip)
-
-    def push(i) -> bool:
-        """Nhãn i còn vướng: giành chỗ của nhãn j, đẩy j sang 1 chỗ trống, nếu tính chung tốt hơn."""
+    def cost(i, k, p) -> float:
+        e, box = lead(i, k)
+        hits = COVER * through(i, k, p, box)
+        near = 0.0
         for j in range(n):
-            a, b = order[i], order[j]
-            if j == i or slots[b].room < widths[i] + ELBOW:
+            if j == i:
                 continue
-            old = cost(i, a, (j,)) + cost(j, b, (i,)) + 800 * clash(i, a, j, b)
-            part = cost(i, b, (j,))
-            for s in free:
-                if (slots[s].room >= widths[j] + ELBOW and part + length(j, s) < old
-                        and part + cost(j, s, (i,)) + 800 * clash(i, b, j, s) < old - 1e-6):
-                    order[i], order[j] = b, s
-                    free.discard(s)
-                    free.add(a)
-                    return True
-        return False
+            f, other = lead(j, at[j])
+            hits += CROSS * _cross(e, p, f, tip[j]) + COVER * (through(i, k, p, other) + through(j, at[j], tip[j], box))
+            near += max(0.0, 60 - math.hypot(p[0] - tip[j][0], p[1] - tip[j][1])) * 3      # đầu mũi tên không chụm vào nhau
+        return length(i, k, p) + hits + near + back(i, p)
 
-    for _ in range(40):
+    columns = [[i for i in range(n) if col[i] == c] for c in (0, 1)]
+    for ids in columns:
+        if ids:
+            order_column(ids)
+    for i in range(n):                                   # lần đầu: chọn đầu mũi tên hợp với chỗ vừa đặt
+        tip[i] = min(tips[i], key=lambda p: length(i, at[i], p))
+    for ids in columns:
+        if ids:
+            order_column(ids)
+    for _ in range(12):
         moved = False
-        for i in range(n):
-            now = cost(i, order[i])
-            tries = [(cost(i, s), s) for s in free if slots[s].room >= widths[i] + ELBOW]
-            best = min(tries, default=(math.inf, -1))
-            if best[0] < now - 1e-6:
-                free.add(order[i])
-                free.discard(best[1])
-                order[i] = best[1]
-                moved = True
-            for j in range(i + 1, n):
-                a, b = order[i], order[j]
-                if slots[b].room < widths[i] + ELBOW or slots[a].room < widths[j] + ELBOW:
-                    continue
-                old = cost(i, a, (j,)) + cost(j, b, (i,)) + 800 * clash(i, a, j, b)
-                new = cost(i, b, (j,)) + cost(j, a, (i,)) + 800 * clash(i, b, j, a)
-                if new < old - 1e-6:
-                    order[i], order[j] = b, a
-                    moved = True
-        if not moved and not any(push(i) for i in range(n) if cost(i, order[i]) - length(i, order[i]) > 1):
+        for ids in columns:
+            for m, i in enumerate(ids):
+                low = at[ids[m - 1]] + steps[i] if m else 0
+                high = at[ids[m + 1]] - steps[ids[m + 1]] if m + 1 < len(ids) else len(tops) - 1
+                now = cost(i, at[i], tip[i])
+                full[i] = not full[i]
+                c = cost(i, at[i], tip[i])
+                if c < now - 1e-6:
+                    now, moved = c, True
+                else:
+                    full[i] = not full[i]
+                c, p = min(((cost(i, at[i], p), p) for p in tips[i]), key=lambda v: v[0])
+                if c < now - 1e-6:
+                    tip[i], now, moved = p, c, True
+                c, k = min(((cost(i, k, tip[i]), k) for k in range(low, high + 1) if ok[i][k]), default=(math.inf, 0))
+                if c < now - 1e-6:
+                    at[i], moved = k, True
+        if not moved:
             break
-    return order
+    where = [lead(i, at[i]) for i in range(n)]
+    messy = sum(COVER * through(i, at[i], tip[i], where[j][1]) for i in range(n) for j in range(n))
+    messy += sum(CROSS * _cross(where[i][0], tip[i], where[j][0], tip[j]) for i in range(n) for j in range(i))
+    return [Spot(col[i] == 0, float(tops[at[i]]), float(lead(i, at[i])[0][0])) for i in range(n)], [(p[0], p[1]) for p in tip], messy

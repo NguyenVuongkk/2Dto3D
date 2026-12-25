@@ -175,7 +175,7 @@ class Assembly:
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
-    pdf_view: tuple[float, float] | None = None               # góc nhìn hình trong PDF (xoay, nghiêng – độ), None = tự chọn
+    pdf_view: tuple | None = None     # góc nhìn hình trong PDF (xoay, nhìn từ trên xuống[, nghiêng hình] – độ), None = tự chọn
     tiers: list[Tier] = field(default_factory=lambda: [Tier()])    # bộ chính rồi tới các bộ phụ (core/groups.py)
     # nhiều hạng mục lắp vào nhau (core/asm_items.py)
     overview: tuple = ()                                      # bộ tổng thể: tên các hạng mục; chỉ để xem, không có BOM
@@ -266,16 +266,21 @@ def _transform_key(ins):
             tuple(round(v, 6) for v in d.get("extrusion", (0, 0, 1))))
 
 
-_FASTENER = re.compile(r"(^|-)(oc|vit|vt|vb|do|nut|screw|bolt|spring|loxo|daioc)(-|$)|lo-xo|dai-oc")
+_FASTENER = re.compile(r"(^|-)(oc|vit|vt|vb|do|nut|screw|bolt|spring|loxo|daioc)(-|$)|lo-xo|dai-oc|chot-ep|chotep")
+
+
+def is_fastener(block: str) -> bool:
+    """Linh kiện tiêu chuẩn là ốc / vít / đai ốc / lò xo / bộ chốt ép."""
+    tokens = re.split(r"[-_ ]+", normalize(strip_standard(block)).lower())
+    return is_standard(block) and bool(_FASTENER.search("-".join(tokens)))
 
 
 def default_material(block: str) -> str:
-    """Vật liệu mặc định của linh kiện: tiêu chuẩn (lktc_) là Nhựa, riêng ốc / vít / đai ốc / lò xo là SUS304;
+    """Vật liệu mặc định của linh kiện: tiêu chuẩn (lktc_) là Nhựa, riêng ốc / vít / đai ốc / lò xo / bộ chốt ép là SUS304;
     linh kiện gia công dùng vật liệu mặc định chung. Tên không có trong danh sách thì rơi về mặc định chung."""
     if not is_standard(block):
         return default_name()
-    tokens = re.split(r"[-_ ]+", normalize(strip_standard(block)).lower())
-    want = "SUS304" if _FASTENER.search("-".join(tokens)) else PLASTIC
+    want = "SUS304" if is_fastener(block) else PLASTIC
     return want if want in DENSITY_MAP else default_name()
 
 
@@ -494,14 +499,14 @@ def _check_cad_material(asm: Assembly, add, asm_doc=None):
 
 def apply_cad_materials(asm: Assembly):
     """Vật liệu mặc định lấy từ CAD (thuộc tính 'Vật-liệu' của block); linh kiện mã KTD hoặc khối STEP chưa ghi thì
-    để trống, block khác (tiêu chuẩn lktc_…) chưa ghi giữ vật liệu mặc định theo loại. Người dùng chọn khác trên bảng
+    để trống (trừ ốc, đai ốc, bộ chốt ép: SUS304), block khác (tiêu chuẩn lktc_…) chưa ghi giữ vật liệu mặc định theo loại. Người dùng chọn khác trên bảng
     thì load_positions ghi đè (chỉ khi chữ trong CAD chưa đổi kể từ lúc chọn).
     Tên chưa có trong danh sách vẫn ghi nguyên lên BOM, khối lượng tính tạm và báo cảnh báo."""
     from .drawing_sheet import part_code
     unknown: dict[str, list[str]] = {}
     for p in asm.parts:
         if not p.mat_cad:
-            if p.model is None or part_code(p.block):
+            if (p.model is None and not is_fastener(p.block)) or part_code(p.block):
                 p.material = ""          # KTD (đã báo) / khối STEP chưa ghi: BOM để trống, không tự gán mặc định
             continue
         name = match_material(p.mat_cad)
@@ -917,10 +922,10 @@ def load_positions(asm: Assembly):
         for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
         if "_pdf_view" in data:
-            turn, tilt = (float(v) for v in data["_pdf_view"])
-            if not np.isfinite([turn, tilt]).all():
+            view = tuple(float(v) for v in data["_pdf_view"])
+            if len(view) not in (2, 3) or not np.isfinite(view).all():
                 raise ValueError("_pdf_view")
-            asm.pdf_view = turn, tilt
+            asm.pdf_view = view
         moved = data.get("_tiers", {})
         for key, t in _tier_keys(asm):
             if key in moved:

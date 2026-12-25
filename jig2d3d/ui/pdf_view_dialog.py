@@ -65,8 +65,9 @@ class PdfViewDialog(QtWidgets.QDialog):
         self.auto = QtWidgets.QCheckBox(tr("Tự chọn góc cho hình to nhất"))
         self.auto.setChecked(view is None)
         side.addWidget(self.auto)
-        self.turn, self.tilt = _Angle(-180, 180), _Angle(-90, 90)
-        for text, w in (("Xoay bộ jig (0° = nhìn mặt trước):", self.turn), ("Nhìn từ trên xuống (90° = nhìn thẳng đứng):", self.tilt)):
+        self.turn, self.tilt, self.roll = _Angle(-180, 180), _Angle(-90, 90), _Angle(-180, 180)
+        for text, w in (("Xoay bộ jig (0° = nhìn mặt trước):", self.turn), ("Nhìn từ trên xuống (90° = nhìn thẳng đứng):", self.tilt),
+                        ("Nghiêng hình (180° = lật ngược trên dưới):", self.roll)):
             side.addWidget(QtWidgets.QLabel(tr(text)))
             side.addWidget(w)
             w.changed.connect(self._angle_changed)
@@ -100,12 +101,14 @@ class PdfViewDialog(QtWidgets.QDialog):
         self._wait.start()
 
     def _show_angles(self):
-        turn, tilt = self.view if self.view is not None else self.drawing.auto_view()
+        turn, tilt, roll = (*(self.view if self.view is not None else self.drawing.auto_view()), 0.0)[:3]
         self.turn.show_value(turn)
         self.tilt.show_value(tilt)
+        self.roll.show_value(roll)
 
     def _angle_changed(self):
-        self.set_view((float(self.turn.value()), float(self.tilt.value())))
+        roll = float(self.roll.value())
+        self.set_view((float(self.turn.value()), float(self.tilt.value()), *([roll] if roll else [])))
 
     def set_view(self, view):
         self.view = view

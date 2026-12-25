@@ -1126,8 +1126,8 @@ class AssemblyView(QtWidgets.QWidget):
         ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, pdf_style.open_after(),
                        current=self.view_angle())
 
-    def view_angle(self) -> tuple[float, float]:
-        """Góc đang xem trên khung 3D (xoay, nghiêng – độ)."""
+    def view_angle(self) -> tuple[float, float, float]:
+        """Góc đang xem trên khung 3D (xoay, nhìn từ trên xuống, nghiêng hình – độ)."""
         c = self.plotter.renderer.GetActiveCamera()
         return view_of(np.subtract(c.GetPosition(), c.GetFocalPoint()), c.GetViewUp())
 

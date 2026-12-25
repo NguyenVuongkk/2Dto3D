@@ -155,9 +155,9 @@ def test_standard_parts_default_material():
     from jig2d3d.core.assembly import default_material
     from jig2d3d.core.materials import default_name
     for name in ("lktc_daioc-M4_Z14", "lktc_oc-daubang-M4x20_Duoi2_15", "lktc_VT_M3x8_TOP_H9.65", "lktc_loxo_D5_Z3",
-                 "lktc_lo-xo-nen", "lktc_DO_M3_TOP_H2.4"):
+                 "lktc_lo-xo-nen", "lktc_DO_M3_TOP_H2.4", "lktc_bo-chot-ep_Z25", "lktc_VB_M4x20_TOP_H20_Z0"):
         assert default_material(name) == "SUS304", name
-    for name in ("lktc_chankep29_Z13", "lktc_KEP2_ngan_TOP_H15", "lktc_dechotdanhuong_Z14.85", "lktc_MAG_5x2"):
+    for name in ("lktc_chankep29_Z13", "lktc_KEP2_ngan_TOP_H15", "lktc_dechotdanhuong_Z14.85", "lktc_MAG_5x2", "lktc_chotdanhuong-phi7_Z-8"):
         assert default_material(name) == "Nhựa", name
     assert default_material("KTD002122-01_Z10") == default_name()
 
@@ -205,3 +205,17 @@ def test_excel_lists_only_machined_parts(tmp_path):
     assert rows[0] == ("Mã linh kiện", "Vật liệu", "Số lượng")
     assert [(r[0], r[2]) for r in rows[1:]] == [("KTD1-01", 10), ("KTD1-02", 20)]     # không có lktc_
     assert all(r[1] for r in rows[1:])
+
+
+def test_step_fasteners_default_to_sus304(tmp_path):
+    """Block 3D chưa ghi vật liệu: ốc, đai ốc, bộ chốt ép mặc định SUS304; block 3D khác vẫn để trống; vẫn đổi được."""
+    from types import SimpleNamespace
+
+    from jig2d3d.core.assembly import Assembly, apply_cad_materials, default_material
+    names = ("lktc_VB_M4x12_TOP_H12_Z0", "lktc_DO_M4_LATNGUOC_TOP_H5_Z-13", "lktc_bo-chot-ep_Z25", "lktc_kep29_Z-9", "banmach_Z3")
+    parts = [SimpleNamespace(block=n, model=None, mat_cad="", material=default_material(n)) for n in names]
+    apply_cad_materials(Assembly(parts=parts))
+    assert [p.material for p in parts] == ["SUS304"] * 3 + ["", ""]
+    parts[0].mat_cad = "Nhôm"
+    apply_cad_materials(Assembly(parts=parts))
+    assert parts[0].material == "Nhôm"
