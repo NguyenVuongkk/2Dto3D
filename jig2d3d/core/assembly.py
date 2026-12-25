@@ -127,6 +127,7 @@ class AsmPart:
     mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py)
     mat_default: str = ""                # vật liệu mặc định (theo CAD / loại linh kiện); chọn khác thì lưu ghi đè
     tier: int = 0                        # thứ tự bộ trong Assembly.tiers: 0 = bộ chính, còn lại là bộ phụ
+    big: tuple = ()                      # (tên, mã) các block to chứa nó, từ ngoài vào -> cụm con trong STEP lắp ráp
 
     @property
     def mass_g(self) -> float:
@@ -286,12 +287,13 @@ def build_assembly(base: JigModel) -> Assembly:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
     qrs: list[str] = []                     # nội dung QR khác nhau của các block trong khung (thường chỉ 1)
     # QR thường ghi ở block cụm ngoài cùng (đuôi -BANVELAP), nên xem cả block ngoài trước khi mở cụm
-    for ins in [*base.asm_inserts, *(i for i, _h, _t in inserts)]:
+    for ins in [*base.asm_inserts, *(i for i, *_ in inserts)]:
         q = qr_attr(base.doc, ins)
         if q and q not in qrs:
             qrs.append(q)
     asm.qr = " | ".join(qrs)
-    for ins, handle, tier in inserts:
+    big = _big_blocks([inside for *_, inside in inserts])
+    for (ins, handle, tier, _inside), inside in zip(inserts, big):
         name = ins.dxf.name
         bn = parse_block_name(name)
         unnamed = bn is None
@@ -301,7 +303,7 @@ def build_assembly(base: JigModel) -> Assembly:
             bn = BlockName(strip_standard(name), "LAP", 0, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
-            linked.handle, linked.tier = handle, tier
+            linked.handle, linked.tier, linked.big = handle, tier, inside
             linked.mat_cad = material_attr(base.doc, ins)
             if unnamed:
                 _sit_on_base(linked)
@@ -328,7 +330,7 @@ def build_assembly(base: JigModel) -> Assembly:
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
         asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
-                                 handle=handle, mat_cad=material_attr(base.doc, ins), tier=tier))
+                                 handle=handle, mat_cad=material_attr(base.doc, ins), tier=tier, big=inside))
         if unnamed:
             _sit_on_base(asm.parts[-1])
 
@@ -349,6 +351,15 @@ def build_assembly(base: JigModel) -> Assembly:
     read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
+
+
+def _big_blocks(paths: list[tuple]) -> list[tuple]:
+    """Từ các block cụm chứa mỗi linh kiện -> các block to thành cụm con trong STEP: cụm ngoài cùng và các bộ phụ nằm
+    trong nó. Cụm nhỏ hơn không tách riêng; cụm bao trùm cả khung thì bỏ (chính là bộ lắp ráp)."""
+    skip = 0
+    while paths and all(len(p) > skip and p[skip] == paths[0][skip] for p in paths):
+        skip += 1
+    return [tuple(g[:2] for k, g in enumerate(p[skip:]) if not k or g[2]) for p in paths]
 
 
 def _pick_main(asm: Assembly, add):
@@ -938,9 +949,51 @@ def _sort_issues(asm: Assembly):
 
 
 # ------------------------------------------------------------------------------ STEP
+def _step_tree(parts: list, refs: list[int], first: int, name: str) -> tuple[list, list]:
+    """Cây lắp ráp để ghi STEP: (cụm con [(tên, [(số, vị trí)])], [(số, vị trí)] của bộ ngoài cùng).
+
+    refs: số của khối 3D ứng với mỗi linh kiện; cụm con thứ k mang số `first` + k, cụm con luôn đứng trước cụm chứa nó.
+    Gốc của cụm con là góc tấm BASE của nó. Block to chèn nhiều lần giống hệt nhau thì dùng chung 1 cụm con."""
+    subs, known, used = [], {}, {name.casefold()}
+
+    def level(items, depth, origin):
+        out, groups = [], {}
+        for p, ref in items:
+            if len(p.big) > depth:
+                if p.big[depth] not in groups:
+                    groups[p.big[depth]] = []
+                    out.append(p.big[depth])
+                groups[p.big[depth]].append((p, ref))
+            else:
+                out.append((ref, np.array([p.x0, p.y0, p.z0]) - origin))
+        for k, g in enumerate(out):
+            if not isinstance(g[0], str):          # linh kiện rời, đã xong
+                continue
+            inside = groups[g]
+            own = [p for p, _ in inside if len(p.big) == depth + 1] or [p for p, _ in inside]
+            base = next((p for p in own if p.bn.pos == "BASE"), own[0])
+            corner = np.array([base.x0, base.y0, base.z0])
+            content = level(inside, depth + 1, corner)
+            key = (g[0], tuple((r, *(round(float(v), 4) + 0.0 for v in at)) for r, at in content))
+            if key not in known:
+                title, n = g[0], 1
+                while title.casefold() in used:          # 2 cụm khác nhau trùng tên: SolidWorks lưu mỗi cụm 1 file
+                    n += 1
+                    title = f"{g[0]}_{n}"
+                used.add(title.casefold())
+                known[key] = first + len(subs)
+                subs.append((title, content))
+            out[k] = (known[key], corner - origin)
+        return out
+
+    top = level(list(zip(parts, refs)), 0, np.zeros(3))
+    return subs, top
+
+
 def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: dict | None = None,
                        notes: list | None = None):
     """STEP lắp ráp: mỗi linh kiện là 1 chi tiết riêng, có tên, đặt đúng vị trí (dùng instancing cho chi tiết trùng).
+    Mỗi block to trong khung là 1 cụm lắp ráp con (`AsmPart.big`).
     Trả về thể tích (mm³). shapes: {id(model): khối đã dựng} từ lượt xuất từng linh kiện (batch.export_asm_part).
     notes: nhận thêm (tên, ghi chú) của các khối dựng ở đây."""
     from .step import _fn, build_step_shape, save_step, shape_volume
@@ -961,7 +1014,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
     # có linh kiện dạng lưới -> ghi thẳng file (giữ mặt trụ / côn); linh kiện đã là khối OpenCascade được chép vào
     cache: dict[int, object] = {k: s for k, s in (shapes or {}).items() if k not in meshes}
     if meshes:
-        protos, keys, instances, vols = [], {}, [], []
+        protos, keys, refs, vols = [], {}, [], []
         for p in asm.parts:
             src = p.shape if p.shape is not None else p.model
             key = (id(src), p.name, part_rgb(p.color))
@@ -977,10 +1030,11 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
                     protos.append((None, shape, p.name, part_rgb(p.color)))
                     # khối từ file STEP (vd bảng mạch hàng trăm khối): tính theo lưới, nhanh gấp hàng chục lần
                     vols.append(mesh_volume(p.verts, p.tris) if p.shape is not None else shape_volume(shape))
-            instances.append((keys[key], (p.x0, p.y0, p.z0)))
+            refs.append(keys[key])
         try:
-            if save_step_assembly(path, protos, instances, name):
-                return sum(vols[i] for i, _ in instances)
+            subs, instances = _step_tree(asm.parts, refs, len(protos), name)
+            if save_step_assembly(path, protos, instances, name, subs):
+                return sum(vols[i] for i in refs)
         except Exception:
             logging.getLogger("jig2d3d").exception("Ghi thẳng STEP lắp ráp lỗi, chuyển sang OpenCascade.")
 
@@ -1005,7 +1059,9 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
     for sh, (x0, y0, z0), *_ in items:
         bb.Add(comp, _shifted(sh, x0, y0, z0))
     try:
-        _write_named(path, items, name, _fn)
+        same: dict[tuple, int] = {}
+        refs = [same.setdefault((id(sh), nm, rgb), k) for k, (sh, _, nm, rgb) in enumerate(items)]
+        _write_named(path, items, name, _fn, _step_tree(asm.parts, refs, len(items), name))
     except Exception:
         import traceback
         traceback.print_exc()
@@ -1013,7 +1069,8 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
     return vol
 
 
-def _write_named(path, items, name, _fn):
+def _write_named(path, items, name, _fn, tree=None):
+    """items: [(khối, vị trí, tên, màu)]; tree: kết quả `_step_tree` (số của khối = thứ tự trong items), None = không có cụm con."""
     from OCP.gp import gp_Trsf, gp_Vec
     from OCP.Interface import Interface_Static
     from OCP.TCollection import TCollection_ExtendedString
@@ -1035,7 +1092,8 @@ def _write_named(path, items, name, _fn):
     _fn(TDataStd_Name, "Set")(top, names(name))
     # linh kiện cùng khối + cùng tên dùng chung 1 PRODUCT với nhiều TopLoc_Location (nhỏ file, đúng BOM trong CAD)
     protos: dict[tuple, object] = {}
-    for sh, (x0, y0, z0), nm, rgb in items:
+    labels = []
+    for sh, _at, nm, rgb in items:
         pkey = (id(sh), nm, rgb)
         lab = protos.get(pkey)
         if lab is None:
@@ -1044,8 +1102,20 @@ def _write_named(path, items, name, _fn):
             if rgb:
                 colors.SetColor(lab, quantity_color(rgb), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
             protos[pkey] = lab
-        tr = gp_Trsf()
-        tr.SetTranslation(gp_Vec(float(x0), float(y0), float(z0)))
-        st.AddComponent(top, lab, TopLoc_Location(tr))
+        labels.append(lab)
+
+    def fill(owner, children):
+        for ref, at in children:
+            tr = gp_Trsf()
+            tr.SetTranslation(gp_Vec(*(float(v) for v in at)))
+            st.AddComponent(owner, labels[ref], TopLoc_Location(tr))
+
+    subs, instances = tree or ((), [(k, at) for k, (_, at, *_) in enumerate(items)])
+    for title, children in subs:
+        lab = st.NewShape()
+        _fn(TDataStd_Name, "Set")(lab, names(title))
+        fill(lab, children)
+        labels.append(lab)
+    fill(top, instances)
     st.UpdateAssemblies()
     names.write(doc, path)

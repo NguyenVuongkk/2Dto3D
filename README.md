@@ -217,6 +217,7 @@ Hai bộ có 2 tấm `BASE` khác nhau lắp chung: gom **mỗi bộ thành 1 bl
 - Trong mỗi bộ, chiều cao linh kiện vẫn đo theo tấm `BASE` của chính nó: đổi chiều cao cả bộ phụ chỉ cần sửa tên block to.
 - Ghép được nhiều bộ phụ; bộ phụ nằm lồng trong block của bộ phụ khác thì đo theo BASE của bộ chứa nó.
 - Mọi linh kiện của các bộ nằm chung trong 1 bộ lắp ráp: 3D, BOM, PDF, STEP, kiểm chạm nhau, kiểm lỗ lệch tâm. Khi tách (nổ), bộ phụ cao hơn đi lên phía ngoài bộ chính, thấp hơn thì đi xuống.
+- **File STEP** mở bằng SolidWorks: mỗi block to là 1 **cụm lắp ráp con** (subassembly) mang tên block to, bên trong là từng linh kiện của nó. Block to chèn nhiều lần giống nhau thì dùng chung 1 cụm con. Linh kiện để rời trong khung nằm thẳng ở bộ ngoài cùng; block cụm nhỏ nằm trong block to không tách thành cụm riêng. Khung chỉ có 1 block to thì block đó chính là bộ lắp ráp, không thêm tầng.
 - Tên block to nào cũng ghi chiều cao thì bộ ghi `_Z0` là bộ chính; không có `_Z0` thì báo *lỗi*.
 - Có hình chiếu đứng `HC_…` thì hình chiếu vẫn thắng, mọi block đo theo BASE của bộ chính.
 

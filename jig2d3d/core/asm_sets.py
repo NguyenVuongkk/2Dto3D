@@ -66,7 +66,7 @@ def _parts_of(base: JigModel, inserts: list) -> tuple[set, set]:
     from .assembly import parse_block_name
     from .groups import expand
     items, _, _ = expand(base.doc, inserts, parse_block_name)
-    return {h.upper() for _, h, _ in items}, {i.dxf.name.lower() for i, _, _ in items}
+    return {h.upper() for _, h, *_ in items}, {i.dxf.name.lower() for i, *_ in items}
 
 
 def use_set(base: JigModel, sets: list[AsmSet], index: int) -> JigModel:

@@ -515,7 +515,8 @@ class _StepFile:
         pd = refs(pds)[0]
         prod = one("PRODUCT")
         t = _text(name)
-        ents[prod] = re.sub(r"^PRODUCT\('.*?','.*?'", lambda _: f"PRODUCT('{t}','{t}'", ents[prod])
+        # OpenCascade có khi ngắt dòng giữa 2 tên (còn lại dấu cách): bắt đúng 2 chuỗi đầu, đừng nuốt sang ô mô tả
+        ents[prod] = re.sub(r"^PRODUCT\(\s*'(?:[^']|'')*'\s*,\s*'(?:[^']|'')*'", lambda _: f"PRODUCT('{t}','{t}'", ents[prod])
         ents[rep] = ents[rep].replace("',(#", f"',(#{origin},#", 1)
         for i in sorted(ents):
             self.lines.append(f"#{i}={ents[i]};")
@@ -562,11 +563,12 @@ def save_step_mesh(path: str, verts: np.ndarray, tris: np.ndarray, name: str = "
     return len(body.faces)
 
 
-def save_step_assembly(path: str, parts, instances, name: str) -> bool:
+def save_step_assembly(path: str, parts, instances, name: str, subs=()) -> bool:
     """STEP lắp ráp ghi thẳng.
 
     parts: [(verts, tris, tên, rgb|None[, tâm cung để dựng mặt cong])] – mỗi phần tử là 1 chi tiết; chi tiết đã là
     khối OpenCascade thì (None, shape, tên, rgb). instances: [(chỉ số chi tiết, (x, y, z))].
+    subs: cụm lắp ráp con [(tên, instances)], cụm thứ k mang chỉ số len(parts) + k và đứng trước cụm chứa nó.
     Trả False (không ghi gì) nếu có lưới không ghi được thành khối đặc – khi đó đi đường OpenCascade."""
     cache: dict[int, list | None] = {}
     built: dict[int, list] = {}
@@ -594,13 +596,19 @@ def save_step_assembly(path: str, parts, instances, name: str) -> bool:
         p = ent(f"CARTESIAN_POINT('',({x:.6f},{y:.6f},{z:.6f}))")
         return ent(f"AXIS2_PLACEMENT_3D('',#{p},#{dz},#{dx})")
 
-    top_prod, top_pd, top_pds = f.product(name)
     origin = axis(0.0, 0.0, 0.0)
-    places = [axis(*(float(v) for v in xyz)) for _, xyz in instances]
-    top_rep = ent("SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *places]) + f"),#{f.gctx})")
-    ent(f"SHAPE_DEFINITION_REPRESENTATION(#{top_pds},#{top_rep})")
 
-    products, styled, made = [top_prod], [], []
+    def group(title, children):
+        """PRODUCT của 1 bộ lắp ráp: (PRODUCT_DEFINITION, biểu diễn, chỗ đặt từng con)."""
+        prod, pd, pds = f.product(title)
+        products.append(prod)
+        places = [axis(*(float(v) for v in xyz)) for _, xyz in children]
+        rep = ent("SHAPE_REPRESENTATION('',(" + ",".join(f"#{a}" for a in [origin, *places]) + f"),#{f.gctx})")
+        ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})")
+        return pd, rep, places
+
+    products, styled, made = [], [], []
+    top = group(name, instances)
     for (verts, shape, nm, rgb, *rest), bodies in zip(parts, solids):
         if verts is None:
             prod, pd, rep, breps = f.splice(shape, nm, origin)
@@ -623,12 +631,19 @@ def save_step_assembly(path: str, parts, instances, name: str) -> bool:
             psa = ent(f"PRESENTATION_STYLE_ASSIGNMENT((#{ent(f'SURFACE_STYLE_USAGE(.BOTH.,#{side})')}))")
             styled += [ent(f"STYLED_ITEM('color',(#{psa}),#{brep})") for brep in breps]
 
-    for k, ((i, _), place) in enumerate(zip(instances, places), 1):
+    uses = []                                   # (bộ chứa, biểu diễn của nó, chỉ số con, chỗ đặt)
+    for title, children in subs:
+        pd, rep, places = group(title, children)
+        made.append((pd, rep, title))
+        uses += [(pd, rep, i, place) for (i, _), place in zip(children, places)]
+    top_pd, top_rep, places = top
+    uses += [(top_pd, top_rep, i, place) for (i, _), place in zip(instances, places)]
+    for k, (owner_pd, owner_rep, i, place) in enumerate(uses, 1):
         pd, rep, nm = made[i]
         tr = ent(f"ITEM_DEFINED_TRANSFORMATION('','',#{origin},#{place})")
-        rel = ent(f"(REPRESENTATION_RELATIONSHIP('','',#{rep},#{top_rep})"
+        rel = ent(f"(REPRESENTATION_RELATIONSHIP('','',#{rep},#{owner_rep})"
                   f"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{tr})SHAPE_REPRESENTATION_RELATIONSHIP())")
-        use = ent(f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{k}','{_text(nm)}','',#{top_pd},#{pd},$)")
+        use = ent(f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{k}','{_text(nm)}','',#{owner_pd},#{pd},$)")
         pds = ent(f"PRODUCT_DEFINITION_SHAPE('Placement','',#{use})")
         ent(f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rel},#{pds})")
     ent("PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(" + ",".join(f"#{p}" for p in products) + "))")

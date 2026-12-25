@@ -94,32 +94,34 @@ def expand(doc, inserts: list, named) -> tuple[list, list, list]:
     """(block linh kiện, cụm đã mở, các bộ).
 
     named(tên) -> BlockName, hoặc None nếu tên block không ghi vị trí lắp.
-    block linh kiện: [(insert, mã định danh, thứ tự bộ)] – trong cụm thì mã là 'handle cụm.handle con' để 2 lần chèn
+    block linh kiện: [(insert, mã định danh, thứ tự bộ, các block cụm chứa nó từ ngoài vào: (tên, mã, là bộ phụ))] – trong cụm thì mã là 'handle cụm.handle con' để 2 lần chèn
     cùng cụm vẫn phân biệt được. cụm đã mở: [(tên, số linh kiện bên trong)]. các bộ: [Tier], đầu tiên là mọi thứ
     không nằm trong bộ phụ nào.
     """
     parts, groups, tiers = [], [], [Tier()]
 
-    def walk(ins, handle, depth, tier):
+    def walk(ins, handle, depth, tier, inside):
         if not _is_group(doc, ins, named, depth):
-            parts.append((ins, handle, tier))
+            parts.append((ins, handle, tier, inside))
             return
-        if _is_sub_set(doc, ins, named, depth):
+        extra = _is_sub_set(doc, ins, named, depth)
+        inside = (*inside, (ins.dxf.name, handle, extra))
+        if extra:
             tiers.append(Tier(ins.dxf.name, tier, named(ins.dxf.name).gap))
             tier = len(tiers) - 1
         for c in _children(ins):
             if named(c.dxf.name) or _has_plate(doc, c):
-                walk(c, f"{handle}.{_key(c)}", depth + 1, tier)
+                walk(c, f"{handle}.{_key(c)}", depth + 1, tier, inside)
 
     for ins in inserts:
         before = len(parts)
         if not _has_plate(doc, ins) and _only_views(doc, ins.dxf.name):
             continue                     # cụm chỉ gồm block hình chiếu: không phải linh kiện
         if _is_group(doc, ins, named):
-            walk(ins, ins.dxf.handle, 0, 0)
+            walk(ins, ins.dxf.handle, 0, 0, ())
             groups.append((ins.dxf.name, len(parts) - before))
         else:
-            parts.append((ins, ins.dxf.handle, 0))
+            parts.append((ins, ins.dxf.handle, 0, ()))
     return parts, groups, tiers
 
 

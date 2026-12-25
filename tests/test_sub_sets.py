@@ -175,3 +175,101 @@ def test_messages_have_chinese(tmp_path):
     msgs += [i.message for i in _build(tmp_path, doc, "c.dxf").issues]
     mine = {m for m in msgs if "bộ phụ" in m.lower() or "bộ chính" in m}
     assert len(mine) == 5 and all(i18n._by_pattern(m) for m in mine)
+
+
+def _tree(path):
+    """[(tên cụm / linh kiện, [con…], vị trí tuyệt đối)] đọc lại từ file STEP."""
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDF import TDF_Label
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFApp import XCAFApp_Application
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool as T
+
+    from jig2d3d.core.step import _fn
+    try:
+        from OCP.TDF import TDF_LabelSequence
+    except ImportError:                                    # OCP mới đổi tên
+        from OCP.collections import Sequence_TDF_Label as TDF_LabelSequence
+    doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
+    _fn(XCAFApp_Application, "GetApplication")().InitDocument(doc)
+    r = STEPCAFControl_Reader()
+    r.SetNameMode(True)
+    assert r.ReadFile(str(path)) == IFSelect_RetDone and r.Transfer(doc)
+
+    def walk(label, loc):
+        ref = TDF_Label()
+        if _fn(T, "IsReference")(label):
+            loc = loc.Multiplied(_fn(T, "GetLocation")(label))
+            _fn(T, "GetReferredShape")(label, ref)
+            label = ref
+        name = TDataStd_Name()
+        label.FindAttribute(_fn(TDataStd_Name, "GetID")(), name)
+        kids = TDF_LabelSequence()
+        if _fn(T, "IsAssembly")(label):
+            _fn(T, "GetComponents")(label, kids)
+        t = loc.Transformation().TranslationPart()
+        return (name.Get().ToExtString(), [walk(kids.Value(k + 1), loc) for k in range(kids.Length())],
+                tuple(round(v, 3) + 0.0 for v in (t.X(), t.Y(), t.Z())))
+
+    roots = TDF_LabelSequence()
+    _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main()).GetFreeShapes(roots)
+    assert roots.Length() == 1
+    return walk(roots.Value(1), TopLoc_Location())
+
+
+@pytest.mark.parametrize("tool", [False, True])           # True: có dao V nên đi đường ghi thẳng từ lưới
+def test_step_has_one_subassembly_per_big_block(tmp_path, tool):
+    doc = _doc()
+    if tool:
+        blk = doc.blocks.get("D1_BASE")
+        blk.add_line((10, 5), (60, 5), dxfattribs={"layer": "VAT V60 sau 2"})
+    _sub(doc, "BOPHU_Z13")
+    _sub(doc, "BOPHU_Z13", (10, 100))                     # chèn 2 lần: cùng 1 cụm con
+    doc.modelspace().add_blockref("D2_Z8", (0, 0))        # linh kiện để rời
+    asm = _build(tmp_path, doc)
+    assert any(p.model.layers_of("VTOOL") for p in asm.parts) == tool
+    out = tmp_path / "cum.step"
+    vol = save_assembly_step(asm, str(out), "BO LAP")
+    assert vol == pytest.approx(asm.volume, rel=1e-2)
+    name, kids, _ = _tree(out)
+    assert name == "BO LAP" and [k[0] for k in kids] == ["BOCHINH", "BOPHU_Z13", "BOPHU_Z13", "D2"]
+    assert [[c[0] for c in k[1]] for k in kids] == [["D1", "D2"], ["T1", "T2"], ["T1", "T2"], []]
+    got = sorted((n, at) for k in kids for n, _, at in (k[1] or [k]))
+    assert got == sorted((p.name, tuple(round(float(v), 3) + 0.0 for v in (p.x0, p.y0, p.z0))) for p in asm.parts)
+    text = out.read_text("ascii")
+    assert text.count("PRODUCT('BOPHU_Z13'") == 1
+    from jig2d3d.core.step_part import load_step_part
+    verts = load_step_part(str(out), "Z+").verts
+    assert verts.max(axis=0) - verts.min(axis=0) == pytest.approx((100, 140, 26), abs=1e-2)
+
+
+def test_step_tree_nested_single_and_same_name(tmp_path):
+    doc = _doc()                                          # chỉ 1 block to: chính là bộ lắp ráp, không thêm tầng
+    asm = _build(tmp_path, doc)
+    save_assembly_step(asm, str(tmp_path / "a.step"), "BO")
+    assert [k[0] for k in _tree(tmp_path / "a.step")[1]] == ["D1", "D2"]
+
+    _sub(doc, "BOPHU_Z13")
+    _sub(doc, "BOPHU_Z13", (150, 150), rotation=90)       # cùng tên nhưng đã xoay: cụm riêng, tên không trùng
+    _rect(doc.blocks.new("N1_BASE"), "PHOI 4", 0, 0, 30, 30)
+    doc.blocks.new("CON_Z7").add_blockref("N1_BASE", (0, 0))
+    small = doc.blocks.new("CUM_nho")
+    small.add_blockref("T2_Z3", (30, 20))
+    small.add_blockref("T2_Z3", (30, 30))
+    doc.blocks.get("BOPHU_Z13").add_blockref("CON_Z7", (0, 0))
+    doc.blocks.get("BOPHU_Z13").add_blockref("CUM_nho", (0, 0))
+    asm = _build(tmp_path, doc, "b.dxf")
+    save_assembly_step(asm, str(tmp_path / "b.step"), "BOCHINH")
+    name, kids, _ = _tree(tmp_path / "b.step")
+    assert [k[0] for k in kids] == ["BOCHINH_2", "BOPHU_Z13", "BOPHU_Z13_2"]
+    assert [c[0] for c in kids[1][1]] == ["T1", "T2", "CON_Z7", "T2", "T2"]
+    assert [c[0] for c in kids[1][1][2][1]] == ["N1"]
+
+    for p in asm.parts:                                   # ẩn cả bộ chính: bộ phụ vẫn là cụm con
+        p.shown = not p.big[0][0] == "BOCHINH"
+    save_assembly_step(asm, str(tmp_path / "c.step"), "BO")
+    assert [k[0] for k in _tree(tmp_path / "c.step")[1]] == ["BOPHU_Z13", "BOPHU_Z13_2"]
