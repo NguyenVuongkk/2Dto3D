@@ -1,8 +1,7 @@
 """Bản lưu trạng thái tạm thời: gom mọi thông số người dùng đã điền cho 1 bản vẽ vào 1 file '<tên DXF>.trangthai.json'.
 
 Thông số của bản vẽ vốn nằm ở các file cạnh DXF: '<tên DXF>[.<bộ>].lapghep.json' (vật liệu, màu, tên thay thế, số bộ,
-ngày đơn, bảng phụ, cột In…), '<tên DXF>[_<bộ>].chiphi.json' (thời gian gia công), '<tên DXF>.boqua.json' (lỗi đã bỏ qua),
-'<tên DXF>.chongbo.json' (các bộ chồng lên nhau, core/asm_stack.py).
+ngày đơn, bảng phụ, cột In…), '<tên DXF>[_<bộ>].chiphi.json' (thời gian gia công), '<tên DXF>.boqua.json' (lỗi đã bỏ qua).
 Bản lưu chép nguyên văn các file đó (mọi bộ) kèm vài thiết lập đang xem; khôi phục thì ghi trả lại đúng như lúc lưu,
 file nào lúc lưu không có thì xoá đi để về đúng trạng thái đã lưu.
 """
@@ -16,9 +15,8 @@ import os
 from . import safe_file
 from .bom import is_standard
 
-SUFFIXES = (".lapghep.json", ".chiphi.json", ".boqua.json", ".chongbo.json")
-SEPS = {".lapghep.json": ".", ".chiphi.json": "_", ".boqua.json": "",
-        ".chongbo.json": ""}     # dấu trước tên bộ: xem positions_path, times_path
+SUFFIXES = (".lapghep.json", ".chiphi.json", ".boqua.json")
+SEPS = {".lapghep.json": ".", ".chiphi.json": "_", ".boqua.json": ""}     # dấu trước tên bộ: xem positions_path, times_path
 EXT = ".trangthai.json"
 UNDO_EXT = ".truockhoiphuc.json"      # thông số ngay trước lần khôi phục gần nhất, mở thẳng để lấy lại
 VERSION = 1

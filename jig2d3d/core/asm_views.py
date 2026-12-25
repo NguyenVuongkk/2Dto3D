@@ -118,7 +118,7 @@ def read_view_heights(asm, view_inserts: list):
                 or [e for e in entries if drop_height(e[0]) == drop_height(name)])
         return [e for e in same if p.handle.upper() in e[2]] or same
 
-    base = next((p for p in asm.parts if p.bn.pos == "BASE"), None)
+    base = next((p for p in asm.parts if p.tier == 0 and p.bn.pos == "BASE"), None)      # BASE của bộ chính
     zero = _heights(matching(base)) if base is not None else []
     if len(zero) != 1:
         add(Issue("error", "Hình chiếu đứng thiếu block của tấm BASE (hoặc có 2 block BASE khác độ cao) nên "

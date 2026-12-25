@@ -117,24 +117,6 @@ class ExportJob(QtCore.QThread):
                 self.fail.append((name, why(e)))
 
 
-class StackJob(QtCore.QThread):
-    """Dựng 1 bộ chồng từ 2 bộ đã dựng (core/asm_stack.py) ở luồng nền."""
-
-    def __init__(self, *args):
-        super().__init__()
-        self.args = args
-        self.result: Assembly | None = None
-        self.error = ""
-
-    def run(self):
-        from ..core.asm_stack import build_stack
-        try:
-            self.result = build_stack(*self.args)
-        except Exception as e:
-            traceback.print_exc()
-            self.error = str(e)
-
-
 class AsmJob(QtCore.QThread):
     """Dựng bộ lắp ghép (các block trong khung 'lapghep') ở luồng nền."""
 
@@ -463,15 +445,12 @@ class BatchDialog(MinimizableDialog):
 
     RELANG = 2          # mã đóng: người dùng đổi ngôn ngữ, cửa sổ chính mở lại hộp thoại bằng ngôn ngữ mới
     SWITCH = 3          # mã đóng: chọn bộ lắp ráp khác (chosen_set), mở lại hộp thoại với bộ đó
-    STACK = 5           # mã đóng: chồng bộ này lên bộ kia / xoá bộ chồng (stack_request), cửa sổ chính dựng rồi mở lại
     RELOAD = 4          # mã đóng: người dùng bấm cập nhật sau khi CAD lưu DXF, cửa sổ chính đọc lại và mở lại hộp thoại
 
     def __init__(self, parent, title: str, items: list[Built],
                  asm: Assembly | None = None, asm_name: str = "lapghep", note: str = "", base=None,
-                 sets: list[str] | None = None, current: int = 0, stacks: list | None = None):
+                 sets: list[str] | None = None, current: int = 0):
         super().__init__(parent)
-        self.stacks = stacks or []           # công thức các bộ chồng đang có trong `sets`
-        self.stack_request = None            # StackDialog đã bấm Dựng / Xoá
         self.base_model = base
         self.items = items
         self.asm = asm if asm is not None and asm.parts else None
@@ -500,13 +479,6 @@ class BatchDialog(MinimizableDialog):
             self.cb_set.setMinimumWidth(180)
             self.cb_set.currentIndexChanged.connect(self._switch_set)
             top.addWidget(self.cb_set)
-            made = {s.name for s in self.stacks}
-            self.drawn_sets = [n for n in sets if n not in made]
-            self.b_stack = QtWidgets.QPushButton(tr("Chồng bộ…"))
-            self.b_stack.setToolTip(tr("Chồng bộ này lên bộ kia thành 1 bộ mới (hoặc sửa / xoá bộ chồng đang xem)"))
-            self.b_stack.setEnabled(len(self.drawn_sets) > 1)
-            self.b_stack.clicked.connect(self._stack)
-            top.addWidget(self.b_stack)
         top.addWidget(QtWidgets.QLabel(tr(" Ngôn ngữ / 语言: ")))
         self.cb_lang = QtWidgets.QComboBox()
         for code, name in LANGS:
@@ -847,13 +819,6 @@ class BatchDialog(MinimizableDialog):
     def _switch_set(self, index: int):
         self.chosen_set = index
         self.done(self.SWITCH)
-
-    def _stack(self):
-        from .stack_dialog import StackDialog
-        dlg = StackDialog(self, self.drawn_sets, self.stacks, self.cb_set.currentText())
-        if dlg.exec() == QtWidgets.QDialog.Accepted:
-            self.stack_request = dlg
-            self.done(self.STACK)
 
     def done(self, r):
         if self.view is not None:

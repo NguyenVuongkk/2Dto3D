@@ -6,6 +6,9 @@ Tên block:  <Mã bản vẽ>_Z<Chiều cao>  |  <Mã>_BASE (tấm nền)  |  <M
   Tách (nổ) trên mô phỏng được tự tính (_assign_layers): hướng lên / xuống theo phía không vướng tấm nền
   (người dùng đổi được), nấc theo THỨ TỰ XẾP CHỒNG chứ không theo khoảng cách; CHOT rút lên trên cùng.
   Tên cũ <Mã>_Tren<cấp>_<cao> / _Duoi<cấp>_<cao> vẫn đọc được, số cấp không còn dùng.
+Bộ phụ ghép vào bộ chính: gom cả bộ phụ (gồm tấm BASE của nó) thành 1 block to '<tên>_Z<cao>', đặt đúng chỗ trong
+  cùng khung. <cao> = mặt trên BASE bộ phụ so với mặt trên BASE bộ chính. Trong mỗi bộ, chiều cao linh kiện vẫn đo
+  theo tấm BASE của chính nó (`AsmPart.tier`, `Assembly.tiers`).
 Nội dung block là bản vẽ linh kiện (úp/ngửa đã chỉnh sẵn trong block); layer PHOI <dày> là chiều dày
 (với chốt là chiều dài). Vị trí XY và góc xoay lấy thẳng từ hình học đặt trong khung.
 
@@ -28,7 +31,7 @@ from shapely import affinity
 from shapely.geometry import Polygon
 
 from . import alias_memory, ignored, safe_file
-from .groups import expand
+from .groups import Tier, expand
 from .asm_views import read_view_heights
 from .batch import outer_plates
 from .bom import (ExtraRow, drop_height, extra_from_json, extra_to_json, is_standard, own_height_tag,
@@ -123,7 +126,7 @@ class AsmPart:
     lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
     mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py)
     mat_default: str = ""                # vật liệu mặc định (theo CAD / loại linh kiện); chọn khác thì lưu ghi đè
-    tier: int = 0                        # tầng trong bộ chồng (core/asm_stack.py), 0 = bộ dưới cùng
+    tier: int = 0                        # thứ tự bộ trong Assembly.tiers: 0 = bộ chính, còn lại là bộ phụ
 
     @property
     def mass_g(self) -> float:
@@ -171,9 +174,7 @@ class Assembly:
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
-    tier_z: list[float] = field(default_factory=lambda: [0.0])     # bộ chồng: cao độ đáy tấm BASE của từng tầng
-    members: tuple = ()                                       # bộ chồng: tên các bộ gốc từ dưới lên, rỗng = bộ thường
-    spec: object = None                                       # bộ chồng: công thức chồng (asm_stack.StackSpec)
+    tiers: list[Tier] = field(default_factory=lambda: [Tier()])    # bộ chính rồi tới các bộ phụ (core/groups.py)
 
     @property
     def errors(self):
@@ -280,17 +281,17 @@ def build_assembly(base: JigModel) -> Assembly:
         return asm
 
     cache: dict = {}
-    inserts, groups = expand(base.doc, base.asm_inserts, lambda n: parse_block_name(n) is not None)
+    inserts, groups, asm.tiers = expand(base.doc, base.asm_inserts, parse_block_name)
     for name, n in groups:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
     qrs: list[str] = []                     # nội dung QR khác nhau của các block trong khung (thường chỉ 1)
     # QR thường ghi ở block cụm ngoài cùng (đuôi -BANVELAP), nên xem cả block ngoài trước khi mở cụm
-    for ins in [*base.asm_inserts, *(i for i, _h in inserts)]:
+    for ins in [*base.asm_inserts, *(i for i, _h, _t in inserts)]:
         q = qr_attr(base.doc, ins)
         if q and q not in qrs:
             qrs.append(q)
     asm.qr = " | ".join(qrs)
-    for ins, handle in inserts:
+    for ins, handle, tier in inserts:
         name = ins.dxf.name
         bn = parse_block_name(name)
         unnamed = bn is None
@@ -300,7 +301,7 @@ def build_assembly(base: JigModel) -> Assembly:
             bn = BlockName(strip_standard(name), "LAP", 0, 0.0)
         linked = _step_part(base, ins, bn, cache, add)
         if linked is not None:
-            linked.handle = handle
+            linked.handle, linked.tier = handle, tier
             linked.mat_cad = material_attr(base.doc, ins)
             if unnamed:
                 _sit_on_base(linked)
@@ -327,10 +328,11 @@ def build_assembly(base: JigModel) -> Assembly:
         dx, dy = ix - ix0, iy - iy0
         plate = affinity.translate(m.plate, dx, dy) if (dx or dy) else m.plate
         asm.parts.append(AsmPart(name, bn, m, v, t, lab, x0 + dx, y0 + dy, plate, float(m.thickness), named=bn,
-                                 handle=handle, mat_cad=material_attr(base.doc, ins)))
+                                 handle=handle, mat_cad=material_attr(base.doc, ins), tier=tier))
         if unnamed:
             _sit_on_base(asm.parts[-1])
 
+    _pick_main(asm, add)
     _check_frame_edge(base, add)
     _check_duplicates(asm, add)
     _check_cad_material(asm, add, base.doc)
@@ -347,6 +349,25 @@ def build_assembly(base: JigModel) -> Assembly:
     read_view_heights(asm, base.view_inserts)
     restack(asm)
     return asm
+
+
+def _pick_main(asm: Assembly, add):
+    """Bộ chính là bộ không ghi chiều cao. Mọi bộ đều ghi thì lấy bộ ghi _Z0; không có _Z0 thì báo lỗi, lấy bộ đầu."""
+    if len(asm.tiers) > 1 and not any(p.tier == 0 and p.bn.pos == "BASE" for p in asm.parts):
+        top = [k for k, t in enumerate(asm.tiers) if k and t.parent == 0]
+        zero = [k for k in top if asm.tiers[k].gap == 0]
+        main = (zero or top)[0]
+        if len(top) > 1 and len(zero) != 1:
+            add(Issue("error", f"Không rõ bộ nào là bộ chính, tạm lấy '{asm.tiers[main].name}': bộ chính không ghi "
+                               "đuôi _Z<cao> ở tên block to."))
+        order = [main, *(k for k in range(1, len(asm.tiers)) if k != main)]
+        new = {k: n for n, k in enumerate(order)} | {0: 0}
+        asm.tiers = [Tier(), *(dataclasses.replace(asm.tiers[k], parent=new[asm.tiers[k].parent]) for k in order[1:])]
+        for p in asm.parts:
+            p.tier = new[p.tier]
+    for t in asm.tiers[1:]:
+        add(Issue("info", f"Bộ phụ '{t.name}': mặt trên tấm BASE ở {t.gap:+g} mm so với mặt trên tấm BASE "
+                          f"{'bộ chính' if not t.parent else repr(asm.tiers[t.parent].name)}."))
 
 
 def _check_frame_edge(base: JigModel, add):
@@ -368,7 +389,8 @@ def _check_duplicates(asm: Assembly, add):
     """2 lần chèn cùng block ở cùng chỗ (chép đè nhầm): BOM đếm thừa số lượng."""
     seen: dict[tuple, int] = {}
     for p in asm.parts:
-        key = (p.block, *(round(float(v), 2) for v in p.plate.bounds), round(p.plate.area, 1))
+        t = asm.tiers[p.tier]                    # 2 bộ phụ giống nhau chồng thẳng cột, khác chiều cao: không phải trùng
+        key = (p.block, *(round(float(v), 2) for v in p.plate.bounds), round(p.plate.area, 1), t.parent, t.gap)
         seen[key] = seen.get(key, 0) + 1
     for (block, x0, y0, *_), n in seen.items():
         if n > 1:
@@ -464,26 +486,36 @@ def restack(asm: Assembly):
     asm.issues = list(asm.read_issues)
     add = asm.issues.append
     for p in asm.parts:
-        z = asm.tier_z[p.tier]
-        p.z0, p.z1, p.lift = z, z + p.T, 0
+        p.z0, p.z1, p.lift = 0.0, p.T, 0
 
-    base_of: dict[int, AsmPart] = {}                # mỗi tầng của bộ chồng đo chiều cao theo tấm BASE của nó
-    for tier in range(len(asm.tier_z)):
-        bases = [p for p in asm.parts if p.tier == tier and p.bn.pos == "BASE"]
+    base_of: list[AsmPart] = []                     # mỗi bộ đo chiều cao theo tấm BASE của nó
+    for k, t in enumerate(asm.tiers):               # bộ chứa luôn đứng trước bộ phụ của nó
+        bases = [p for p in asm.parts if p.tier == k and p.bn.pos == "BASE"]
         if not bases:
-            add(Issue("error", "Thiếu tấm BASE trong khung lắp ghép."))
+            add(Issue("error", f"Bộ phụ '{t.name}' không dựng được tấm BASE nên không xếp được chiều cao." if k
+                      else "Thiếu tấm BASE trong khung lắp ghép."))
             _sort_issues(asm)
             return
-        base_of[tier] = bases[0]
+        base_of.append(bases[0])
         if len(bases) > 1:
             add(Issue("error", f"Có {len(bases)} block BASE, chỉ cần đúng 1 (lấy '{bases[0].block}')."))
+            if not k:
+                add(Issue("info", "Muốn ghép bộ phụ vào bộ chính: gom cả bộ phụ (gồm tấm BASE của nó) thành 1 block to, "
+                                  "tên có đuôi _Z<cao>."))
+        for b in bases if k else ():
+            if b.view_z is not None:                # hình chiếu đứng quyết định cả chiều cao của bộ phụ
+                b.z0 = base_of[0].z0 + b.view_z
+                b.z1 = b.z0 + b.T
+            else:
+                b.z1 = base_of[t.parent].z1 + t.gap
+                b.z0 = b.z1 - b.T
 
     for p in asm.parts:
         if p.bn.pos == "BASE":
             continue
         base_part = base_of[p.tier]
         if p.view_z is not None:                    # hình chiếu đứng quyết định
-            p.z0 = base_part.z0 + p.view_z
+            p.z0 = base_of[0].z0 + p.view_z         # đo theo tấm BASE bộ chính
             p.z1 = p.z0 + p.T
         else:
             p.z1 = base_part.z1 + p.bn.gap
@@ -527,23 +559,31 @@ def _hits(plate, foot, lo: float, hi: float) -> bool:
 
 
 def _assign_layers(asm: Assembly, solids: dict | None = None):
-    """Nấc tách của cả bộ; bộ chồng thì tính riêng từng tầng, cả tầng trên (kể cả tấm BASE) nằm ngoài mọi nấc tầng dưới."""
+    """Nấc tách của cả bộ. Có bộ phụ thì tính riêng từng bộ, rồi cả bộ phụ (kể cả tấm BASE của nó) dời ra ngoài mọi
+    nấc của các bộ gần bộ chính hơn: BASE cao hơn BASE bộ chính thì đi lên, thấp hơn thì đi xuống."""
     solids = {} if solids is None else solids
-    if len(asm.tier_z) < 2:
+    if len(asm.tiers) < 2:
         _tier_layers(asm, solids)
         return
-    top = 0
-    for tier in range(len(asm.tier_z)):
+    levels: dict[float, list] = {}               # các bộ phụ cùng chiều cao đi cùng nấc
+    lo = hi = main = 0
+    for tier in range(len(asm.tiers)):
         at = [i for i, p in enumerate(asm.parts) if p.tier == tier]
         sub = Assembly(parts=[asm.parts[i] for i in at])
         local = {k: solids[i] for k, i in enumerate(at) if i in solids}
         _tier_layers(sub, local)
         solids.update({at[k]: s for k, s in local.items()})
-        if tier:
-            shift = top + 1 - min(0, min(p.lift for p in sub.parts))
-            for p in sub.parts:
-                p.lift += shift
-        top = max(top, max(p.lift for p in sub.parts))
+        top = next((p.z1 for p in sub.parts if p.bn.pos == "BASE"), None)
+        if not tier:
+            main, lo, hi = top or 0.0, min((p.lift for p in sub.parts), default=0), max((p.lift for p in sub.parts), default=0)
+        elif top is not None:
+            levels.setdefault(round(top - main, 2), []).extend(sub.parts)
+    for gap in sorted(levels, key=lambda g: (g < 0, abs(g))):
+        lifts = [p.lift for p in levels[gap]]
+        shift = lo - 1 - max(lifts) if gap < 0 else hi + 1 - min(lifts)
+        for p in levels[gap]:
+            p.lift += shift
+        lo, hi = min(lo, min(lifts) + shift), max(hi, max(lifts) + shift)
 
 
 def _tier_layers(asm: Assembly, solids: dict):
@@ -646,7 +686,7 @@ def set_position(asm: Assembly, part: AsmPart, pos: str, level: int = 1, gap: fl
     Chọn BASE mới thì tấm BASE cũ chuyển thành Tren1."""
     if pos == "BASE":
         for q in asm.parts:
-            if q is not part and q.bn.pos == "BASE":
+            if q is not part and q.tier == part.tier and q.bn.pos == "BASE":
                 q.bn = dataclasses.replace(q.bn, pos="TREN", level=1, gap=0.0)
     level = max(1, int(level)) if pos in ("TREN", "DUOI") else 0
     part.bn = dataclasses.replace(part.bn, pos=pos, level=level, gap=0.0 if pos == "BASE" else float(gap))

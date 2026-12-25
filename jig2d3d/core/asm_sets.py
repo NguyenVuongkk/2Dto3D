@@ -65,8 +65,8 @@ def _parts_of(base: JigModel, inserts: list) -> tuple[set, set]:
     """(handle, tên block chữ thường) của mọi linh kiện trong các block, đã mở cụm."""
     from .assembly import parse_block_name
     from .groups import expand
-    items, _ = expand(base.doc, inserts, lambda n: parse_block_name(n) is not None)
-    return {h.upper() for _, h in items}, {i.dxf.name.lower() for i, _ in items}
+    items, _, _ = expand(base.doc, inserts, parse_block_name)
+    return {h.upper() for _, h, _ in items}, {i.dxf.name.lower() for i, _, _ in items}
 
 
 def use_set(base: JigModel, sets: list[AsmSet], index: int) -> JigModel:

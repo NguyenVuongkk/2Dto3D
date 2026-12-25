@@ -231,7 +231,7 @@ def export_notes(model: JigModel, sel: Selection) -> list[str]:
     if model.asm_inserts:
         from .assembly import parse_block_name
         from .groups import expand
-        inserts, _ = expand(model.doc, model.asm_inserts, lambda n: parse_block_name(n) is not None)
+        inserts, _, _ = expand(model.doc, model.asm_inserts, parse_block_name)
         out.append(tr("Có bộ lắp ghép trong khung ({k} block).", k=len(inserts)))
     if sel.crossing:
         out.append(tr("⚠ {n} linh kiện nằm vắt ngang mép khung nên KHÔNG xuất: {names}. "
