@@ -297,6 +297,10 @@ ZH = {
         "装配高度按图中的主视图（HC_… 块）；没有则按块名称。",
     "Xuất hình chiếu đứng": "导出主视图",
     "Xuất BOM Excel": "导出 BOM Excel",
+    "Chiều cao bộ phụ:": "副装配组高度：", "Theo bản vẽ ({z} mm)": "按图纸（{z} mm）",
+    "Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "
+    "Cả bộ phụ dời theo, bản vẽ DXF không bị sửa":
+        "副组 BASE 底板上表面相对主组 BASE 上表面：正数更高，负数更低。整个副组随之移动，不会修改 DXF 图纸",
     "Ẩn": "隐藏", "Ẩn cả {n} cái giống nhau": "隐藏全部 {n} 个相同零件",
     "Hiện tất cả": "全部显示", "Hiện tất cả ({n} đang ẩn)": "全部显示（已隐藏 {n} 个）",
     "Hiện lại mọi linh kiện đã ẩn (bấm Ẩn trên hình 3D hoặc bỏ tích trong bảng)": "重新显示所有已隐藏的零件（在 3D 中点“隐藏”或在表中取消勾选的）",
@@ -739,6 +743,12 @@ PATTERNS = [
     ("Bộ phụ '{b}' không dựng được tấm BASE nên không xếp được chiều cao.", "副装配组 '{b}' 的 BASE 底板无法生成，无法确定高度。"),
     ("Không rõ bộ nào là bộ chính, tạm lấy '{b}': bộ chính không ghi đuôi _Z<cao> ở tên block to.",
      "无法确定哪个是主装配组，暂取 '{b}'：主组的大块名称不要写 _Z<高度> 后缀。"),
+    ("Bộ phụ '{b}': chiều cao trong bản vẽ đã đổi ({x} → {y} mm), bỏ số đã chỉnh trên phần mềm ({z} mm).",
+     "副装配组 '{b}'：图纸中的高度已更改（{x} → {y} mm），已取消软件中设置的数值（{z} mm）。"),
+    ("Bộ phụ '{b}': mặt trên tấm BASE ở {g} mm so với mặt trên tấm BASE bộ chính (chỉnh trên phần mềm, bản vẽ ghi {d} mm).",
+     "副装配组 '{b}'：其 BASE 底板上表面相对主组 BASE 上表面为 {g} mm（在软件中设置，图纸为 {d} mm）。"),
+    ("Bộ phụ '{b}': mặt trên tấm BASE ở {g} mm so với mặt trên tấm BASE '{c}' (chỉnh trên phần mềm, bản vẽ ghi {d} mm).",
+     "副装配组 '{b}'：其 BASE 底板上表面相对 '{c}' 的 BASE 上表面为 {g} mm（在软件中设置，图纸为 {d} mm）。"),
     ("Bộ phụ '{b}': mặt trên tấm BASE ở {g} mm so với mặt trên tấm BASE bộ chính.",
      "副装配组 '{b}'：其 BASE 底板上表面相对主组 BASE 上表面为 {g} mm。"),
     ("Bộ phụ '{b}': mặt trên tấm BASE ở {g} mm so với mặt trên tấm BASE '{c}'.",

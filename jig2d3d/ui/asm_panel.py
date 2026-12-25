@@ -8,7 +8,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import alias_memory, extra_store
-from ..core.assembly import Assembly, explode_offsets, manual_ranks, save_positions, set_row_order, set_side
+from ..core.assembly import Assembly, explode_offsets, manual_ranks, save_positions, set_row_order, set_side, set_tier_height, tier_code
 from ..core.asm_views import export_front_view
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
@@ -133,6 +133,96 @@ class _Date(QtWidgets.QDateEdit):
 
     def wheelEvent(self, e):
         e.ignore()
+
+
+class TierHeight(QtWidgets.QWidget):
+    """Hàng chỉnh chiều cao cả bộ phụ: chọn bộ phụ, gõ số, hoặc trả về theo bản vẽ. Không có bộ phụ thì ẩn."""
+    changed = QtCore.Signal()
+
+    def __init__(self, asm: Assembly):
+        super().__init__()
+        self.asm = asm
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QtWidgets.QLabel(tr("Chiều cao bộ phụ:")))
+        self.pick = QtWidgets.QComboBox()
+        names = [tier_code(t) for t in asm.tiers[1:]]
+        for k, name in enumerate(names):
+            self.pick.addItem(name if names.count(name) == 1 else f"{name} ({names[:k + 1].count(name)})")
+        self.pick.currentIndexChanged.connect(lambda _: self.sync())
+        row.addWidget(self.pick)
+        self.value = QtWidgets.QDoubleSpinBox()
+        self.value.setRange(-9999, 9999)
+        self.value.setDecimals(2)
+        self.value.setSuffix(" mm")
+        self.value.setKeyboardTracking(False)            # gõ xong (Enter / rời ô) mới dời
+        self.value.setMinimumWidth(110)
+        self.value.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.value.installEventFilter(self)
+        self.value.setToolTip(tr("Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "
+                                 "Cả bộ phụ dời theo, bản vẽ DXF không bị sửa"))
+        row.addWidget(self.value)
+        self.reset = QtWidgets.QPushButton()
+        self.reset.setAutoDefault(False)
+        self.reset.clicked.connect(lambda: self._apply(None))
+        row.addWidget(self.reset)
+        row.addStretch(1)
+        self._wait = QtCore.QTimer(self)                 # bấm giữ mũi tên: dời 1 lần khi đã dừng tay
+        self._wait.setSingleShot(True)
+        self._wait.setInterval(300)
+        self._wait.timeout.connect(lambda: self._apply(self.value.value()))
+        self.value.valueChanged.connect(lambda _: self._wait.start())
+        self.value.editingFinished.connect(self.flush)
+        self.setVisible(bool(names))
+        self.sync()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.Wheel:        # cuộn trang không đổi nhầm số
+            ev.ignore()
+            return True
+        return False
+
+    @property
+    def tier(self):
+        k = self.pick.currentIndex()
+        return self.asm.tiers[k + 1] if 0 <= k < len(self.asm.tiers) - 1 else None
+
+    def flush(self):
+        """Dùng ngay số vừa gõ."""
+        if self._wait.isActive():
+            self._wait.stop()
+            self._apply(self.value.value())
+
+    def _apply(self, z: float | None):
+        self._wait.stop()
+        t = self.tier
+        if t is None or abs((t.cad if z is None else z) - t.height) < 1e-6:
+            self.sync()
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)       # bộ lớn kiểm chạm nhau mất vài giây
+        try:
+            set_tier_height(self.asm, t, z)
+            self.sync()
+            self.changed.emit()
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    def show_tier(self, tier: int):
+        """Chọn bộ phụ chứa linh kiện vừa bấm (0 = bộ chính: giữ nguyên)."""
+        if tier:
+            self.flush()
+            self.pick.setCurrentIndex(tier - 1)
+
+    def sync(self):
+        self._wait.stop()
+        t = self.tier
+        if t is None:
+            return
+        self.value.blockSignals(True)
+        self.value.setValue(t.height)
+        self.value.blockSignals(False)
+        self.reset.setText(tr("Theo bản vẽ ({z} mm)", z=f"{t.cad:g}"))
+        self.reset.setEnabled(t.z is not None)
 
 
 class _ItemCode(QtWidgets.QComboBox):
@@ -1129,6 +1219,9 @@ class AssemblyEditor(QtWidgets.QWidget):
             self.dates[attr] = (check, edit)
         row.addStretch(1)
         v.addLayout(row)
+        self.tier_height = TierHeight(asm)
+        self.tier_height.changed.connect(self._tier_moved)
+        v.addWidget(self.tier_height)
 
         host = QtWidgets.QWidget()
         tables = QtWidgets.QVBoxLayout(host)
@@ -1300,6 +1393,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.view.select(part)
         if found is None:
             return
+        self.tier_height.show_tier(part.tier)
         self.btn_zoom.setChecked(False)                  # bảng đang bị danh sách cảnh báo che
         t, row = found
         at = t.viewport().mapTo(self.scroll.widget(), t.visualRect(t.model().index(row, 0)).center())
@@ -1430,6 +1524,15 @@ class AssemblyEditor(QtWidgets.QWidget):
 
     def _issues_changed(self):
         self.refresh()
+        self.issues_changed.emit()
+
+    def _tier_moved(self):
+        """Vừa đổi chiều cao cả bộ phụ: dời trên 3D, lưu, cập nhật cảnh báo chạm nhau / lơ lửng."""
+        for t in self.tables:
+            t.sync()
+        self.view.focus_interference(None)
+        self.view.place(refit=self.view.sl.value() > 0)
+        self._material_changed()
         self.issues_changed.emit()
 
     def _side_changed(self):

@@ -22,6 +22,14 @@ class Tier:
     name: str = ""
     parent: int = 0         # thứ tự của bộ chứa nó: chiều cao đo từ tấm BASE của bộ này
     gap: float = 0.0        # mặt trên tấm BASE của bộ này so với mặt trên tấm BASE bộ `parent` (mm)
+    # chiều cao chỉnh trên phần mềm (core/assembly.set_tier_height), cùng cách đo với gap
+    cad: float = 0.0            # chiều cao theo bản vẽ: tên block, có hình chiếu đứng thì theo hình chiếu (restack tính)
+    z: float | None = None      # số người dùng đặt, None = theo bản vẽ
+    was: float = 0.0            # `cad` lúc đặt z: bản vẽ đổi khác đi thì bỏ z, theo bản vẽ
+
+    @property
+    def height(self) -> float:
+        return self.cad if self.z is None else self.z
 
 
 def _children(insert) -> list:

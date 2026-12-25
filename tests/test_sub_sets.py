@@ -273,3 +273,86 @@ def test_step_tree_nested_single_and_same_name(tmp_path):
         p.shown = not p.big[0][0] == "BOCHINH"
     save_assembly_step(asm, str(tmp_path / "c.step"), "BO")
     assert [k[0] for k in _tree(tmp_path / "c.step")[1]] == ["BOPHU_Z13", "BOPHU_Z13_2"]
+
+
+def _tops(asm):
+    return {p.block: round(p.z1, 3) for p in asm.parts}
+
+
+def test_height_set_in_app(tmp_path):
+    """Chỉnh trên phần mềm: cả bộ phụ dời, lưu lại; sửa số trong CAD thì theo CAD."""
+    from jig2d3d.core.assembly import save_positions, set_tier_height
+    doc = _doc()
+    _sub(doc, "BOPHU_Z13")
+    _rect(doc.blocks.new("N1_BASE"), "PHOI 4", 0, 0, 30, 30)
+    doc.blocks.new("CON_Z7").add_blockref("N1_BASE", (0, 0))
+    doc.blocks.get("BOPHU_Z13").add_blockref("CON_Z7", (40, 5))
+    asm = _build(tmp_path, doc)
+    set_tier_height(asm, asm.tiers[1], 12)                 # lún 1 mm vào trụ
+    assert _tops(asm) == {"D1_BASE": 10, "D2_Z8": 18, "T1_BASE": 22, "T2_Z3": 25, "N1_BASE": 29}
+    assert any("chạm nhau" in i.message for i in asm.errors)
+    set_tier_height(asm, asm.tiers[1], 20.5)
+    assert _tops(asm)["T1_BASE"] == 30.5 and _tops(asm)["N1_BASE"] == 37.5 and not asm.errors
+    save_positions(asm)
+    again = _build(tmp_path, doc)
+    assert _tops(again) == _tops(asm) and any("bản vẽ ghi +13 mm" in i.message for i in again.issues)
+    assert all(i18n._by_pattern(i.message) for i in again.issues)
+    set_tier_height(again, again.tiers[1], None)
+    assert _tops(again)["T1_BASE"] == 23
+    save_positions(again)
+    assert not (tmp_path / "t.lapghep.json").exists()
+
+    save_positions(asm)
+    doc = _doc()
+    _sub(doc, "BOPHU_Z15")                                 # cùng bộ, CAD vừa đổi số
+    new = _build(tmp_path, doc)
+    note = [i.message for i in new.issues if "bỏ số đã chỉnh" in i.message]
+    assert _tops(new)["T1_BASE"] == 25 and new.tiers[1].z is None and len(note) == 1 and i18n._by_pattern(note[0])
+
+
+def test_height_set_in_app_beats_front_view(tmp_path):
+    from jig2d3d.core.assembly import set_tier_height
+    doc = _doc()
+    _sub(doc, "BOPHU_Z13")
+    asm = _build(tmp_path, doc)
+    for p, z in zip(sorted(asm.parts, key=lambda p: p.block), (0, 10, 20, 26)):           # hình chiếu: BASE phụ ở 20→25, miếng trên hở 1 mm
+        p.view_z = float(z)
+    set_tier_height(asm, asm.tiers[1], None)
+    assert asm.tiers[1].cad == 15 and _z(asm) == {**MAIN, "T1_BASE": (20, 25), "T2_Z3": (26, 29)}
+    set_tier_height(asm, asm.tiers[1], 30)
+    assert _z(asm) == {**MAIN, "T1_BASE": (35, 40), "T2_Z3": (41, 44)}
+
+
+def test_height_row_in_editor(tmp_path):
+    from PySide6 import QtTest, QtWidgets
+
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = _doc()
+    _sub(doc, "BOPHU_Z13")
+    _sub(doc, "BEN_Z-20")
+    asm = _build(tmp_path, doc)
+    view = AssemblyView(asm, "x")
+    ed = AssemblyEditor(asm, view)
+    row, sub = ed.tier_height, [p for p in asm.parts if p.tier == 1]
+    assert [row.pick.itemText(k) for k in range(2)] == ["BOPHU", "BEN"] and row.value.value() == 13
+    hits = []
+    ed.issues_changed.connect(lambda: hits.append(1))
+    row.value.setValue(12)
+    row.flush()
+    assert sub[0].z1 == 22 and view.actors[asm.parts.index(sub[0])].GetPosition()[2] == pytest.approx(sub[0].z0)
+    assert hits and any("chạm nhau" in ed.issues.item(k).text() for k in range(ed.issues.count()))
+    assert (tmp_path / "t.lapghep.json").exists() and row.reset.isEnabled()
+    row.value.setValue(14)                                 # không bấm gì thêm: tự dời sau 0,3 giây
+    QtTest.QTest.qWait(500)
+    assert sub[0].z1 == 24
+    row.show_tier(2)
+    assert row.value.value() == -20 and not row.reset.isEnabled()
+    row.show_tier(1)
+    row.reset.click()
+    assert sub[0].z1 == 23 and row.value.value() == 13 and not (tmp_path / "t.lapghep.json").exists()
+    view.close_plotter()
+    alone = _build(tmp_path, _doc(), "mot.dxf")
+    view = AssemblyView(alone, "x")
+    assert AssemblyEditor(alone, view).tier_height.isHidden()
+    view.close_plotter()

@@ -376,9 +376,45 @@ def _pick_main(asm: Assembly, add):
         asm.tiers = [Tier(), *(dataclasses.replace(asm.tiers[k], parent=new[asm.tiers[k].parent]) for k in order[1:])]
         for p in asm.parts:
             p.tier = new[p.tier]
+    for t in asm.tiers:
+        t.cad = t.gap
+
+
+def tier_code(t: Tier) -> str:
+    """Tên bộ phụ không kèm chiều cao: 'BOPHU_Z25' -> 'BOPHU'."""
+    bn = parse_block_name(t.name)
+    return bn.code if bn else t.name
+
+
+def _tier_keys(asm: Assembly):
+    """Khoá lưu của từng bộ phụ: tên không kèm chiều cao + số thứ tự."""
+    seen: dict[str, int] = {}
     for t in asm.tiers[1:]:
-        add(Issue("info", f"Bộ phụ '{t.name}': mặt trên tấm BASE ở {t.gap:+g} mm so với mặt trên tấm BASE "
-                          f"{'bộ chính' if not t.parent else repr(asm.tiers[t.parent].name)}."))
+        code = tier_code(t)
+        k = seen.get(code, 0)
+        seen[code] = k + 1
+        yield f"{code}#{k}", t
+
+
+def set_tier_height(asm: Assembly, tier: Tier, z: float | None):
+    """Đổi chiều cao cả bộ phụ (mặt trên BASE của nó so với mặt trên BASE bộ chứa nó); None = trở về theo bản vẽ."""
+    tier.z = None if z is None or abs(z - tier.cad) < 1e-6 else float(z)
+    tier.was = tier.cad
+    restack(asm)
+
+
+def _tier_shift(asm: Assembly, t: Tier) -> float:
+    """Độ dời cả bộ phụ so với bản vẽ; bản vẽ đã đổi chiều cao từ lúc chỉnh tay thì bỏ số chỉnh tay."""
+    if t.z is not None and abs(t.was - t.cad) > 0.005:
+        note = Issue("warning", f"Bộ phụ '{t.name}': chiều cao trong bản vẽ đã đổi ({t.was:+g} → {t.cad:+g} mm), "
+                                f"bỏ số đã chỉnh trên phần mềm ({t.z:+g} mm).")
+        asm.read_issues.append(note)
+        asm.issues.append(note)
+        t.z = None
+    asm.issues.append(Issue("info", f"Bộ phụ '{t.name}': mặt trên tấm BASE ở {t.height:+g} mm so với mặt trên tấm BASE "
+                                    f"{'bộ chính' if not t.parent else repr(asm.tiers[t.parent].name)}"
+                                    + ("." if t.z is None else f" (chỉnh trên phần mềm, bản vẽ ghi {t.cad:+g} mm).")))
+    return t.height - t.cad
 
 
 def _check_frame_edge(base: JigModel, add):
@@ -500,6 +536,7 @@ def restack(asm: Assembly):
         p.z0, p.z1, p.lift = 0.0, p.T, 0
 
     base_of: list[AsmPart] = []                     # mỗi bộ đo chiều cao theo tấm BASE của nó
+    shift = [0.0] * len(asm.tiers)                  # hình chiếu đứng ghi cao độ tuyệt đối: phải cộng độ dời của cả bộ
     for k, t in enumerate(asm.tiers):               # bộ chứa luôn đứng trước bộ phụ của nó
         bases = [p for p in asm.parts if p.tier == k and p.bn.pos == "BASE"]
         if not bases:
@@ -515,18 +552,24 @@ def restack(asm: Assembly):
                                   "tên có đuôi _Z<cao>."))
         for b in bases if k else ():
             if b.view_z is not None:                # hình chiếu đứng quyết định cả chiều cao của bộ phụ
-                b.z0 = base_of[0].z0 + b.view_z
+                b.z0 = base_of[0].z0 + b.view_z + shift[t.parent]
                 b.z1 = b.z0 + b.T
             else:
                 b.z1 = base_of[t.parent].z1 + t.gap
                 b.z0 = b.z1 - b.T
+        if k:
+            t.cad = round(bases[0].z1 - base_of[t.parent].z1, 3) + 0.0
+            move = _tier_shift(asm, t)
+            shift[k] = shift[t.parent] + move
+            for b in bases:
+                b.z0, b.z1 = b.z0 + move, b.z1 + move
 
     for p in asm.parts:
         if p.bn.pos == "BASE":
             continue
         base_part = base_of[p.tier]
         if p.view_z is not None:                    # hình chiếu đứng quyết định
-            p.z0 = base_of[0].z0 + p.view_z         # đo theo tấm BASE bộ chính
+            p.z0 = base_of[0].z0 + p.view_z + shift[p.tier]         # đo theo tấm BASE bộ chính
             p.z1 = p.z0 + p.T
         else:
             p.z1 = base_part.z1 + p.bn.gap
@@ -803,6 +846,8 @@ def save_positions(asm: Assembly):
         data["_order"] = {"ordered": asm.ordered, "delivery": asm.delivery}
     if asm.extra:
         data["_extra"] = extra_to_json(asm)
+    if moved := {key: {"z": t.z, "cad": t.was} for key, t in _tier_keys(asm) if t.z is not None}:
+        data["_tiers"] = moved
     path = positions_path(asm)
     if data:
         safe_file.write_json(path, data)
@@ -845,6 +890,13 @@ def load_positions(asm: Assembly):
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
         for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
+        moved = data.get("_tiers", {})
+        for key, t in _tier_keys(asm):
+            if key in moved:
+                z, was = float(moved[key]["z"]), float(moved[key]["cad"])
+                if not np.isfinite([z, was]).all():
+                    raise ValueError(key)
+                t.z, t.was = z, was
         for row in asm.extra:
             if row.material not in PART_DENSITY:
                 row.material = ""

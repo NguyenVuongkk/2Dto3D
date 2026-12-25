@@ -215,11 +215,12 @@ Hai bộ có 2 tấm `BASE` khác nhau lắp chung: gom **mỗi bộ thành 1 bl
 - **Bộ chính**: tên block to không ghi chiều cao, vd `BOCHINH` (để rời, không gom cũng được).
 - **Bộ phụ**: tên block to có đuôi `_Z<cao>`, vd `BOPHU_Z25`. Số này là **mặt trên BASE bộ phụ so với mặt trên BASE bộ chính** (mm): dương là cao hơn, âm là thấp hơn, 0 là ngang nhau.
 - Trong mỗi bộ, chiều cao linh kiện vẫn đo theo tấm `BASE` của chính nó: đổi chiều cao cả bộ phụ chỉ cần sửa tên block to.
+- **Chỉnh ngay trên phần mềm**: cửa sổ xem trước có hàng **Chiều cao bộ phụ** (chỉ hiện khi bộ có bộ phụ): chọn bộ phụ (hoặc bấm 1 linh kiện của nó trên hình 3D), gõ số mới, cả bộ phụ dời theo và phần mềm kiểm lại chạm nhau. Cách đo như số `_Z`. Bản vẽ DXF không bị sửa; số này lưu cạnh bản vẽ (`.lapghep.json`), dùng cho cả PDF, STEP, hình chiếu đứng và **thắng** tên block, hình chiếu đứng. Nút **Theo bản vẽ** trả về số trong bản vẽ. Sau đó sửa chiều cao bộ phụ trong CAD thì phần mềm bỏ số chỉnh tay, theo bản vẽ và báo *cảnh báo*.
 - Ghép được nhiều bộ phụ; bộ phụ nằm lồng trong block của bộ phụ khác thì đo theo BASE của bộ chứa nó.
 - Mọi linh kiện của các bộ nằm chung trong 1 bộ lắp ráp: 3D, BOM, PDF, STEP, kiểm chạm nhau, kiểm lỗ lệch tâm. Khi tách (nổ), bộ phụ cao hơn đi lên phía ngoài bộ chính, thấp hơn thì đi xuống.
 - **File STEP** mở bằng SolidWorks: mỗi block to là 1 **cụm lắp ráp con** (subassembly) mang tên block to, bên trong là từng linh kiện của nó. Block to chèn nhiều lần giống nhau thì dùng chung 1 cụm con. Linh kiện để rời trong khung nằm thẳng ở bộ ngoài cùng; block cụm nhỏ nằm trong block to không tách thành cụm riêng. Khung chỉ có 1 block to thì block đó chính là bộ lắp ráp, không thêm tầng.
 - Tên block to nào cũng ghi chiều cao thì bộ ghi `_Z0` là bộ chính; không có `_Z0` thì báo *lỗi*.
-- Có hình chiếu đứng `HC_…` thì hình chiếu vẫn thắng, mọi block đo theo BASE của bộ chính.
+- Có hình chiếu đứng `HC_…` thì hình chiếu thắng tên block, mọi block đo theo BASE của bộ chính.
 
 ### Chỉnh chiều cao bằng hình chiếu đứng
 Khoảng cách trong tên block chỉ là **chiều cao sơ bộ**. Muốn chỉnh bằng mắt:

@@ -821,6 +821,8 @@ class BatchDialog(MinimizableDialog):
         self.done(self.SWITCH)
 
     def done(self, r):
+        if self.editor is not None:
+            self.editor.tier_height.flush()          # vừa gõ chiều cao bộ phụ đã bấm xuất / đóng ngay
         if self.view is not None:
             self.view.close_plotter()
         super().done(r)
