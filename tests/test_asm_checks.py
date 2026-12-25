@@ -1,4 +1,4 @@
-"""Tự bắt lỗi bản vẽ lắp: block vắt mép khung 'lapghep', chèn trùng, KTD thiếu Vật-liệu, lỗ 2 tấm lệch tâm."""
+"""Tự bắt lỗi bản vẽ lắp: block vắt mép khung 'lapghep', chèn trùng, KTD thiếu Vật-liệu."""
 import ezdxf
 
 from jig2d3d.core.assembly import build_assembly
@@ -42,9 +42,10 @@ def test_clean_assembly_has_none_of_the_new_warnings(tmp_path):
     assert not [m for m in msgs if any(k in m for k in ("lệch tâm", "chèn trùng", "mép khung", "Vật-liệu"))]
 
 
-def test_misaligned_holes_reported(tmp_path):
+def test_offset_holes_are_not_reported(tmp_path):
+    """Người dùng không muốn báo lỗ lệch tâm (2026-12-25)."""
     msgs = _issues(tmp_path, _doc(hole_dx=0.6))
-    assert any("lệch tâm 0.60 mm" in m and BASE in m and TOP in m for m in msgs)
+    assert len(msgs) == len(_issues(tmp_path, _doc())) and not any("Lỗ" in m or "tâm" in m for m in msgs)
 
 
 def test_duplicate_insert_reported(tmp_path):

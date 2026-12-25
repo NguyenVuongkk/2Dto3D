@@ -713,8 +713,6 @@ PATTERNS = [
      "{n} 个 KTD 零件在 CAD 中未填写 Vật-liệu 属性（命令 ABH）：{ds}。"),
     ("Block '{b}': các lần chèn ghi Vật-liệu khác nhau ({ds}), tạm lấy '{m}' – sửa cho giống nhau trong CAD.",
      "块 '{b}'：各次插入填写的 Vật-liệu 不同（{ds}），暂取 '{m}' —— 请在 CAD 中改为一致。"),
-    ("Lỗ của '{a}' và '{b}' lệch tâm {d} mm (quanh {x}, {y}): kiểm tra lỗ vít / chốt / ren có thẳng hàng không.",
-     "'{a}' 与 '{b}' 的孔偏心 {d} mm（约 {x}, {y}）：请检查螺丝孔 / 销孔 / 螺纹孔是否对齐。"),
     ("Vật liệu '{m}' (thuộc tính Vật-liệu của {b}) chưa có trong danh sách (Cài đặt → Vật liệu): "
      "BOM ghi nguyên chữ, khối lượng tính tạm {d} g/cm³.",
      "材质“{m}”（{b} 的 Vật-liệu 属性）不在列表中（设置 → 材质）：BOM 照原文填写，重量暂按 {d} g/cm³ 计算。"),

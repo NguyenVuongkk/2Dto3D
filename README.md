@@ -189,9 +189,6 @@ Ngoài ra phần mềm tự bắt các lỗi hay sót khi vẽ lắp (đối chi
   linh kiện); tâm trong khung nhưng thân lòi ra ngoài thì *cảnh báo* (khung quá nhỏ);
 - **block chèn trùng** cùng một chỗ (chép đè nhầm): *lỗi*, vì BOM sẽ đếm thừa số lượng;
 - **linh kiện mã `KTD…` chưa ghi thuộc tính `Vật-liệu`** trong CAD (lệnh ABH): *cảnh báo*, liệt kê tên block;
-- **lỗ 2 tấm lắp sát nhau lệch tâm**: lỗ tròn (≤ Ø16) cỡ gần nhau (to nhất ≤ 2,5 lần nhỏ nhất – lỗ ren / lỗ thoát /
-  thân ốc) của 2 linh kiện chồng sát nhau theo Z, tâm lỗ này nằm trong lỗ kia nhưng lệch > 0,05 mm: *cảnh báo*, ghi độ
-  lệch và vị trí. Lỗ tránh to hơn nhiều thì không so.
 
 ### Nhiều bộ lắp ráp trong 1 bản vẽ
 
@@ -217,7 +214,7 @@ Hai bộ có 2 tấm `BASE` khác nhau lắp chung: gom **mỗi bộ thành 1 bl
 - Trong mỗi bộ, chiều cao linh kiện vẫn đo theo tấm `BASE` của chính nó: đổi chiều cao cả bộ phụ chỉ cần sửa tên block to.
 - **Chỉnh ngay trên phần mềm**: cửa sổ xem trước có hàng **Chiều cao bộ phụ** (chỉ hiện khi bộ có bộ phụ): chọn bộ phụ (hoặc bấm 1 linh kiện của nó trên hình 3D), gõ số mới, cả bộ phụ dời theo và phần mềm kiểm lại chạm nhau. Cách đo như số `_Z`. Bản vẽ DXF không bị sửa; số này lưu cạnh bản vẽ (`.lapghep.json`), dùng cho cả PDF, STEP, hình chiếu đứng và **thắng** tên block, hình chiếu đứng. Nút **Theo bản vẽ** trả về số trong bản vẽ. Sau đó sửa chiều cao bộ phụ trong CAD thì phần mềm bỏ số chỉnh tay, theo bản vẽ và báo *cảnh báo*.
 - Ghép được nhiều bộ phụ; bộ phụ nằm lồng trong block của bộ phụ khác thì đo theo BASE của bộ chứa nó.
-- Mọi linh kiện của các bộ nằm chung trong 1 bộ lắp ráp: 3D, BOM, PDF, STEP, kiểm chạm nhau, kiểm lỗ lệch tâm. Khi tách (nổ), bộ phụ cao hơn đi lên phía ngoài bộ chính, thấp hơn thì đi xuống.
+- Mọi linh kiện của các bộ nằm chung trong 1 bộ lắp ráp: 3D, BOM, PDF, STEP, kiểm chạm nhau. Khi tách (nổ), bộ phụ cao hơn đi lên phía ngoài bộ chính, thấp hơn thì đi xuống.
 - **File STEP** mở bằng SolidWorks: mỗi block to là 1 **cụm lắp ráp con** (subassembly) mang tên block to, bên trong là từng linh kiện của nó. Block to chèn nhiều lần giống nhau thì dùng chung 1 cụm con. Linh kiện để rời trong khung nằm thẳng ở bộ ngoài cùng; block cụm nhỏ nằm trong block to không tách thành cụm riêng. Khung chỉ có 1 block to thì block đó chính là bộ lắp ráp, không thêm tầng.
 - Tên block to nào cũng ghi chiều cao thì bộ ghi `_Z0` là bộ chính; không có `_Z0` thì báo *lỗi*.
 - Có hình chiếu đứng `HC_…` thì hình chiếu thắng tên block, mọi block đo theo BASE của bộ chính.

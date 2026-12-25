@@ -578,15 +578,6 @@ def restack(asm: Assembly):
     _assign_layers(asm, solids)
     _check_floating(asm, solids)
     _check_interference(asm, solids)
-    _check_holes(asm)
-
-
-def _check_holes(asm: Assembly):
-    """Lỗ tròn của 2 linh kiện lắp sát nhau chồng lên nhau mà lệch tâm (lỗ vít / chốt / ren vẽ lệch)."""
-    from .hole_axes import misaligned_holes
-    for a, b, x, y, d in misaligned_holes(asm):
-        asm.issues.append(Issue("warning", f"Lỗ của '{a}' và '{b}' lệch tâm {d:.2f} mm (quanh {x:.1f}, {y:.1f}): "
-                                           "kiểm tra lỗ vít / chốt / ren có thẳng hàng không.", where=(x, y)))
 
 
 def _solid(asm: Assembly, solids: dict, i: int):
