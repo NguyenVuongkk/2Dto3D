@@ -787,19 +787,6 @@ def test_assembly_height_is_top_above_base(tmp_path):
     assert z["B3_Tren2_-4"] == (4, 6)
 
 
-def test_pdf_label_layout():
-    """Mọi nhãn ở cột bên phải: không đè nhau, không tràn khung, đường dẫn không cắt nhau."""
-    from jig2d3d.ui.asm_pdf import _cross, layout_right
-    # xếp theo chiều cao thì 2 đường dẫn cắt nhau (linh kiện thấp hơn lại nằm xa hơn về bên trái)
-    anchors = [(100, 500), (800, 520), (300, 200), (850, 210), (500, 900), (200, 950)]
-    ys = layout_right(anchors, 0, 1000, 80, 1000)
-    assert min(ys) >= 0 and max(ys) <= 1000
-    s = sorted(ys)
-    assert all(b - a >= 80 - 1e-6 for a, b in zip(s, s[1:]))
-    seg = [((1000, y), a) for y, a in zip(ys, anchors)]
-    assert not any(_cross(*seg[i], *seg[j]) for i in range(len(seg)) for j in range(i + 1, len(seg)))
-
-
 def test_assembly_pin_hits_plate_without_hole(tmp_path):
     from jig2d3d.core.assembly import build_assembly
     a = build_assembly(_asm(tmp_path, _asm_doc(pin_hole_in_tren1=False)))

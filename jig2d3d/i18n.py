@@ -304,6 +304,10 @@ ZH = {
     "DXF hình chiếu trước / sau / trái / phải, mỗi linh kiện 1 block. Chỉ để xem: chép vào bản vẽ hay kéo đi đâu cũng "
     "không đổi chiều cao lắp":
         "前 / 后 / 左 / 右视图 DXF，每个零件一个块。仅供查看：复制到图纸或移动都不会改变装配高度",
+    "Góc xoay bộ jig trên PDF": "PDF 中治具的旋转角度", "Tự chọn góc cho hình to nhất": "自动选择使图形最大的角度",
+    "Xoay bộ jig (0° = nhìn mặt trước):": "旋转治具（0° = 正对前面）：",
+    "Nhìn từ trên xuống (90° = nhìn thẳng đứng):": "俯视角度（90° = 垂直俯视）：",
+    "Lấy góc đang xem trên hình 3D": "使用当前 3D 视角", "Đang dựng bản vẽ PDF...": "正在生成 PDF 图纸...",
     "Chiều cao bộ phụ:": "副装配组高度：", "Theo bản vẽ ({z} mm)": "按图纸（{z} mm）",
     "Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "
     "Cả bộ phụ dời theo, bản vẽ DXF không bị sửa":

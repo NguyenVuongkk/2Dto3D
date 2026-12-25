@@ -175,6 +175,7 @@ class Assembly:
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
+    pdf_view: tuple[float, float] | None = None               # góc nhìn hình trong PDF (xoay, nghiêng – độ), None = tự chọn
     tiers: list[Tier] = field(default_factory=lambda: [Tier()])    # bộ chính rồi tới các bộ phụ (core/groups.py)
 
     @property
@@ -837,6 +838,8 @@ def save_positions(asm: Assembly):
         data["_order"] = {"ordered": asm.ordered, "delivery": asm.delivery}
     if asm.extra:
         data["_extra"] = extra_to_json(asm)
+    if asm.pdf_view is not None:
+        data["_pdf_view"] = list(asm.pdf_view)
     if moved := {key: {"z": t.z, "cad": t.was} for key, t in _tier_keys(asm) if t.z is not None}:
         data["_tiers"] = moved
     path = positions_path(asm)
@@ -881,6 +884,11 @@ def load_positions(asm: Assembly):
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
         for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
+        if "_pdf_view" in data:
+            turn, tilt = (float(v) for v in data["_pdf_view"])
+            if not np.isfinite([turn, tilt]).all():
+                raise ValueError("_pdf_view")
+            asm.pdf_view = turn, tilt
         moved = data.get("_tiers", {})
         for key, t in _tier_keys(asm):
             if key in moved:

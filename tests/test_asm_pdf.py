@@ -64,9 +64,9 @@ HEAD = ("BẢN VẼ", ["Kích thước"], ["Ngày giao hàng: 20/12/2026"])
 @pytest.mark.parametrize("n,full_size", [(8, True), (60, False), (300, False)])
 def test_everything_on_one_portrait_page(n, full_size):
     """Bảng ngắn giữ chữ 3,5 mm; bảng dài thì thu nhỏ chữ / bảng, không đè lên hình, không tràn trang."""
-    from jig2d3d.ui.asm_pdf import M, MIN_PIC_H, choose_page, text_px
+    from jig2d3d.ui.asm_pdf import M, MIN_PIC_H, page_options, text_px
     dev = _device()
-    page = choose_page(dev, (1600, 700), [ROW] * n, HEAD, lambda px: (300, 300, 90, 4))
+    page = page_options(dev, [ROW] * n, HEAD)[0]                                     # chữ to nhất dùng được
     w, h = page.size
     assert w < h and (page.px == text_px(dev)) == full_size
     top = h - M - page.table.height * page.table_scale
@@ -107,8 +107,7 @@ def test_qr_line_above_table(tmp_path):
     assert qr_attr(doc, ins) == "KTD002122-ABC"
     again = build_assembly(JigModel(asm.source))
     assert again.qr == "KTD002122-ABC"
-    page = asm_pdf.plan_page(_device(), asm_pdf.text_px(_device()), (1600, 700), [ROW] * 3,
-                             (*HEAD, again.qr), (300, 300, 90, 4))
+    page = asm_pdf.plan_page(_device(), asm_pdf.text_px(_device()), [ROW] * 3, (*HEAD, again.qr))
     assert page.qr == "KTD002122-ABC"
     out = tmp_path / "qr.pdf"
     asm_pdf.export_assembly_pdf(again, str(out), "test", ["#6fa8dc"] * 3, 0.6)

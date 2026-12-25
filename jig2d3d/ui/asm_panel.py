@@ -1,6 +1,7 @@
 """Khung xem 3D bộ lắp ghép: hình lớn (nét cạnh, mức tách), bảng vật liệu, xuất PDF và hình chiếu đứng."""
 from __future__ import annotations
 
+import logging
 import os
 import traceback
 
@@ -25,7 +26,9 @@ from .measure_tool import FaceMeasure, Target, pick_actor
 from .material_names import MaterialNamesDialog
 from .row_drag import RowDrag
 from . import pdf_style
-from .asm_pdf import (DEFAULT_EXPLODE, default_key, export_assembly_pdf, group_key, is_priority, natural, part_code,
+from .asm_drawing import view_of
+from .widgets import run_dialog
+from .asm_pdf import (DEFAULT_EXPLODE, AsmDrawing, default_key, export_assembly_pdf, group_key, is_priority, natural, part_code,
                       project_code, project_codes)
 from .bom_excel import export_bom_excel
 from .help_dialog import show_name_check_for
@@ -848,13 +851,13 @@ class ExtraStoreTable(QtWidgets.QTableWidget):
         self.refill()
 
 
-def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float) -> str:
+def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float, drawing: AsmDrawing | None = None) -> str:
     """Ghi bản vẽ lắp ráp PDF (ở luồng giao diện vì phải dựng ảnh 3D). Trả về thông báo lỗi, rỗng = được."""
     QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
     try:
         with busy.notice(parent, tr("Đang xuất bản vẽ PDF...")):
             export_assembly_pdf(asm, path, name, [part_color(p) for p in asm.parts], explode,
-                                mono=not pdf_style.in_color())
+                                mono=not pdf_style.in_color(), drawing=drawing)
         return ""
     except Exception as e:
         traceback.print_exc()
@@ -863,14 +866,43 @@ def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float) -> st
         QtWidgets.QApplication.restoreOverrideCursor()
 
 
-def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False):
-    """Hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF."""
+def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False, current=None):
+    """Chọn góc xoay bộ jig (xem trước nguyên trang), hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF.
+    current: góc đang xem trên khung 3D."""
+    from .pdf_view_dialog import PdfViewDialog
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+    try:
+        with busy.notice(parent, tr("Đang dựng bản vẽ PDF...")):
+            drawing = AsmDrawing(asm, name, [part_color(p) for p in asm.parts], explode, not pdf_style.in_color())
+            drawing.auto_view()
+    except Exception as e:
+        traceback.print_exc()
+        QtWidgets.QApplication.restoreOverrideCursor()
+        QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=why(e)))
+        return
+    QtWidgets.QApplication.restoreOverrideCursor()
+    try:
+        dlg = PdfViewDialog(parent, drawing, asm.pdf_view, current)
+        if run_dialog(dlg) != QtWidgets.QDialog.Accepted:
+            return
+        if dlg.view != asm.pdf_view:
+            asm.pdf_view = dlg.view
+            try:
+                save_positions(asm)
+            except OSError as e:                     # không nhớ được góc cho lần sau, vẫn xuất
+                logging.getLogger("jig2d3d").warning("Không lưu được góc nhìn PDF: %s", e)
+        _save_pdf(parent, asm, name, explode, open_after, drawing)
+    finally:
+        drawing.close()
+
+
+def _save_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool, drawing: AsmDrawing):
     settings = QtCore.QSettings("jig2d3d", "jig2d3d")
     start = os.path.join(str(settings.value("pdf_dir", "")), name + ".pdf")
     path, _ = QtWidgets.QFileDialog.getSaveFileName(parent, tr("Xuất bản vẽ lắp ráp PDF"), start, "PDF (*.pdf)")
     if not path:
         return
-    error = write_pdf(parent, asm, path, name, explode)
+    error = write_pdf(parent, asm, path, name, explode, drawing)
     if error:
         QtWidgets.QMessageBox.warning(parent, "PDF", tr("Lỗi xuất PDF:\n{e}", e=error))
         show_name_check_for(parent, tr("Lỗi xuất PDF:\n{e}", e=error))
@@ -1086,7 +1118,13 @@ class AssemblyView(QtWidgets.QWidget):
 
     def export_pdf(self):
         """Bản vẽ lắp ráp PDF, đúng mức tách đang chọn (nút ở góc phải dưới cửa sổ xem trước)."""
-        ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, pdf_style.open_after())
+        ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, pdf_style.open_after(),
+                       current=self.view_angle())
+
+    def view_angle(self) -> tuple[float, float]:
+        """Góc đang xem trên khung 3D (xoay, nghiêng – độ)."""
+        c = self.plotter.renderer.GetActiveCamera()
+        return view_of(np.subtract(c.GetPosition(), c.GetFocalPoint()), c.GetViewUp())
 
     def export_views(self):
         ask_export_views(self, self.asm)

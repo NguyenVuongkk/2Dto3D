@@ -166,7 +166,7 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
 
     # 3 nút xuất tách riêng ở hàng dưới cùng; khung 3D không còn nút xuất / chi phí / khung bản vẽ
     calls = []
-    monkeypatch.setattr(asm_panel, "ask_export_pdf", lambda parent, a, name, explode, open_after: calls.append(("pdf", explode)))
+    monkeypatch.setattr(asm_panel, "ask_export_pdf", lambda parent, a, name, explode, open_after, current: calls.append(("pdf", explode)))
     monkeypatch.setattr(asm_panel, "ask_export_views", lambda parent, a: calls.append("views"))
     dlg.view.sl.setValue(40)
     dlg.btn_pdf.click()

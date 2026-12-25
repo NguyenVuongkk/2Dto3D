@@ -246,7 +246,8 @@ phóng bằng chuột) với:
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - **bấm 1 linh kiện trên hình 3D**: linh kiện đổi màu vàng, dòng của nó trong bảng bên phải sáng lên (tự cuộn tới), cạnh chuột hiện nút **Ẩn** (chỉ cái vừa bấm) và **Ẩn cả N cái giống nhau** (cả dòng). Bấm ra ngoài hoặc **Esc** thì bỏ chọn. Ẩn ở đây giống bỏ tích trong bảng: không vào PDF, Excel, STEP lắp ráp; dòng chỉ ẩn bớt vài cái thì ô tích ở trạng thái nửa chừng, cột **SL** đếm số cái còn hiện. Đang bật **Đo mặt** thì bấm là chọn mặt để đo
 - nút **Hiện tất cả** ở đầu bảng linh kiện: hiện lại mọi linh kiện đã ẩn, trên nút ghi số cái đang ẩn
-- chú thích linh kiện dồn hết về 1 cột bên phải hình (chữ nhỏ hơn chữ bảng một chút), thứ tự chú thích chọn sao cho mũi tên ít cắt nhau nhất, còn chỗ thì giãn cách cho dễ đọc; đầu mũi tên được dời trong linh kiện (nhóm linh kiện giống nhau thì chỉ vào cái nằm thoáng nhất) cho không chụm vào nhau; hình 3D phóng to hết phần còn lại của trang
+- **hình trong PDF là bản vẽ nét**: chỉ có nét thấy, không tô màu; đường bao từng linh kiện đậm (0,3 mm), cạnh bên trong mảnh (0,2 mm), độ nét 600 dpi. Hình dùng hết bề ngang trang; chú thích nằm ở **cả 2 lề**, vào chỗ trống quanh hình, chữ to bằng chữ bảng nếu đủ chỗ. Phần mềm chọn chỗ cho đường dẫn ngắn, ít cắt nhau và không chạy qua chữ khác; đầu mũi tên dời trong linh kiện (nhóm giống nhau thì chỉ vào cái nằm thoáng nhất) cho không chụm vào nhau
+- **góc xoay bộ jig trên PDF**: bấm **Xuất PDF** hiện hộp xem trước nguyên trang. Mặc định **tự chọn góc cho hình to nhất**; hoặc kéo 2 thanh **Xoay** / **Nhìn từ trên xuống**, hoặc **Lấy góc đang xem trên hình 3D**. Góc đã chọn nhớ theo bản vẽ (`.lapghep.json`)
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất PDF** (góc phải bên dưới, cạnh **Xuất hình chiếu đứng** và **Xuất STEP**): bản vẽ lắp ráp **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
@@ -255,7 +256,7 @@ phóng bằng chuột) với:
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
   cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
-  càng nhỏ. PDF in **đen trắng** (màu linh kiện đổi thành xám); tích ô **PDF có màu** ở **Cài đặt → Hiển thị / PDF** thì giữ màu như trên hình 3D –
+  càng nhỏ. PDF in **đen trắng, chỉ có nét**; tích ô **PDF có màu** ở **Cài đặt → Hiển thị / PDF** thì tô màu linh kiện như trên hình 3D –
   lựa chọn này được nhớ, áp dụng cho mọi PDF. Ô **Mở PDF sau khi xuất** (cùng chỗ, mặc định bật) tự mở file vừa tạo. **Xuất STEP** chỉ ra file STEP,
   không tự xuất kèm PDF;
 - **Mã hạng mục trên PDF** (tab Lắp ghép, cạnh số bộ jig): chọn mã KTD có trong bộ hoặc gõ mã bất kỳ để in ở tiêu đề

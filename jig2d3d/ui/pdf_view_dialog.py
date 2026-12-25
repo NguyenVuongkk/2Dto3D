@@ -1,0 +1,138 @@
+"""Hộp chọn góc xoay của bộ jig trên bản vẽ PDF, xem trước nguyên trang giấy."""
+from __future__ import annotations
+
+import traceback
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ..core.safe_file import why
+from ..i18n import tr
+from . import theme
+from .asm_pdf import A4, AsmDrawing
+
+PREVIEW_DPI = 170
+
+
+class _Angle(QtWidgets.QWidget):
+    """Thanh trượt + ô số của 1 góc."""
+    changed = QtCore.Signal()
+
+    def __init__(self, low: int, high: int):
+        super().__init__()
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.box = QtWidgets.QSpinBox()
+        self.box.setSuffix("°")
+        self.box.setKeyboardTracking(False)
+        for w in (self.slider, self.box):
+            w.setRange(low, high)
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.box)
+        self.slider.valueChanged.connect(self.box.setValue)
+        self.box.valueChanged.connect(self.slider.setValue)
+        self.box.valueChanged.connect(lambda _: self.changed.emit())
+
+    def value(self) -> int:
+        return self.box.value()
+
+    def show_value(self, v: float):
+        for w in (self.slider, self.box):
+            w.blockSignals(True)
+            w.setValue(round(v))
+            w.blockSignals(False)
+
+
+class PdfViewDialog(QtWidgets.QDialog):
+    """exec() = Accepted thì `view` là góc đã chọn (None = tự chọn góc cho hình to nhất)."""
+
+    def __init__(self, parent, drawing: AsmDrawing, view, current=None):
+        """current: góc đang xem trên khung 3D (None = không có)."""
+        super().__init__(parent)
+        self.drawing, self.view = drawing, view
+        self.setWindowTitle(tr("Góc xoay bộ jig trên PDF"))
+        lay = QtWidgets.QHBoxLayout(self)
+        self.page = QtWidgets.QLabel()
+        self.page.setAlignment(QtCore.Qt.AlignCenter)
+        high = min(900, self.screen().availableGeometry().height() - 120)
+        self.page.setFixedSize(round(high * A4[0] / A4[1]), high)
+        lay.addWidget(self.page)
+        side = QtWidgets.QVBoxLayout()
+        lay.addLayout(side)
+        self.auto = QtWidgets.QCheckBox(tr("Tự chọn góc cho hình to nhất"))
+        self.auto.setChecked(view is None)
+        side.addWidget(self.auto)
+        self.turn, self.tilt = _Angle(-180, 180), _Angle(-90, 90)
+        for text, w in (("Xoay bộ jig (0° = nhìn mặt trước):", self.turn), ("Nhìn từ trên xuống (90° = nhìn thẳng đứng):", self.tilt)):
+            side.addWidget(QtWidgets.QLabel(tr(text)))
+            side.addWidget(w)
+            w.changed.connect(self._angle_changed)
+        self.btn_current = QtWidgets.QPushButton(tr("Lấy góc đang xem trên hình 3D"))
+        self.btn_current.setAutoDefault(False)
+        self.btn_current.setVisible(current is not None)
+        self.btn_current.clicked.connect(lambda: self.set_view(current))
+        side.addWidget(self.btn_current)
+        self.error = QtWidgets.QLabel()
+        self.error.setWordWrap(True)
+        theme.set_prop(self.error, role="muted")
+        side.addWidget(self.error)
+        side.addStretch(1)
+        row = QtWidgets.QHBoxLayout()
+        self.ok, cancel = QtWidgets.QPushButton(tr("Xuất PDF")), QtWidgets.QPushButton(tr("Huỷ"))
+        theme.set_prop(self.ok, primary="true")
+        self.ok.setDefault(True)
+        self.ok.clicked.connect(self.accept)
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        row.addStretch(1)
+        row.addWidget(self.ok)
+        row.addWidget(cancel)
+        side.addLayout(row)
+        self._wait = QtCore.QTimer(self)                 # kéo thanh trượt: vẽ lại khi dừng tay
+        self._wait.setSingleShot(True)
+        self._wait.setInterval(150)
+        self._wait.timeout.connect(self.redraw)
+        self.auto.toggled.connect(self._auto_changed)
+        self._show_angles()
+        self._wait.start()
+
+    def _show_angles(self):
+        turn, tilt = self.view if self.view is not None else self.drawing.auto_view()
+        self.turn.show_value(turn)
+        self.tilt.show_value(tilt)
+
+    def _angle_changed(self):
+        self.set_view((float(self.turn.value()), float(self.tilt.value())))
+
+    def set_view(self, view):
+        self.view = view
+        self.auto.blockSignals(True)
+        self.auto.setChecked(view is None)
+        self.auto.blockSignals(False)
+        self._show_angles()
+        self._wait.start()
+
+    def _auto_changed(self, on: bool):
+        self.set_view(None if on else self.drawing.auto_view())
+
+    def redraw(self):
+        """Vẽ lại trang xem trước (cùng mã vẽ với file PDF)."""
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            d = self.drawing.plan(self.view)
+            dpr = self.devicePixelRatioF()
+            img = QtGui.QImage(round(self.page.width() * dpr), round(self.page.height() * dpr), QtGui.QImage.Format_RGB32)
+            img.fill(QtCore.Qt.white)
+            pt = QtGui.QPainter(img)
+            pt.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.SmoothPixmapTransform)
+            pt.scale(img.width() / A4[0], img.height() / A4[1])
+            self.drawing.paint(pt, d, self.drawing.image(d, PREVIEW_DPI))
+            pt.end()
+            img.setDevicePixelRatio(dpr)
+            self.page.setPixmap(QtGui.QPixmap.fromImage(img))
+            self.error.clear()
+        except Exception as e:
+            traceback.print_exc()
+            self.error.setText(tr("Lỗi xuất PDF:\n{e}", e=why(e)))
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()

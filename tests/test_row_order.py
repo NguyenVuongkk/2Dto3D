@@ -245,9 +245,8 @@ def test_pdf_is_black_and_white_unless_asked(tmp_path):
 
 
 def test_gray_keeps_brightness_order():
-    from jig2d3d.ui.pdf_style import DARKEST, gray
+    from jig2d3d.ui.pdf_style import gray
     assert gray("#ffffff") == "#ffffff" and gray("#000000") == "#000000"
-    assert gray("#ffffff", DARKEST) == "#ffffff" and int(gray("#000000", DARKEST)[1:3], 16) > 100
     assert gray("#ffff00") > gray("#0000ff")
 
 

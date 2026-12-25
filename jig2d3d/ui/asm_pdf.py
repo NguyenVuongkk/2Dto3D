@@ -5,9 +5,9 @@ chính, khối lượng cả bộ, ngày khách đặt đơn và ngày giao hàn
 Luôn gọn trong ĐÚNG 1 trang A4 dọc: hình ở trên, bảng ở dưới (choose_page). Chữ cao 3,5 mm khi in; nhiều
 linh kiện quá thì thu nhỏ dần chữ, rồi thu nhỏ bảng. Ô và nhãn dài thì xuống dòng, không cắt.
 
-Dựng ảnh offscreen 2 lượt cùng góc nhìn: lượt 1 mỗi linh kiện 1 màu mã số (để biết chỗ nào nhìn thấy được,
-đầu mũi tên đặt đúng lên linh kiện đó), lượt 2 là hình đẹp nền trắng có cạnh. Chữ và mũi tên vẽ bằng Qt
-nên giữ được tiếng Việt / 中文 và sắc nét khi phóng to.
+Hình (ui/asm_drawing.py) là bản vẽ nét: chỉ có nét thấy, không tô; chọn 'PDF có màu' thì mới tô màu linh kiện. Hình dùng
+hết bề ngang trang, chú thích nằm vào chỗ trống quanh hình ở 2 lề. Góc nhìn: Assembly.pdf_view, chưa chọn thì tự lấy góc
+cho hình to nhất. Chữ và mũi tên vẽ bằng Qt nên giữ được tiếng Việt / 中文 và sắc nét khi phóng to.
 
 Chốt đã tách ra có nét đứt mờ dọc trục nối về đúng chỗ lắp (pin_axes), vẽ đè lên hình để không bị tấm che đứt.
 Lỗ ren và vị trí bắt ốc giữa các linh kiện khác cũng nối bằng nét đứt đó (core/hole_axes.py), chỉ vẽ phần
@@ -23,18 +23,16 @@ from dataclasses import dataclass
 import numpy as np
 from PySide6 import QtCore, QtGui
 
-from ..core.assembly import Assembly, explode_offsets, manual_ranks
+from ..core.assembly import Assembly, manual_ranks
 from ..core.bom import machined_parts, part_code_of, row_parts, standard_parts
 from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from . import pdf_style
+from .asm_drawing import (AUTO_VIEWS, ELBOW, MAX_SIDE, RENDER, Camera, Layout, Scene, fit_picture, place_labels, profile,
+                          view_axes)
 from .view3d import fmt_mass
 
-RENDER = (2000, 1600)       # khung dựng ảnh mã số linh kiện
-QUALITY = 2                 # hình trong PDF nét gấp mấy lần khung trên (~500 dpi trên giấy A4)
-EDGE_WIDTH = 2              # bề dày nét cạnh, tính theo khung RENDER
-VIEW = (0.9, -1.0, 0.85)    # hướng nhìn trục đo
 DEFAULT_EXPLODE = 0.0       # mức tách đặt sẵn mỗi lần mở: chưa phân tách (lắp khít)
 PRIORITY_CODE = "KTD"       # linh kiện có chữ này trong tên đứng trước trong bảng
 ANCHOR_INSET = 20           # đầu mũi tên cách mép phần nhìn thấy ít nhất chừng này (theo khung RENDER)
@@ -45,12 +43,11 @@ A4 = (210 * DPMM, 297 * DPMM)               # khổ dọc
 FRAME = 50                  # khung bản vẽ cách mép giấy
 M = 70                      # nội dung cách mép giấy
 PAD_X, PAD_Y = 14, 4        # lề trong ô bảng
-LEAD = 40                   # đoạn dẫn ngắn nhất giữa cột nhãn và hình
-LABEL_W = 360               # nhãn rộng hơn thì xuống dòng
-LABEL_K = 0.85              # chữ chú thích linh kiện nhỏ hơn chữ bảng chừng này
-SPREAD = 1.5                # khoảng cách 2 nhãn liền nhau, theo chiều cao 1 nhãn (hết chỗ thì co lại)
+LABEL_W = 620               # nhãn rộng hơn thì xuống dòng (1 nhãn 3 dòng làm mọi nhãn tốn chỗ, nên để rộng)
+LABEL_KS = (1.0, 0.92, 0.85, 0.78)      # cỡ chữ chú thích so với chữ bảng: thử bằng nhau trước
+GOOD = 0.88                 # hình đạt chừng này so với cỡ to nhất có thể thì giữ cỡ chữ lớn, không đổi lấy hình to hơn
+DPI = 600                   # độ nét của hình khi in
 MIN_PIC_H = 1200            # vùng hình 3D cao ít nhất chừng này, bảng dài hơn thì phải thu nhỏ
-MIN_PIC_W = 940             # vùng hình hẹp hơn thì giảm cỡ chữ để cột nhãn bớt rộng
 # tiêu đề cột; bảng gọn gộp Dài/Rộng/Cao thành 1 cột (khổ dọc, hoặc bảng đặt bên phải)
 COLUMNS = ("STT", "Mã bản vẽ", "Tên linh kiện", "Dài (mm)", "Rộng (mm)", "Cao (mm)", "Vật liệu", "SL/bộ",
            "SL tổng", "Trọng lượng/bộ")
@@ -70,75 +67,6 @@ def pin_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         out.append(((x, y, p.z0 + dz), (x, y, p.z0)))
     return out
-
-
-def _render(asm: Assembly, explode: float, colors: list[str]):
-    """Trả về (ảnh RGB cỡ RENDER×QUALITY, bản đồ mã linh kiện cỡ RENDER: 0 = nền, i+1 = linh kiện thứ i,
-    vị trí các linh kiện bị che, các đoạn nét đứt (trục chốt, lỗ ren - ốc) trên bản đồ mã)."""
-    import pyvista as pv
-    meshes = []
-    offsets = explode_offsets(asm, explode)
-    for p, dz in zip(asm.parts, offsets):
-        faces = np.hstack([np.full((len(p.tris), 1), 3), p.tris]).ravel()
-        meshes.append(pv.PolyData(p.world_verts() + np.array([0.0, 0.0, dz]), faces))
-    pl = pv.Plotter(off_screen=True, window_size=list(RENDER))
-    try:
-        pl.disable_anti_aliasing()              # màu mã số không được pha trộn
-        pl.set_background("black")
-        for i, m in enumerate(meshes):
-            n = i + 1
-            pl.add_mesh(m, color=(n % 256 / 255, n // 256 / 255, 0.0), lighting=False)
-        pl.enable_parallel_projection()
-        pl.view_vector(VIEW, viewup=(0, 0, 1))
-        pl.reset_camera()
-        raw = pl.screenshot(return_img=True)
-        ids = raw[..., 0].astype(np.int32) + raw[..., 1].astype(np.int32) * 256
-        camera = pl.camera_position
-        scale = pl.camera.parallel_scale
-
-        def on_image(point) -> tuple[float, float]:
-            r = pl.renderer
-            r.SetWorldPoint(*point, 1.0)
-            r.WorldToDisplay()
-            x, y, _ = r.GetDisplayPoint()
-            return float(x), float(ids.shape[0] - y)
-
-        # linh kiện bị che hoàn toàn: lấy tâm của nó chiếu lên ảnh
-        seen = np.bincount(ids.ravel(), minlength=len(meshes) + 1)
-        hidden = {i: on_image(m.center) for i, m in enumerate(meshes) if not seen[i + 1]}
-        links = hole_axes(asm, offsets)
-        if links:
-            links = visible_spans(links, np.concatenate([m.points[m.faces.reshape(-1, 4)[:, 1:]] for m in meshes]),
-                                  VIEW)
-        axes = [(on_image(a), on_image(b)) for a, b in pin_axes(asm, offsets) + links]
-    finally:
-        pl.close()
-
-    pl = pv.Plotter(off_screen=True, window_size=[v * QUALITY for v in RENDER])
-    try:
-        pl.set_background("white")
-        outlines: dict[int, tuple] = {}         # lưới dùng chung -> (nét cạnh, chỗ đặt lúc trích)
-        for p, m, c, dz in zip(asm.parts, meshes, colors, offsets):
-            face = pl.add_mesh(m, color=c, smooth_shading=False, ambient=0.42, diffuse=0.7, specular=0.05)
-            face.mapper.SetResolveCoincidentTopologyToPolygonOffset()      # mặt không đè đứt nét cạnh
-            at = np.array([p.x0, p.y0, p.z0 + dz])
-            if id(p.verts) not in outlines:
-                outlines[id(p.verts)] = (m.extract_feature_edges(
-                    feature_angle=30, boundary_edges=False, non_manifold_edges=False, manifold_edges=False), at)
-                edges = outlines[id(p.verts)][0]
-            else:                               # ốc, chốt lặp lại: chép nét cạnh sang chỗ mới
-                first, was = outlines[id(p.verts)]
-                edges = first.copy()
-                edges.points = np.asarray(first.points) + (at - was)
-            pl.add_mesh(edges, color="#1a1a1a", line_width=EDGE_WIDTH * QUALITY)
-        pl.enable_parallel_projection()
-        pl.camera_position = camera
-        pl.camera.parallel_scale = scale
-        pl.enable_anti_aliasing("ssaa")
-        img = np.ascontiguousarray(pl.screenshot(return_img=True)[..., :3])
-    finally:
-        pl.close()
-    return img, ids, hidden, axes
 
 
 def _pixels_by_part(ids: np.ndarray, n: int) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -236,65 +164,6 @@ def spread_anchors(ids: np.ndarray, n: int, groups: list[list[int]], hidden: dic
     return pts
 
 
-def _spread(desired: list[float], top: float, bottom: float, gap: float) -> list[float]:
-    """y các nhãn theo thứ tự đã chọn: gần y mong muốn nhất, cách nhau ít nhất gap, nằm trong top..bottom."""
-    gap = min(gap, (bottom - top) / max(len(desired) - 1, 1))
-    ys: list[float] = []
-    for d in desired:
-        ys.append(max(d, ys[-1] + gap if ys else top))
-    limit = bottom
-    for k in range(len(ys) - 1, -1, -1):          # đẩy ngược lên nếu tràn đáy
-        ys[k] = min(ys[k], limit)
-        limit = ys[k] - gap
-    return ys
-
-
-def _cross(a, b, c, d) -> bool:
-    """Đoạn ab và cd cắt nhau (không tính chạm đầu mút)."""
-    def side(p, q, r):
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
-
-
-def layout_right(anchors, top: float, bottom: float, row_h: float, elbow: float) -> list[float]:
-    """Tất cả nhãn ở 1 cột bên phải: y của từng nhãn (theo thứ tự anchors).
-
-    Đường dẫn đi từ (elbow, y nhãn) tới đầu mũi tên. Bắt đầu xếp theo chiều cao linh kiện, rồi thử đổi chỗ
-    từng cặp nhãn gần nhau, giữ cách nào ít đường dẫn cắt nhau nhất (hoà thì lấy tổng đường dẫn ngắn hơn)."""
-    n = len(anchors)
-    if not n:
-        return []
-
-    gap = row_h * SPREAD                           # còn chỗ thì giãn nhãn ra cho dễ đọc
-
-    def cost(order):
-        want = [anchors[i][1] for i in order]
-        span = gap * (n - 1)                        # cả cột nhãn đặt quanh giữa các linh kiện, không dồn 1 phía
-        first = min(max(sum(want) / n - span / 2, top), max(bottom - span, top))
-        ys = _spread([max(w, first + k * gap * 0.5) for k, w in enumerate(want)], top, bottom, gap)
-        seg = [((elbow, y), anchors[i]) for i, y in zip(order, ys)]
-        hits = sum(_cross(*seg[a], *seg[b]) for a in range(n) for b in range(a + 1, n))
-        length = sum(math.hypot(e[0] - t[0], e[1] - t[1]) for e, t in seg)
-        return (hits, length), ys
-
-    order = sorted(range(n), key=lambda i: (anchors[i][1], -anchors[i][0]))
-    best, ys = cost(order)
-    better = True
-    while better:
-        better = False
-        for a in range(n - 1):
-            for b in range(a + 1, min(a + 4, n)):
-                trial = order[:]
-                trial[a], trial[b] = trial[b], trial[a]
-                c, t_ys = cost(trial)
-                if c < best:
-                    order, best, ys, better = trial, c, t_ys, True
-    out = [0.0] * n
-    for i, y in zip(order, ys):
-        out[i] = y
-    return out
-
-
 def drawing_code(p) -> str:
     """Mã bản vẽ = tên block bỏ phần đuôi vị trí lắp và khoảng cách."""
     return part_code_of(p)
@@ -332,19 +201,6 @@ def part_cells(p) -> tuple:
     """(mã, tên, dài, rộng, dày, vật liệu) ghi vào bảng BOM."""
     x0, y0, x1, y1 = p.plate.bounds
     return drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material
-
-
-def label_groups(asm: Assembly, hidden: dict) -> list[tuple[int, int]]:
-    """[(chỉ số linh kiện đại diện, số lượng)] – mỗi nhóm giống nhau chỉ chú thích 1 lần.
-    Đại diện ưu tiên linh kiện nhìn thấy được (không bị che)."""
-    groups: dict[tuple, list[int]] = {}
-    for i, p in enumerate(asm.parts):
-        groups.setdefault(group_key(p), []).append(i)
-    out = []
-    for idx in groups.values():
-        rep = next((i for i in idx if i not in hidden), idx[0])
-        out.append((rep, len(idx)))
-    return out
 
 
 def total_mass_text(parts) -> str:
@@ -645,23 +501,26 @@ def best_table(device, px: int, rows, max_w: float) -> Table | None:
 
 @dataclass
 class Page:
-    """Bố cục trang A4 dọc: tiêu đề ở trên, hình ở giữa, bảng ở dưới."""
-    px: int                      # cỡ chữ
+    """Khung trang A4 dọc: tiêu đề ở trên, vùng hình + chú thích ở giữa (hết bề ngang), bảng ở dưới."""
+    px: int                      # cỡ chữ bảng
     size: tuple[int, int]
-    area: QtCore.QRectF          # vùng đặt hình 3D
-    right: float                 # mép phải của vùng hình + nhãn
+    area: QtCore.QRectF          # vùng đặt hình và chú thích
     head: list[tuple[int, bool, list[str]]]      # tiêu đề: (cỡ chữ, đậm, các dòng)
     table: Table
     table_scale: float           # < 1: bảng phải thu nhỏ thêm cho vừa trang
-    scale: float                 # hệ số phóng hình
-    fits: bool                   # nhãn mỗi bên đủ chỗ, hình đủ rộng
     qr: str = ""                 # nội dung khắc QR, in 1 dòng ngay trên bảng ('' = không in)
 
+    @property
+    def right(self) -> float:
+        return self.size[0] - M
 
-def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tuple[float, float, float, int],
-              table_scale: float = 1.0) -> Page | None:
-    """Tính 1 phương án. pic: cỡ ảnh đã cắt; heading: (tiêu đề, các mục thông tin chung, các mục đơn hàng);
-    labels: (rộng cột trái, rộng cột phải, cao 1 nhãn, số nhãn nhiều nhất 1 bên).
+    @property
+    def box(self) -> tuple[float, float, float, float]:
+        return self.area.x(), self.area.y(), self.area.width(), self.area.height()
+
+
+def plan_page(device, px: int, rows, heading, table_scale: float = 1.0) -> Page | None:
+    """Khung trang ở 1 cỡ chữ. heading: (tiêu đề, các mục thông tin chung, các mục đơn hàng[, nội dung QR]).
     None = bảng không đặt vừa hoặc không còn đủ chỗ cho hình."""
     W, H = A4
     right = W - M
@@ -686,32 +545,78 @@ def plan_page(device, px: int, pic: tuple[int, int], rows, heading, labels: tupl
         head.append((size, bold, parts))
         top += len(parts) * math.ceil(fm.lineSpacing())
     top += 20
-    left_w, right_w, label_h, n_side = labels
-    lead_l = left_w + LEAD if left_w else 0          # không có cột nhãn trái: hình sát lề trái
-    area = QtCore.QRectF(M + lead_l, top, right - M - lead_l - right_w - LEAD, bottom - top)
-    if area.width() < 200 or area.height() < MIN_PIC_H:
+    area = QtCore.QRectF(M, top, right - M, bottom - top)
+    if area.height() < MIN_PIC_H:
         return None
-    scale = min(area.width() / pic[0], area.height() / pic[1])
-    fits = n_side * label_h <= area.height() and area.width() >= MIN_PIC_W
-    return Page(px, A4, area, right, head, table, table_scale, scale, fits, qr)
+    return Page(px, A4, area, head, table, table_scale, qr)
 
 
-def choose_page(device, pic, rows, heading, measure) -> Page:
-    """Trang A4 dọc duy nhất: lấy cỡ chữ to nhất mà bảng, nhãn và hình cùng vừa; hết cỡ chữ thì thu nhỏ
-    bảng. measure(px) -> labels của plan_page ở cỡ chữ đó."""
-    for cap in CAPS_MM:
-        px = text_px(device, cap)
-        labels = measure(px)
-        page = plan_page(device, px, pic, rows, heading, labels)
-        if page is not None and page.fits:
-            return page
+def page_options(device, rows, heading) -> list[Page]:
+    """Các khung trang dùng được, chữ từ to xuống nhỏ. Hết cỡ chữ vẫn không vừa thì thu nhỏ bảng."""
+    out = [p for cap in CAPS_MM if (p := plan_page(device, text_px(device, cap), rows, heading)) is not None]
     k = 1.0
-    while page is None and k > 0.05:
+    while not out and k > 0.05:
         k *= 0.92
-        page = plan_page(device, px, pic, rows, heading, labels, k)
-    if page is None:
+        page = plan_page(device, text_px(device, CAPS_MM[-1]), rows, heading, k)
+        out = [page] if page is not None else []
+    if not out:
         raise ValueError(tr("Quá nhiều linh kiện, không xếp vừa 1 trang A4."))
-    return page
+    return out
+
+
+@dataclass
+class Labels:
+    """Chữ các chú thích ở 1 cỡ chữ."""
+    px: int
+    texts: list[tuple[list[str], list[str]]]     # mỗi nhãn: (các dòng trên đường dẫn, các dòng dưới)
+    widths: list[float]
+    line_h: float
+    above: int                                   # số dòng nhiều nhất trên / dưới đường dẫn
+    below: int
+
+    @property
+    def line(self) -> float:
+        """Đường dẫn nằm dưới mép trên của nhãn chừng này."""
+        return self.above * self.line_h + 6
+
+    @property
+    def height(self) -> float:
+        return self.line + self.below * self.line_h + 16
+
+
+def make_labels(device, px: int, parts: list[tuple]) -> Labels:
+    """parts: [(linh kiện, số lượng)]."""
+    fm = QtGui.QFontMetricsF(_font(px, True), device)
+    texts = [label_lines(fm, p, qty) for p, qty in parts]
+    widths = [max(fm.horizontalAdvance(t) for half in t2 for t in half) for t2 in texts]
+    return Labels(px, texts, widths, 1.17 * px, *(max(len(t[k]) for t in texts) for k in (0, 1)))
+
+
+def choose_page(pages: list[Page], sides, width: float, labels_at) -> tuple[Page, Labels, tuple]:
+    """Chữ to nhất mà hình vẫn gần to nhất có thể. sides, width: bao hình (asm_drawing.profile); labels_at(px) -> Labels.
+    Trả về (khung trang, chú thích, kết quả fit_picture)."""
+    last = pages[-1]
+    full = min(last.area.width() / width, last.area.height() / len(sides))       # hình to nhất: chưa kể chú thích
+    best = None
+    for page in pages:
+        for k in LABEL_KS:
+            labels = labels_at(round(page.px * k))
+            fit = fit_picture(sides, width, page.box, labels.widths, labels.height)
+            if fit is None:
+                continue
+            if fit[0] >= GOOD * full:
+                return page, labels, fit
+            if best is None or fit[0] > best[2][0] * 1.08:       # chữ nhỏ hơn phải đổi được hình to hơn hẳn
+                best = page, labels, fit
+    px = last.px
+    while best is None:                                          # quá nhiều chú thích: thu nhỏ chữ chú thích tới khi đủ chỗ
+        px = int(px * 0.88)
+        if px < 4:
+            raise ValueError(tr("Quá nhiều linh kiện, không xếp vừa 1 trang A4."))
+        labels = labels_at(px)
+        fit = fit_picture(sides, width, last.box, labels.widths, labels.height, 0.25)
+        best = (last, labels, fit) if fit is not None else None
+    return best
 
 
 def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: float, mono: bool = True):
@@ -736,137 +641,189 @@ def _draw_table(pt: QtGui.QPainter, table: Table, px: int, left: float, top: flo
         y += h
 
 
-def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
-                        explode: float = DEFAULT_EXPLODE, mono: bool = True):
-    """Ghi bản vẽ lắp ráp ra PDF 1 trang A4 dọc. colors: màu từng linh kiện theo thứ tự asm.parts;
-    explode: mức tách 0..1 người dùng đã chọn; mono: đen trắng, màu linh kiện đổi thành xám cùng độ sáng."""
-    if mono:
-        colors = [pdf_style.gray(c, pdf_style.DARKEST) for c in colors]
-    asm = asm.only_shown()                      # linh kiện bỏ tích không vào bản vẽ
-    if not asm.parts:
-        raise ValueError(tr("Không có gì để xuất."))
-    img, ids, hidden, axes = _render(asm, explode, colors)
-    lbl = label_groups(asm, hidden)                       # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
-    members: dict[tuple, list[int]] = {}
-    for i, p in enumerate(asm.parts):
-        members.setdefault(group_key(p), []).append(i)
-    anchors = spread_anchors(ids, len(asm.parts),         # đầu mũi tên không chụm vào nhau
-                             [members[group_key(asm.parts[i])] for i, _ in lbl], hidden)
+@dataclass
+class Drawing:
+    """1 trang đã tính xong bố cục theo 1 góc nhìn."""
+    view: tuple[float, float]
+    page: Page
+    labels: Labels
+    layout: Layout
+    camera: Camera               # đúng phần hình đã cắt viền, ở độ phân giải RENDER
+    anchors: list[tuple]         # đầu mũi tên trên giấy
+    axes: list[tuple]            # nét đứt trên giấy
 
-    # cắt bỏ viền trắng quanh hình
-    ys, xs = np.nonzero(ids)
-    pad = 10
-    ends = [pt_ for axis in axes for pt_ in axis]              # đầu nét đứt cũng phải nằm trong hình
-    xs = np.concatenate([xs, [x for x, _ in ends]])
-    ys = np.concatenate([ys, [y for _, y in ends]])
-    x0, y0 = max(int(xs.min()) - pad, 0), max(int(ys.min()) - pad, 0)
-    x1, y1 = min(int(xs.max()) + pad, ids.shape[1]), min(int(ys.max()) + pad, ids.shape[0])
-    zoom = img.shape[1] / ids.shape[1]          # ảnh đẹp lớn hơn ảnh mã số bấy nhiêu lần
-    crop = np.ascontiguousarray(img[round(y0 * zoom):round(y1 * zoom), round(x0 * zoom):round(x1 * zoom)])
-    ch, cw = crop.shape[:2]
-    qimg = QtGui.QImage(crop.data, cw, ch, 3 * cw, QtGui.QImage.Format_RGB888).copy()
-    if mono:
-        qimg = qimg.convertToFormat(QtGui.QImage.Format_Grayscale8)      # không còn chút màu nào, file cũng nhẹ hơn
 
-    pdf = QtGui.QPdfWriter(path)
-    pdf.setPageSize(QtGui.QPageSize(QtGui.QPageSize.A4))
-    pdf.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
-    pdf.setResolution(25 * DPMM + 4)            # 254 dpi: 10 đơn vị = 1 mm
-    pdf.setTitle(title)
+class AsmDrawing:
+    """Bản vẽ lắp ráp: đổi góc nhìn nhiều lần không phải dựng lại từ đầu (hộp chọn góc xoay). Dùng xong gọi close()."""
 
-    pdf.setPageOrientation(QtGui.QPageLayout.Portrait)
-    # mọi nhãn dồn về 1 cột bên phải hình (layout_right xếp thứ tự cho đường dẫn ít cắt nhau)
-    def labels_at(px: int):
-        """(font metrics, chữ từng nhãn, độ rộng cột nhãn, số dòng nhiều nhất trên / dưới đường dẫn, cao 1 nhãn)."""
-        fm = QtGui.QFontMetricsF(_font(round(px * LABEL_K), True), pdf)
-        texts = [label_lines(fm, asm.parts[i], qty) for i, qty in lbl]
-        width = max((fm.horizontalAdvance(t) for t2 in texts for half_ in t2 for t in half_), default=0) + 12
-        n_above, n_below = (max(len(t[k]) for t in texts) for k in (0, 1))
-        label_h = (n_above + n_below + 0.4) * fm.lineSpacing() + 12          # chừa khe giữa 2 nhãn
-        return fm, texts, width, n_above, n_below, label_h
+    def __init__(self, asm: Assembly, title: str, colors: list[str], explode: float = DEFAULT_EXPLODE, mono: bool = True):
+        self.colors = None if mono else [c for c, p in zip(colors, asm.parts) if p.shown]
+        self.mono = mono
+        self.asm = asm = asm.only_shown()           # linh kiện bỏ tích không vào bản vẽ
+        if not asm.parts:
+            raise ValueError(tr("Không có gì để xuất."))
+        self.title = title
+        self._buffer = QtCore.QBuffer()
+        self._buffer.open(QtCore.QIODevice.WriteOnly)
+        self.device = QtGui.QPdfWriter(self._buffer)                # chỉ để đo chữ
+        _setup(self.device, title)
+        self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), order_info(asm), asm.qr))
+        self.members: dict[tuple, list[int]] = {}
+        for i, p in enumerate(asm.parts):
+            self.members.setdefault(group_key(p), []).append(i)
+        self.groups = list(self.members.values())                   # mỗi nhóm giống nhau chỉ 1 nhãn, kèm số lượng
+        self._labels: dict[int, Labels] = {}
+        self.scene = Scene(asm, explode)
+        self.pins = pin_axes(asm, self.scene.offsets)
+        self.holes = hole_axes(asm, self.scene.offsets)
+        self._auto: tuple[float, float] | None = None
 
-    def measure(px: int):
-        _, _, width, _, _, label_h = labels_at(px)
-        return 0, width, label_h, len(anchors)
+    def close(self):
+        self.scene.close()
 
-    heading = (*heading_text(asm, title), order_info(asm), asm.qr)
-    page = choose_page(pdf, (cw, ch), bom_sections(asm), heading, measure)
-    px = page.px
-    fm, texts, width, n_above, n_below, label_h = labels_at(px)
-    line_h = fm.lineSpacing()
-    W, H = page.size
+    def labels_at(self, px: int) -> Labels:
+        if px not in self._labels:
+            self._labels[px] = make_labels(self.device, px, [(self.asm.parts[g[0]], len(g)) for g in self.groups])
+        return self._labels[px]
 
-    pt = QtGui.QPainter()
-    if not pt.begin(pdf):
-        raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.",
-                         fn=path))
-    try:
-        pt.setRenderHint(QtGui.QPainter.LosslessImageRendering)      # không nén JPEG làm nhoè nét
+    def _ends(self) -> list:
+        return [p for a in self.pins for p in a]
+
+    def auto_view(self) -> tuple[float, float]:
+        """Góc cho hình chiếm nhiều giấy nhất (thử AUTO_VIEWS ở ảnh nhỏ)."""
+        if self._auto is None:
+            def score(view):
+                cam = self.scene.camera(view, (400, 320), self._ends())
+                ids = self.scene.ids(cam)
+                sides, (x0, _, x1, _) = profile(ids, [cam.on_image(p) for p in self._ends()])
+                page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at)
+                return np.count_nonzero(ids) * fit[0] ** 2 * (labels.px / self.pages[0].px) ** 0.5
+            scores = [score(v) for v in AUTO_VIEWS]
+            top = max(scores)
+            self._auto = next(v for v, s in zip(AUTO_VIEWS, scores) if s >= 0.97 * top)      # hơn kém ít thì lấy góc quen dùng
+        return self._auto
+
+    def plan(self, view: tuple[float, float] | None = None) -> Drawing:
+        """Bố cục trang; view None = tự chọn góc."""
+        view = tuple(view) if view is not None else self.auto_view()
+        cam = self.scene.camera(view, RENDER, self._ends())
+        ids = self.scene.ids(cam)
+        seen = np.bincount(ids.ravel(), minlength=len(self.asm.parts) + 1)
+        hidden = {i: cam.on_image(m.center) for i, m in enumerate(self.scene.meshes) if not seen[i + 1]}
+        toward = view_axes(view)[2]
+        links = self.holes
+        if links and np.hypot(*toward[:2]) > 1e-3:
+            links = visible_spans(links, np.concatenate([m.points[m.faces.reshape(-1, 4)[:, 1:]] for m in self.scene.meshes]),
+                                  toward)
+        axes = [(cam.on_image(a), cam.on_image(b)) for a, b in [*self.pins, *links]]
+        tips = spread_anchors(ids, len(self.asm.parts), self.groups, hidden)        # đầu mũi tên không chụm vào nhau
+        sides, (x0, y0, x1, y1) = profile(ids, [p for a in axes for p in a])
+        page, labels, (s, x, y, slots) = choose_page(self.pages, sides, x1 - x0, self.labels_at)
+
+        def on_page(p):
+            return x + (p[0] - x0) * s, y + (p[1] - y0) * s
+        anchors = [on_page(p) for p in tips]
+        order = place_labels(anchors, labels.widths, slots, page.box, labels.height, labels.line)
+        right, up, _ = view_axes(view)
+        focus = cam.focus + (right * ((x0 + x1 - cam.size[0]) / 2) - up * ((y0 + y1 - cam.size[1]) / 2)) * cam.unit
+        return Drawing(view, page, labels, Layout(s, x, y, slots, order), Camera(view, focus, (x1 - x0, y1 - y0), cam.unit),
+                       anchors, [(on_page(a), on_page(b)) for a, b in axes])
+
+    def image(self, d: Drawing, dpi: float = DPI) -> QtGui.QImage:
+        """Hình in, nét đúng bề dày trên giấy."""
+        w, h = d.camera.size
+        zoom = min(d.layout.scale * dpi / (25.4 * DPMM), MAX_SIDE / max(w, h))      # điểm ảnh in / điểm ảnh RENDER
+        size = max(1, round(w * zoom)), max(1, round(h * zoom))
+        cam = Camera(d.view, d.camera.focus, size, d.camera.unit * w / size[0])
+        img = np.ascontiguousarray(self.scene.picture(cam, zoom / d.layout.scale * DPMM, self.colors))
+        out = QtGui.QImage(img.data, size[0], size[1], 3 * size[0], QtGui.QImage.Format_RGB888).copy()
+        return out.convertToFormat(QtGui.QImage.Format_Grayscale8) if self.mono else out      # đen trắng: file nhẹ hơn
+
+    def paint(self, pt: QtGui.QPainter, d: Drawing, image: QtGui.QImage):
+        """Vẽ cả trang, đơn vị 0,1 mm."""
+        page, labels, lay = d.page, d.labels, d.layout
+        W, H = page.size
         black = QtGui.QColor("#111111")
-
-        def frame():
-            pt.setPen(QtGui.QPen(black, 4))
-            pt.drawRect(QtCore.QRectF(FRAME, FRAME, W - 2 * FRAME, H - 2 * FRAME))
-
-        frame()
+        pt.setPen(QtGui.QPen(black, 4))
+        pt.drawRect(QtCore.QRectF(FRAME, FRAME, W - 2 * FRAME, H - 2 * FRAME))
         y = M
         for size, bold, parts in page.head:
             f = _font(size, bold)
             pt.setFont(f)
-            h = math.ceil(QtGui.QFontMetricsF(f, pdf).lineSpacing())
+            h = math.ceil(QtGui.QFontMetricsF(f, self.device).lineSpacing())
             for t in parts:
                 pt.drawText(QtCore.QRectF(M, y, page.right - M, h), QtCore.Qt.AlignCenter, t)
                 y += h
-
-        area, k = page.area, page.scale
-        pic = QtCore.QRectF(area.center().x() - cw * k / 2, area.center().y() - ch * k / 2, cw * k, ch * k)
-        pt.drawImage(pic, qimg)
-
-        def on_page(x, y) -> tuple[float, float]:
-            return pic.left() + (x - x0) * zoom * k, pic.top() + (y - y0) * zoom * k
-
-        if axes:
+        w, h = d.camera.size
+        pt.drawImage(QtCore.QRectF(lay.x, lay.y, w * lay.scale, h * lay.scale), image)
+        if d.axes:
             pen = QtGui.QPen(QtGui.QColor(70, 70, 70, 150), 3, QtCore.Qt.CustomDashLine, QtCore.Qt.FlatCap)
             pen.setDashPattern([6, 4])                         # tính theo bề dày nét: gạch 1,8 mm, hở 1,2 mm
             pt.setPen(pen)
-            for a, b in axes:
-                pt.drawLine(QtCore.QPointF(*on_page(*a)), QtCore.QPointF(*on_page(*b)))
+            for a, b in d.axes:
+                pt.drawLine(QtCore.QPointF(*a), QtCore.QPointF(*b))
 
-        pts = [on_page(x, y) for x, y in anchors]
-        elbow = page.right - width - 20
-        places = layout_right(pts, area.top() + n_above * line_h + 10,
-                              area.bottom() - n_below * line_h - 6, label_h, elbow)
-        pt.setFont(_font(round(px * LABEL_K), True))
-        for (above, below), (ax, ay), ly in zip(texts, pts, places):
-            tw = max(fm.horizontalAdvance(t) for t in above + below)
-            tx = page.right - 4 - tw
+        f = _font(labels.px, True)
+        fm = QtGui.QFontMetricsF(f, self.device)
+        pt.setFont(f)
+        for (above, below), tw, tip, s in zip(labels.texts, labels.widths, d.anchors, lay.order):
+            slot = lay.slots[s]
+            tx = page.area.left() if slot.left else page.area.right() - tw
+            ly = slot.top + labels.line
             pt.setPen(QtGui.QPen(black, 3))
             # mã bản vẽ nằm trên đường dẫn, tên linh kiện nằm dưới, đều canh giữa
-            y_top = ly - 10 - fm.descent() - (len(above) - 1) * line_h
-            y_bottom = ly + 6 + fm.ascent()
-            for lines, y0_ in ((above, y_top), (below, y_bottom)):
+            for lines, first in ((above, ly - 6 - 0.2 * labels.px - (len(above) - 1) * labels.line_h), (below, ly + 4 + 0.95 * labels.px)):
                 for j, t in enumerate(lines):
-                    pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, y0_ + j * line_h), t)
-            start = tx + tw
-            pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(ax, ay)])
-            _arrow_head(pt, (elbow, ly), (ax, ay), black)
+                    pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
+            start, elbow = (tx, tx + tw + ELBOW) if slot.left else (tx + tw, tx - ELBOW)
+            pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(*tip)])
+            _arrow_head(pt, (elbow, ly), tip, black)
 
         k = page.table_scale
         if page.qr:
-            f = _font(px, True)
+            f = _font(page.px, True)
             pt.setFont(f)
             pt.setPen(QtGui.QPen(black, 3))
-            qh = math.ceil(QtGui.QFontMetricsF(f, pdf).lineSpacing())
+            qh = math.ceil(QtGui.QFontMetricsF(f, self.device).lineSpacing())
             qy = H - M - page.table.height * k - qh - 8
-            pt.drawText(QtCore.QRectF(M, qy, page.right - M, qh), QtCore.Qt.AlignCenter,
-                        tr("Nội dung QR: {q}", q=page.qr))
+            pt.drawText(QtCore.QRectF(M, qy, page.right - M, qh), QtCore.Qt.AlignCenter, tr("Nội dung QR: {q}", q=page.qr))
         pt.save()
         pt.translate((W - page.table.width * k) / 2, H - M - page.table.height * k)
         pt.scale(k, k)
-        _draw_table(pt, page.table, px, 0, 0, mono)
+        _draw_table(pt, page.table, page.px, 0, 0, self.mono)
         pt.restore()
+
+
+def _setup(pdf: QtGui.QPdfWriter, title: str):
+    pdf.setPageSize(QtGui.QPageSize(QtGui.QPageSize.A4))
+    pdf.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
+    pdf.setResolution(25 * DPMM + 4)            # 254 dpi: 10 đơn vị = 1 mm
+    pdf.setTitle(title)
+    pdf.setPageOrientation(QtGui.QPageLayout.Portrait)
+
+
+def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
+                        explode: float = DEFAULT_EXPLODE, mono: bool = True, drawing: AsmDrawing | None = None):
+    """Ghi bản vẽ lắp ráp ra PDF 1 trang A4 dọc. colors: màu từng linh kiện theo thứ tự asm.parts (chỉ dùng khi in màu);
+    explode: mức tách 0..1 người dùng đã chọn; mono: chỉ có nét, không tô. Góc nhìn: asm.pdf_view. drawing: đã dựng sẵn (hộp chọn góc xoay) thì dùng lại, người gọi tự đóng."""
+    mine = drawing is None
+    drawing = drawing or AsmDrawing(asm, title, colors, explode, mono)
+    try:
+        d = drawing.plan(asm.pdf_view)
+        image = drawing.image(d)
+        pdf = QtGui.QPdfWriter(path)
+        _setup(pdf, title)
+        pt = QtGui.QPainter()
+        if not pt.begin(pdf):
+            raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.", fn=path))
+        try:
+            pt.setRenderHint(QtGui.QPainter.LosslessImageRendering)      # không nén JPEG làm nhoè nét
+            drawing.paint(pt, d, image)
+        finally:
+            pt.end()
     finally:
-        pt.end()
+        if mine:
+            drawing.close()
 
 
 def _arrow_head(pt: QtGui.QPainter, start, tip, color, size: float = 32):
