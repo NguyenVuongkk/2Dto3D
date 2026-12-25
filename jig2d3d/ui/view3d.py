@@ -12,6 +12,7 @@ from ..core.materials import COLOR_MAP, DENSITY_MAP, color_of, default_name, den
 from ..core.solid import mass_g, mesh_volume
 from ..i18n import Bind, tr
 from . import theme
+from .measure_tool import FaceMeasure, Target
 from .contrast import aci_rgb  # noqa: F401  (nơi khác vẫn import từ view3d)
 from .nav3d import SWNavigator, set_perspective, set_view
 from .viewbar import make_view_bar
@@ -130,6 +131,10 @@ class View3D(QtWidgets.QWidget):
         self.tx.add(self.act_measure.setText, "Đo")
         self.act_measure.setCheckable(True)
         self.act_measure.toggled.connect(self._toggle_measure)
+        self.faces = FaceMeasure(self.plotter, self._measure_targets)      # đo giữa 2 mặt
+        bar.addAction(self.faces.action)
+        self.faces.action.toggled.connect(lambda on: on and self.act_measure.setChecked(False))
+        lay.insertWidget(lay.indexOf(self.plotter.interactor), self.faces.label)
 
         lb = QtWidgets.QLabel()
         self.tx.add(lb.setText, " Màu: ")
@@ -171,6 +176,7 @@ class View3D(QtWidgets.QWidget):
 
         self.model = None
         self.mesh: pv.PolyData | None = None
+        self._solid: tuple = ()          # (đỉnh, tam giác) của khối đang xem
         self._edges_poly: pv.PolyData | None = None
         self._laser_poly: pv.PolyData | None = None
         self._mesh_actor = None
@@ -187,6 +193,7 @@ class View3D(QtWidgets.QWidget):
 
     def retranslate(self):
         self.tx.apply()
+        self.faces.retranslate()
         for i in range(self.cb_mat.count()):
             self.cb_mat.setItemText(i, material_label(self.cb_mat.itemData(i)))
         self.cb_sec_axis.setToolTip(tr("Trục mặt cắt"))
@@ -246,12 +253,16 @@ class View3D(QtWidgets.QWidget):
         self.laser = laser
         self.layer_colors = layer_colors
         self.volume = mesh_volume(verts, tris)
+        self._solid = (np.asarray(verts, float), np.asarray(tris))
+        self.faces.reset()
         self._marks, self._mark_cur = [], 0
         self._update_mass()
         self.redraw(keep_camera=False)
 
     def clear(self):
         """Xoá mô hình và các công cụ đang bám vào nó (mặt cắt, đo)."""
+        self.faces.action.setChecked(False)
+        self.faces.reset()
         for a in (self.act_measure, self.act_section, self.act_xray):
             a.blockSignals(True)
             a.setChecked(False)
@@ -331,6 +342,7 @@ class View3D(QtWidgets.QWidget):
             self._laser_actor.SetVisibility(self.act_laser.isChecked())
         self._mark_names = []
         self._draw_marks()
+        self.faces.refresh()
         if cam is not None:
             p.camera_position = cam
             p.camera.parallel_scale, p.camera.view_angle = scale, angle      # giữ cả cỡ hình đang xem
@@ -379,8 +391,14 @@ class View3D(QtWidgets.QWidget):
                        smooth_shading=True, render=False, reset_camera=False)
             self._mark_names.append(name)
 
+    def _measure_targets(self):
+        if self.mesh is None:
+            return []
+        return [Target(self._mesh_actor, *self._solid, clipped=self.act_section.isChecked())]
+
     def _toggle_measure(self, on):
         if on:
+            self.faces.action.setChecked(False)
             self.plotter.add_measurement_widget(
                 callback=lambda a, b, d: self.info.emit(tr("Khoảng cách: {d} mm", d=f"{d:.3f}")))
             self.info.emit(tr("Đo: click 2 điểm trên mô hình"))
@@ -394,7 +412,7 @@ class View3D(QtWidgets.QWidget):
             self.info.emit(tr("Đã lưu ảnh: {fn}", fn=fn))
 
     def _on_click(self, pos):
-        if self.model is None or self.mesh is None or self.act_measure.isChecked():
+        if self.model is None or self.mesh is None or self.act_measure.isChecked() or self.faces.on:
             return
         m = self.model
         x0, y0, _, _ = m.plate.bounds

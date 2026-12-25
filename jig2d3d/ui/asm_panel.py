@@ -24,6 +24,7 @@ from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
 from . import cost_dialog, sheet_ui
+from .measure_tool import FaceMeasure, Target
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
 from .row_drag import RowDrag
@@ -864,6 +865,8 @@ class AssemblyView(QtWidgets.QWidget):
         v.addWidget(self.bar)
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
+        self.faces = FaceMeasure(self.plotter, self._measure_targets)      # đo khoảng cách giữa 2 mặt
+        v.addWidget(self.faces.label)
         self._active_hit: tuple[str, str] | None = None
         shapes: dict[int, tuple] = {}                    # ốc, chốt lặp lại dùng chung 1 lưới (toạ độ riêng)
         for p in asm.parts:
@@ -884,6 +887,9 @@ class AssemblyView(QtWidgets.QWidget):
         self.sl.setRange(0, 100)
         self.sl.setMinimumWidth(160)
         row1.addWidget(self.sl, 1)
+        b_measure = QtWidgets.QToolButton()
+        b_measure.setDefaultAction(self.faces.action)
+        row1.addWidget(b_measure)
         self.cb_edges = QtWidgets.QCheckBox(tr("Nét cạnh"))
         self.cb_edges.setChecked(True)
         self.cb_wire = QtWidgets.QCheckBox(tr("Khung dây (nhìn xuyên)"))
@@ -963,6 +969,10 @@ class AssemblyView(QtWidgets.QWidget):
         b = np.array([p.plate.bounds for p in self.asm.parts])
         return ((b[:, 0].min() + b[:, 2].max()) / 2, (b[:, 1].min() + b[:, 3].max()) / 2, (min(zs) + max(zs)) / 2)
 
+    def _measure_targets(self):
+        """Số đo lấy theo vị trí lắp khít, không theo mức tách đang xem."""
+        return [Target(a, p.verts, p.tris, (p.x0, p.y0, p.z0)) for p, a in zip(self.asm.parts, self.actors)]
+
     def place(self, refit: bool = False):
         """Đặt các linh kiện theo chiều cao lắp + mức tách đang chọn."""
         self.level.setText(tr("Mức tách các chi tiết: {p}%", p=self.sl.value()))
@@ -1018,6 +1028,7 @@ class AssemblyView(QtWidgets.QWidget):
             a.prop.opacity = (0.35 if hot else 0.08) if wire else 1.0
             e.prop.color = color if wire else EDGE_COLOR
             e.SetVisibility(p.shown and (wire or self.cb_edges.isChecked()))
+        self.faces.refresh()
         self.plotter.render()
 
     def close_plotter(self):

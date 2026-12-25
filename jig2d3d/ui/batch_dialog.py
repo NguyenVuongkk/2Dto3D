@@ -20,6 +20,7 @@ from ..i18n import LANGS, get_lang, tr
 from . import theme
 from .asm_panel import VIEW_MIN_W, AssemblyEditor, AssemblyView, MaterialBox, make_plotter, poly_and_edges
 from .palette import PaletteButton
+from .measure_tool import FaceMeasure, Target
 from .nav3d import set_perspective, set_view
 from .view3d import face_colors, mass_str
 from .viewbar import apply_bg, make_view_bar, view_bg
@@ -347,10 +348,15 @@ class PartDialog(MinimizableDialog):
             mesh, edges = poly_and_edges(b.verts, b.tris)
             mesh.cell_data["rgb"] = face_colors(b.labels, b.model_colors, b.material, True, b.color)
             self.mesh = mesh
-            self.plotter.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25,
-                                  ambient=0.15, show_scalar_bar=False)
+            actor = self.plotter.add_mesh(mesh, scalars="rgb", rgb=True, smooth_shading=False, specular=0.25,
+                                          ambient=0.15, show_scalar_bar=False)
             self.plotter.add_mesh(edges, color="#111111", line_width=1.5)
-            v.addWidget(make_view_bar(self.plotter))
+            bar = make_view_bar(self.plotter)
+            self.faces = FaceMeasure(self.plotter, lambda: [Target(actor, b.verts, b.tris)])      # đo giữa 2 mặt
+            bar.addSeparator()
+            bar.addAction(self.faces.action)
+            v.addWidget(bar)
+            v.addWidget(self.faces.label)
             v.addWidget(self.plotter.interactor, 1)
             set_view(self.plotter, zoom=1.2)
             if issue is not None and b.model is not None:

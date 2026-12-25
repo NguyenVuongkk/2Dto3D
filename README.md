@@ -243,6 +243,7 @@ phóng bằng chuột) với:
 
 - thanh **mức tách** (nổ) theo trục Z: nấc N đi xa đúng N lần nấc 1 (xem ở trên); chốt rút lên trên cùng. Mỗi lần mở luôn ở **0% (chưa phân tách)**;
 - ô **Nét cạnh** và **Khung dây (nhìn xuyên)**;
+- nút **Đo mặt** (có cả ở cửa sổ phóng to từng linh kiện và khung 3D chính): bấm mặt thứ nhất rồi mặt thứ hai, 2 mặt được tô màu, số đo hiện trên hình và ở dòng chữ cạnh hình. Hai mặt phẳng song song: khoảng cách vuông góc (bấm chỗ nào trên mặt cũng ra 1 số). Bấm vào thành lỗ / góc bo: đo từ **tâm** (tâm lỗ tới mặt, tâm tới tâm), kèm đường kính và khe hở nhỏ nhất. Hai mặt nghiêng nhau: góc và chỗ gần nhất. Mặt côn / cong khác: chỗ gần nhất. Bấm tiếp mặt khác để đo lại, **Esc** bỏ mặt đang chọn. Bộ lắp ghép đang tách xa thì số đo vẫn tính theo vị trí **lắp khít**;
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - chú thích linh kiện dồn hết về 1 cột bên phải hình (chữ nhỏ hơn chữ bảng một chút), thứ tự chú thích chọn sao cho mũi tên ít cắt nhau nhất, còn chỗ thì giãn cách cho dễ đọc; đầu mũi tên được dời trong linh kiện (nhóm linh kiện giống nhau thì chỉ vào cái nằm thoáng nhất) cho không chụm vào nhau; hình 3D phóng to hết phần còn lại của trang
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
@@ -449,7 +450,7 @@ Quy tắc nét kín cùng layer:
 2. Xem danh sách lỗi; click vào một dòng để chuyển sang 3D và chỉ mũi tên đỏ vào vị trí lỗi.
 3. **XUẤT 3D** (F6) để dựng mô hình. Trong khung 3D:
    - Click lên mô hình để xem độ sâu mặt trước, mặt sau (tính cả vát) và độ dày còn lại tại điểm đó.
-   - Có các nút góc nhìn, mặt cắt (trục X/Y/Z), chế độ trong suốt nhìn xuyên, đo khoảng cách, đổi màu vật liệu và chụp ảnh.
+   - Có các nút góc nhìn, mặt cắt (trục X/Y/Z), chế độ trong suốt nhìn xuyên, đo khoảng cách giữa 2 điểm (**Đo**) hoặc giữa 2 mặt (**Đo mặt**), đổi màu vật liệu và chụp ảnh.
 4. **Lưu STEP**: khối đặc mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... Chữ / nét laser khắc chìm 0.1 mm vào khối.
    - Bản vẽ không có dao vát V: STEP chính xác, cung tròn thật.
    - Có dao vát V thì chọn 1 trong 2:
