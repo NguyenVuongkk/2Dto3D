@@ -19,6 +19,7 @@ File:
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import logging
 import os
@@ -334,6 +335,14 @@ def times_path(asm) -> str:
 
 def load_drawing_times(asm) -> DrawingTimes:
     d = _read_json(times_path(asm)) if asm.source else None
+    if not isinstance(d, dict) and getattr(asm, "members", ()) and not os.path.exists(times_path(asm)):
+        out = DrawingTimes()                 # bộ chồng chưa nhập riêng: gộp thời gian đã nhập của các bộ gốc
+        for tag in reversed(asm.members):
+            t = load_drawing_times(dataclasses.replace(asm, tag=tag, members=()))
+            out.from_file.update(t.from_file)
+            out.manual.update(t.manual)
+            out.file, out.loaded_at = t.file or out.file, t.loaded_at or out.loaded_at
+        return out
     if not isinstance(d, dict):
         return DrawingTimes()
     try:

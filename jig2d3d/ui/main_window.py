@@ -122,6 +122,12 @@ def AsmJob():
 
 
 @lazy.lazy
+def StackJob():
+    from .batch_dialog import StackJob
+    return StackJob
+
+
+@lazy.lazy
 def BatchDialog():
     from .batch_dialog import BatchDialog
     return BatchDialog
@@ -1311,6 +1317,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if aj.error:
                     raise RuntimeError(aj.error)
                 asms.append(aj.result)
+            self._add_stacks(base, sets, asms, dlg)
             dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
             dlg.setRange(0, 0)
             QtWidgets.QApplication.processEvents()
@@ -1323,6 +1330,53 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             dlg.close()
         return items, sets, asms
+
+    def _add_stacks(self, base, sets, asms, dlg, specs=None):
+        """Dựng các bộ chồng đã lưu của bản vẽ (core/asm_stack.py), thêm vào cuối `sets` và `asms`. Bộ chồng cần 1 bộ
+        không mở lần này thì bỏ qua; bộ đó không còn trong bản vẽ, hoặc dựng lỗi, thì báo ở `_stack_warn`."""
+        from ..core.asm_sets import AsmSet
+        from ..core.asm_stack import load_stacks
+        warns = []
+        drawn = asm_sets(base)
+        known = {s.name for s in drawn}
+        for spec in load_stacks(base.path) if specs is None else specs:
+            lost = [n for n in (spec.lower, spec.upper) if n not in known]
+            known.add(spec.name)
+            if lost:
+                warns.append(tr("Bộ chồng '{n}' không dựng được: bản vẽ không còn bộ '{x}'.", n=spec.name, x=lost[0]))
+                continue
+            by_name = {a.tag: a for a in asms}
+            if spec.lower not in by_name or spec.upper not in by_name:
+                continue
+            dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + f"  {spec.name}")
+            job = StackJob(base, drawn, spec, by_name[spec.lower], by_name[spec.upper])
+            self._wait(job)
+            if job.error:
+                warns.append(tr("Bộ chồng '{n}' không dựng được: {e}", n=spec.name, e=tr(job.error)))
+                continue
+            sets.append(AsmSet(spec.name, []))
+            asms.append(job.result)
+        self._stack_warn = "\n".join("⚠ " + w for w in warns)
+
+    def _change_stacks(self, base, sets, asms, request, current: int) -> int:
+        """Thực hiện yêu cầu của StackDialog: lưu công thức, dựng lại các bộ chồng. -> vị trí bộ cần xem."""
+        from ..core.asm_stack import drop_stack, load_stacks, put_stack, save_stacks
+        specs = load_stacks(base.path)
+        specs = put_stack(specs, request.spec) if request.spec else drop_stack(specs, request.removed)
+        try:
+            save_stacks(base.path, specs)
+        except OSError as e:                         # vẫn cho xem, chỉ là lần mở sau không còn
+            QtWidgets.QMessageBox.warning(self, APP, tr("Không lưu được: {e}", e=why(e)))
+        viewing = request.spec.name if request.spec else sets[current].name
+        drawn = [k for k, a in enumerate(asms) if a.spec is None]
+        sets[:], asms[:] = [sets[k] for k in drawn], [asms[k] for k in drawn]
+        dlg = self._progress(tr("Đang dựng bộ lắp ghép..."), 0)
+        try:
+            self._add_stacks(base, sets, asms, dlg, specs)
+        finally:
+            dlg.close()
+        names = [s.name for s in sets]
+        return names.index(viewing) if viewing in names else 0
 
     def _run_batch_inner(self, base, parts, note=""):
         state = None
@@ -1375,9 +1429,15 @@ class MainWindow(QtWidgets.QMainWindow):
             title = os.path.basename(base.path)
             asm = asms[current] if asms else None
             tag = f"_{asm.tag}" if asm is not None and asm.tag else ""
-            shown = (note + "\n" + warn).strip() if warn else note
+            shown = "\n".join(t for t in (note, warn, getattr(self, "_stack_warn", "")) if t)
+            stacks = [a for a in asms if a.spec is not None]
+            if asm is not None and asm.spec is not None:       # 2 bộ gốc có thể vừa đổi vật liệu, màu, tên…
+                from ..core.asm_stack import inherit           # (bộ chồng dựa trên bộ chồng luôn đứng sau)
+                by_name = {a.tag: a for a in asms}
+                for a in stacks:
+                    inherit(a, by_name[a.spec.lower], by_name[a.spec.upper])
             box = BatchDialog(self, title, items, asm, stem + tag + "_lapghep", shown, base=base,
-                              sets=[s.name for s in sets], current=current)
+                              sets=[s.name for s in sets], current=current, stacks=[a.spec for a in stacks])
             box.finished.connect(lambda _, b=box: self._follow_renames(b.renames))
             if state is not None:
                 box.restore_state(state)
@@ -1389,11 +1449,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 code = box.exec()
             finally:
                 self._batch_box = None
+            from ..core.asm_stack import has_own_settings
             for renames in box.renames:      # đổi tên vật liệu: các bộ chưa hiện cũng theo
                 for other in asms:
                     if other is not asm:
                         for q in (*other.parts, *other.extra):
                             q.material = renames.get(q.material, q.material)
+                        if other.spec is not None and not has_own_settings(other):
+                            continue                      # bộ chồng chưa sửa riêng: lấy theo bộ gốc
                         try:
                             save_positions(other)
                         except OSError as e:              # 1 bộ không ghi được thì các bộ sau vẫn phải lưu
@@ -1406,6 +1469,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if code == BatchDialog.SWITCH:
                 state = box.view_state()
                 current = box.chosen_set
+                continue
+            if code == BatchDialog.STACK:
+                state = box.view_state()
+                current = self._change_stacks(base, sets, asms, box.stack_request, current)
                 continue
             if code == BatchDialog.RELANG:          # đổi ngôn ngữ ngay trong cửa sổ xem trước
                 state = box.view_state()

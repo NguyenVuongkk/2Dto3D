@@ -202,6 +202,19 @@ Vẽ nhiều khung `lapghep` (không chồng lên nhau) thì **mỗi khung là 1
 - Vật liệu, màu, số bộ, bảng phụ nhớ riêng trong `<tên DXF>.<tên bộ>.lapghep.json` (đổi tên bộ thì thiết lập của bộ đó trở về mặc định).
 - Có khung `xuatbanve` thì chỉ lấy các khung `lapghep` nằm hẳn trong nó.
 
+### Chồng bộ này lên bộ kia
+
+Bản vẽ có từ 2 khung `lapghep`: trong cửa sổ xem trước bấm **Chồng bộ…** (cạnh ô **Bộ lắp ráp**), chọn bộ nằm trên và bộ nằm dưới. Phần mềm dựng thêm 1 bộ mới tên `<dưới>+<trên>`, có 3D, bảng BOM, PDF, STEP như mọi bộ. Bản vẽ DXF và 2 bộ gốc không bị sửa; không phải đổi tên tấm `BASE` hay số chiều cao nào.
+
+- **Mặt bằng**: tâm 2 tấm `BASE` trùng nhau (hoặc chọn trùng góc trái-dưới); xoay được bộ trên 90 / 180 / 270°, dời thêm X, Y.
+- **Chiều cao**: bộ trên thả thẳng xuống tới khi **chạm** bộ dưới. Chốt chui lọt qua lỗ thì không bị kê lên. **Nâng thêm Z**: số dương để hở, số âm để lún xuống. Cao độ và 2 linh kiện tựa vào nhau ghi trong danh sách thông báo.
+- Chỉ dò mặt nằm ngang: mặt cong hoặc dốc cấn nhau thì báo *chạm nhau* (đỏ), tự nâng thêm Z. Lỗ 2 bộ lệch tâm cũng được báo như trong 1 bộ.
+- Chồng tiếp tầng 3, 4…: chọn bộ nằm dưới là bộ chồng đã có.
+- Khi tách (nổ), cả bộ trên đi lên phía ngoài bộ dưới rồi mới tách từng linh kiện của nó.
+- Đang xem bộ chồng, bấm **Chồng bộ…** để sửa số hoặc **Xoá bộ chồng này** (xoá luôn các bộ chồng tiếp lên nó).
+- Cách chồng lưu ở `<tên DXF>.chongbo.json`, mở lại bản vẽ là tự dựng. Vật liệu, màu, tên, số bộ, thời gian gia công lấy theo 2 bộ gốc cho tới khi bạn sửa trên bộ chồng; từ đó bộ chồng giữ thông số riêng.
+- Chưa có lật úp bộ trên.
+
 ### Gom cụm thành block
 
 Trong khung `lapghep` có thể gom nhiều linh kiện thành 1 block cụm, cụm lại nằm trong cụm lớn hơn. Phần mềm tự mở ra lấy từng linh kiện, không sửa bản vẽ, không cần explode. Tên block cụm đặt tuỳ ý (đừng ghi vị trí lắp); vị trí lắp vẫn ghi ở tên từng block linh kiện. Block hình chiếu `HC_…` cũng gom cụm được.

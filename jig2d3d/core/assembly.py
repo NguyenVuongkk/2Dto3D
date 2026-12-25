@@ -123,6 +123,7 @@ class AsmPart:
     lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
     mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py)
     mat_default: str = ""                # vật liệu mặc định (theo CAD / loại linh kiện); chọn khác thì lưu ghi đè
+    tier: int = 0                        # tầng trong bộ chồng (core/asm_stack.py), 0 = bộ dưới cùng
 
     @property
     def mass_g(self) -> float:
@@ -170,6 +171,9 @@ class Assembly:
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
+    tier_z: list[float] = field(default_factory=lambda: [0.0])     # bộ chồng: cao độ đáy tấm BASE của từng tầng
+    members: tuple = ()                                       # bộ chồng: tên các bộ gốc từ dưới lên, rỗng = bộ thường
+    spec: object = None                                       # bộ chồng: công thức chồng (asm_stack.StackSpec)
 
     @property
     def errors(self):
@@ -460,20 +464,24 @@ def restack(asm: Assembly):
     asm.issues = list(asm.read_issues)
     add = asm.issues.append
     for p in asm.parts:
-        p.z0, p.z1, p.lift = 0.0, p.T, 0
+        z = asm.tier_z[p.tier]
+        p.z0, p.z1, p.lift = z, z + p.T, 0
 
-    bases = [p for p in asm.parts if p.bn.pos == "BASE"]
-    if not bases:
-        add(Issue("error", "Thiếu tấm BASE trong khung lắp ghép."))
-        _sort_issues(asm)
-        return
-    base_part = bases[0]
-    if len(bases) > 1:
-        add(Issue("error", f"Có {len(bases)} block BASE, chỉ cần đúng 1 (lấy '{base_part.block}')."))
+    base_of: dict[int, AsmPart] = {}                # mỗi tầng của bộ chồng đo chiều cao theo tấm BASE của nó
+    for tier in range(len(asm.tier_z)):
+        bases = [p for p in asm.parts if p.tier == tier and p.bn.pos == "BASE"]
+        if not bases:
+            add(Issue("error", "Thiếu tấm BASE trong khung lắp ghép."))
+            _sort_issues(asm)
+            return
+        base_of[tier] = bases[0]
+        if len(bases) > 1:
+            add(Issue("error", f"Có {len(bases)} block BASE, chỉ cần đúng 1 (lấy '{bases[0].block}')."))
 
     for p in asm.parts:
         if p.bn.pos == "BASE":
             continue
+        base_part = base_of[p.tier]
         if p.view_z is not None:                    # hình chiếu đứng quyết định
             p.z0 = base_part.z0 + p.view_z
             p.z1 = p.z0 + p.T
@@ -519,11 +527,30 @@ def _hits(plate, foot, lo: float, hi: float) -> bool:
 
 
 def _assign_layers(asm: Assembly, solids: dict | None = None):
+    """Nấc tách của cả bộ; bộ chồng thì tính riêng từng tầng, cả tầng trên (kể cả tấm BASE) nằm ngoài mọi nấc tầng dưới."""
+    solids = {} if solids is None else solids
+    if len(asm.tier_z) < 2:
+        _tier_layers(asm, solids)
+        return
+    top = 0
+    for tier in range(len(asm.tier_z)):
+        at = [i for i, p in enumerate(asm.parts) if p.tier == tier]
+        sub = Assembly(parts=[asm.parts[i] for i in at])
+        local = {k: solids[i] for k, i in enumerate(at) if i in solids}
+        _tier_layers(sub, local)
+        solids.update({at[k]: s for k, s in local.items()})
+        if tier:
+            shift = top + 1 - min(0, min(p.lift for p in sub.parts))
+            for p in sub.parts:
+                p.lift += shift
+        top = max(top, max(p.lift for p in sub.parts))
+
+
+def _tier_layers(asm: Assembly, solids: dict):
     """Nấc tách theo THỨ TỰ XẾP CHỒNG, không theo khoảng cách.
     Hướng: rút thẳng lên / xuống được mà không vướng tấm BASE thì đi hướng đó; cả 2 hoặc không hướng nào
     thì theo tâm chi tiết nằm trên hay dưới giữa tấm nền. Nấc: chi tiết che lên nhau (nhìn từ trên) thì cái
     ở xa tấm nền hơn đi xa hơn 1 nấc, nằm cạnh nhau thì cùng nấc. Chốt đi trên cùng."""
-    solids = {} if solids is None else solids
     for p in asm.parts:
         p.lift = 0
     base_i = next((i for i, p in enumerate(asm.parts) if p.bn.pos == "BASE"), None)
