@@ -536,7 +536,7 @@ class BatchDialog(MinimizableDialog):
             split.addWidget(self.view)
             editor = AssemblyEditor(asm, self.view)
             editor.top_row.addWidget(self.top_bar)
-            editor.hint.setVisible(self.cb_set is None)       # nhiều bộ: hàng này chật, chữ xuống 3 dòng lấn bảng
+            editor.hint.setVisible(self.cb_set is None or bool(asm.overview))       # nhiều bộ: hàng này chật, chữ xuống 3 dòng lấn bảng
             need = editor.needed_width() + 40                 # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
             # màn hình nhỏ (1366 px, hoặc 1920 px phóng 125%): bảng hẹp lại và cuộn ngang, cửa sổ không tràn ra ngoài
             room = self.screen().availableGeometry().width() - VIEW_MIN_W - STRIP - 40

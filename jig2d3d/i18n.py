@@ -304,6 +304,10 @@ ZH = {
     "DXF hình chiếu trước / sau / trái / phải, mỗi linh kiện 1 block. Chỉ để xem: chép vào bản vẽ hay kéo đi đâu cũng "
     "không đổi chiều cao lắp":
         "前 / 后 / 左 / 右视图 DXF，每个零件一个块。仅供查看：复制到图纸或移动都不会改变装配高度",
+    "Tổng thể": "总装", "Đang tách bộ lắp ghép theo hạng mục...": "正在按项目拆分装配组...",
+    "BẢN VẼ LẮP TỔNG THỂ {codes}": "总装配图 {codes}", "Sửa ở từng hạng mục (ô Bộ lắp ráp)": "请在各项目中修改（装配组选框）",
+    "Tổng thể chỉ để kiểm tra vị trí giữa các hạng mục. BOM, số bộ, ngày giao: chọn từng hạng mục ở ô Bộ lắp ráp.":
+        "总装仅用于检查各项目之间的位置。BOM、套数、交期：请在装配组选框中选择各项目。",
     "Góc xoay bộ jig trên PDF": "PDF 中治具的旋转角度", "Tự chọn góc cho hình to nhất": "自动选择使图形最大的角度",
     "Xoay bộ jig (0° = nhìn mặt trước):": "旋转治具（0° = 正对前面）：",
     "Nhìn từ trên xuống (90° = nhìn thẳng đứng):": "俯视角度（90° = 垂直俯视）：",

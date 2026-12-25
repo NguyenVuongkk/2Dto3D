@@ -250,6 +250,10 @@ def material_share(parts) -> str:
 
 def heading_text(asm: Assembly, title: str) -> tuple[str, list[str]]:
     """(tiêu đề trang, các mục của dòng thông tin chung)."""
+    if asm.overview:                    # bộ tổng thể: chỉ để kiểm tra vị trí, không có số liệu đơn hàng
+        x, y, z = (f"{round(v, 2):g}" for v in asm.size)
+        return (tr("BẢN VẼ LẮP TỔNG THỂ {codes}", codes=" + ".join(asm.overview)),
+                [tr("Kích thước tổng: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)])
     code = asm.item_code or project_code(asm.parts)
     head = tr("BẢN VẼ LẮP GHÉP VÀ BOM HẠNG MỤC {code}", code=code or title)
     x, y, z = (f"{round(v, 2):g}" for v in asm.size)
@@ -337,7 +341,9 @@ class Section:
 
 
 def bom_sections(asm: Assembly) -> list[Section]:
-    """Các bảng in ra PDF, bảng nào trống thì bỏ. Chỉ có bảng gia công thì không ghi tiêu đề bảng (đỡ tốn chỗ)."""
+    """Các bảng in ra PDF, bảng nào trống thì bỏ; bộ tổng thể không có bảng (BOM nằm ở từng hạng mục). Chỉ có bảng gia công thì không ghi tiêu đề bảng (đỡ tốn chỗ)."""
+    if asm.overview:
+        return []
     out = [Section(TITLES[0], bom_rows(asm)),
            Section(TITLES[1], bom_rows(asm, standard_parts(asm))),
            Section(TITLES[2], extra_rows(asm), merge_qty=True)]
@@ -501,12 +507,12 @@ def best_table(device, px: int, rows, max_w: float) -> Table | None:
 
 @dataclass
 class Page:
-    """Khung trang A4 dọc: tiêu đề ở trên, vùng hình + chú thích ở giữa (hết bề ngang), bảng ở dưới."""
+    """Khung trang A4 dọc (không có bảng thì ngang): tiêu đề ở trên, vùng hình + chú thích ở giữa (hết bề ngang), bảng ở dưới."""
     px: int                      # cỡ chữ bảng
     size: tuple[int, int]
     area: QtCore.QRectF          # vùng đặt hình và chú thích
     head: list[tuple[int, bool, list[str]]]      # tiêu đề: (cỡ chữ, đậm, các dòng)
-    table: Table
+    table: Table | None          # None: trang không có bảng
     table_scale: float           # < 1: bảng phải thu nhỏ thêm cho vừa trang
     qr: str = ""                 # nội dung khắc QR, in 1 dòng ngay trên bảng ('' = không in)
 
@@ -522,12 +528,12 @@ class Page:
 def plan_page(device, px: int, rows, heading, table_scale: float = 1.0) -> Page | None:
     """Khung trang ở 1 cỡ chữ. heading: (tiêu đề, các mục thông tin chung, các mục đơn hàng[, nội dung QR]).
     None = bảng không đặt vừa hoặc không còn đủ chỗ cho hình."""
-    W, H = A4
+    W, H = A4 if rows else A4[::-1]              # không có bảng: giấy ngang cho hình to nhất
     right = W - M
-    table = best_table(device, px, rows, (W - 2 * M) / table_scale)
-    if table is None:
+    table = best_table(device, px, rows, (W - 2 * M) / table_scale) if rows else None
+    if table is None and rows:
         return None
-    bottom = H - M - table.height * table_scale - 30
+    bottom = H - M - (table.height * table_scale + 30 if table else 0)
     qr = heading[3] if len(heading) > 3 and heading[3] else ""
     if qr:                                       # dòng 'Nội dung QR' nằm ngay trên bảng
         bottom -= math.ceil(QtGui.QFontMetricsF(_font(px, True), device).lineSpacing()) + 10
@@ -548,7 +554,7 @@ def plan_page(device, px: int, rows, heading, table_scale: float = 1.0) -> Page 
     area = QtCore.QRectF(M, top, right - M, bottom - top)
     if area.height() < MIN_PIC_H:
         return None
-    return Page(px, A4, area, head, table, table_scale, qr)
+    return Page(px, (W, H), area, head, table, table_scale, qr)
 
 
 def page_options(device, rows, heading) -> list[Page]:
@@ -667,7 +673,8 @@ class AsmDrawing:
         self._buffer.open(QtCore.QIODevice.WriteOnly)
         self.device = QtGui.QPdfWriter(self._buffer)                # chỉ để đo chữ
         _setup(self.device, title)
-        self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), order_info(asm), asm.qr))
+        self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), [] if asm.overview else order_info(asm),
+                                                                     "" if asm.overview else asm.qr))
         self.members: dict[tuple, list[int]] = {}
         for i, p in enumerate(asm.parts):
             self.members.setdefault(group_key(p), []).append(i)
@@ -779,6 +786,8 @@ class AsmDrawing:
             pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(*tip)])
             _arrow_head(pt, (elbow, ly), tip, black)
 
+        if page.table is None:
+            return
         k = page.table_scale
         if page.qr:
             f = _font(page.px, True)
@@ -794,12 +803,12 @@ class AsmDrawing:
         pt.restore()
 
 
-def _setup(pdf: QtGui.QPdfWriter, title: str):
+def _setup(pdf: QtGui.QPdfWriter, title: str, landscape: bool = False):
     pdf.setPageSize(QtGui.QPageSize(QtGui.QPageSize.A4))
     pdf.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
     pdf.setResolution(25 * DPMM + 4)            # 254 dpi: 10 đơn vị = 1 mm
     pdf.setTitle(title)
-    pdf.setPageOrientation(QtGui.QPageLayout.Portrait)
+    pdf.setPageOrientation(QtGui.QPageLayout.Landscape if landscape else QtGui.QPageLayout.Portrait)
 
 
 def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
@@ -812,7 +821,7 @@ def export_assembly_pdf(asm: Assembly, path: str, title: str, colors: list[str],
         d = drawing.plan(asm.pdf_view)
         image = drawing.image(d)
         pdf = QtGui.QPdfWriter(path)
-        _setup(pdf, title)
+        _setup(pdf, title, d.page.size[0] > d.page.size[1])
         pt = QtGui.QPainter()
         if not pt.begin(pdf):
             raise OSError(tr("Không ghi được {fn}: file đang mở ở chương trình khác? Đóng lại rồi xuất lại.", fn=path))

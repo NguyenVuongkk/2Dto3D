@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core.safe_file import why
 from ..i18n import tr
 from . import theme
-from .asm_pdf import A4, AsmDrawing
+from .asm_pdf import AsmDrawing
 
 PREVIEW_DPI = 170
 
@@ -54,8 +54,11 @@ class PdfViewDialog(QtWidgets.QDialog):
         lay = QtWidgets.QHBoxLayout(self)
         self.page = QtWidgets.QLabel()
         self.page.setAlignment(QtCore.Qt.AlignCenter)
-        high = min(900, self.screen().availableGeometry().height() - 120)
-        self.page.setFixedSize(round(high * A4[0] / A4[1]), high)
+        self.paper = drawing.pages[0].size
+        room = self.screen().availableGeometry()
+        high = min(900, room.height() - 120)
+        k = min(high / self.paper[1], min(1180, room.width() - 420) / self.paper[0])
+        self.page.setFixedSize(round(self.paper[0] * k), round(self.paper[1] * k))
         lay.addWidget(self.page)
         side = QtWidgets.QVBoxLayout()
         lay.addLayout(side)
@@ -125,7 +128,7 @@ class PdfViewDialog(QtWidgets.QDialog):
             img.fill(QtCore.Qt.white)
             pt = QtGui.QPainter(img)
             pt.setRenderHints(QtGui.QPainter.Antialiasing | QtGui.QPainter.SmoothPixmapTransform)
-            pt.scale(img.width() / A4[0], img.height() / A4[1])
+            pt.scale(img.width() / self.paper[0], img.height() / self.paper[1])
             self.drawing.paint(pt, d, self.drawing.image(d, PREVIEW_DPI))
             pt.end()
             img.setDevicePixelRatio(dpr)

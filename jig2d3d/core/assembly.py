@@ -177,6 +177,13 @@ class Assembly:
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
     pdf_view: tuple[float, float] | None = None               # góc nhìn hình trong PDF (xoay, nghiêng – độ), None = tự chọn
     tiers: list[Tier] = field(default_factory=lambda: [Tier()])    # bộ chính rồi tới các bộ phụ (core/groups.py)
+    # nhiều hạng mục lắp vào nhau (core/asm_items.py)
+    overview: tuple = ()                                      # bộ tổng thể: tên các hạng mục; chỉ để xem, không có BOM
+    item_of: dict = field(default_factory=dict)               # bộ tổng thể: {thứ tự bộ: thứ tự hạng mục}
+    main_item: bool = True                                    # hạng mục chính (giữ các dòng gõ tay của bảng phụ cũ)
+    shared_from: str = ""                                     # hạng mục chưa có file thông số riêng thì đọc tạm file này
+    tier_issues: list = field(default_factory=list)           # [(thứ tự bộ, lỗi lúc đọc block của bộ đó)]
+    tier_qr: dict = field(default_factory=dict)               # {thứ tự bộ: nội dung QR}
 
     @property
     def errors(self):
@@ -286,15 +293,27 @@ def build_assembly(base: JigModel) -> Assembly:
     inserts, groups, asm.tiers = expand(base.doc, base.asm_inserts, parse_block_name)
     for name, n in groups:
         add(Issue("info", f"Block cụm '{name}': tự mở lấy {n} linh kiện bên trong."))
+    first: dict[str, int] = {}              # handle block ngoài cùng -> bộ (nhỏ nhất) nằm trong nó
+    for _ins, handle, tier, inside in inserts:
+        outer = inside[0][1] if inside else handle
+        first[outer] = min(tier, first.get(outer, tier))
     qrs: list[str] = []                     # nội dung QR khác nhau của các block trong khung (thường chỉ 1)
     # QR thường ghi ở block cụm ngoài cùng (đuôi -BANVELAP), nên xem cả block ngoài trước khi mở cụm
-    for ins in [*base.asm_inserts, *(i for i, *_ in inserts)]:
+    qr_of: dict[int, list[str]] = {}
+    for ins, tier in [*((i, first.get(i.dxf.handle, 0)) for i in base.asm_inserts), *((i, t) for i, _h, t, _ in inserts)]:
         q = qr_attr(base.doc, ins)
         if q and q not in qrs:
             qrs.append(q)
+        if q and q not in qr_of.setdefault(tier, []):
+            qr_of[tier].append(q)
+    asm.tier_qr = {t: " | ".join(q) for t, q in qr_of.items()}
     asm.qr = " | ".join(qrs)
     big = _big_blocks([inside for *_, inside in inserts])
+    count = len(asm.issues)
+    owner = 0
     for (ins, handle, tier, _inside), inside in zip(inserts, big):
+        asm.tier_issues += [(owner, i) for i in asm.issues[count:]]
+        count, owner = len(asm.issues), tier
         name = ins.dxf.name
         bn = parse_block_name(name)
         unnamed = bn is None
@@ -335,13 +354,21 @@ def build_assembly(base: JigModel) -> Assembly:
         if unnamed:
             _sit_on_base(asm.parts[-1])
 
+    asm.tier_issues += [(owner, i) for i in asm.issues[count:]]
     _pick_main(asm, add)
     _check_frame_edge(base, add)
     _check_duplicates(asm, add)
     _check_cad_material(asm, add, base.doc)
-    asm.read_issues = list(asm.issues)
     asm.source = base.path
     asm.tag = getattr(base, "asm_set", "")
+    finish_assembly(asm, base.view_inserts)
+    return asm
+
+
+def finish_assembly(asm: Assembly, view_inserts=None):
+    """Các bước sau khi có linh kiện: vật liệu mặc định, thông số đã lưu, hình chiếu đứng, xếp chiều cao và kiểm lỗi.
+    view_inserts None: `view_z` đã có sẵn (core/asm_items.py)."""
+    asm.read_issues = list(asm.issues)
     for p in asm.parts:
         p.material = default_material(p.block)
     apply_cad_materials(asm)
@@ -349,9 +376,9 @@ def build_assembly(base: JigModel) -> Assembly:
         p.mat_default = p.material
     load_positions(asm)
     alias_memory.recall(asm)
-    read_view_heights(asm, base.view_inserts)
+    if view_inserts is not None:
+        read_view_heights(asm, view_inserts)
     restack(asm)
-    return asm
 
 
 def _big_blocks(paths: list[tuple]) -> list[tuple]:
@@ -377,6 +404,9 @@ def _pick_main(asm: Assembly, add):
         asm.tiers = [Tier(), *(dataclasses.replace(asm.tiers[k], parent=new[asm.tiers[k].parent]) for k in order[1:])]
         for p in asm.parts:
             p.tier = new[p.tier]
+        asm.tier_issues = [(new[t], i) for t, i in asm.tier_issues]
+        asm.tier_qr = {new[t]: " | ".join(dict.fromkeys(q for u, q in asm.tier_qr.items() if new[u] == new[t]))
+                       for t in asm.tier_qr}
     for t in asm.tiers:
         t.cad = t.gap
 
@@ -753,7 +783,7 @@ def positions_path(asm: Assembly) -> str:
 
 def _shared_path(asm: Assembly) -> str:
     """File lưu chung từ lúc bản vẽ còn 1 khung: bộ chưa có file riêng thì đọc tạm file này."""
-    return os.path.splitext(asm.source)[0] + ".lapghep.json"
+    return asm.shared_from or os.path.splitext(asm.source)[0] + ".lapghep.json"
 
 
 def _part_keys(asm: Assembly):
@@ -882,6 +912,8 @@ def load_positions(asm: Assembly):
                 datetime.date.fromisoformat(value)         # sai dạng -> ValueError (file hỏng)
                 setattr(asm, attr, value)
         asm.extra, missing = extra_from_json(data.get("_extra", []), {p.block for p in asm.parts})
+        if shared and not asm.main_item:             # dòng gõ tay của bảng phụ chung: chỉ để ở hạng mục chính
+            asm.extra = [r for r in asm.extra if r.block]
         for block in [] if shared else missing:     # file chung: dòng của bộ khác, không phải lỗi
             asm.read_issues.append(Issue("warning", f"Bảng phụ: bản vẽ không còn block '{block}', đã bỏ dòng này."))
         if "_pdf_view" in data:

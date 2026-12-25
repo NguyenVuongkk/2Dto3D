@@ -437,6 +437,11 @@ class PartTable(QtWidgets.QTableWidget):
             self.aliases.append(alias)
             mat = MaterialBox(p.material, p.mat_cad, locked=True)
             self.setCellWidget(row, C_MAT, mat)
+            if self.asm.overview:                                # bộ tổng thể chỉ để xem
+                alias.setReadOnly(True)
+                mat.setEnabled(False)
+                for w in (alias, mat):
+                    w.setToolTip(tr("Sửa ở từng hạng mục (ô Bộ lắp ráp)"))
             self.setItem(row, C_MASS, QtWidgets.QTableWidgetItem(self._mass_text(row)))
             self.rows.append(mat)
             mat.currentIndexChanged.connect(lambda _, r=row: self._pick(r))
@@ -1256,6 +1261,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         row.addWidget(self.item_code, 100)
         row.addStretch(1)
         v.addLayout(row)
+        order_rows = [row]                               # các hàng của đơn hàng / BOM: bộ tổng thể không có
 
         row = QtWidgets.QHBoxLayout()
         self.dates: dict[str, tuple[QtWidgets.QCheckBox, QtWidgets.QDateEdit]] = {}
@@ -1273,6 +1279,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             self.dates[attr] = (check, edit)
         row.addStretch(1)
         v.addLayout(row)
+        order_rows.append(row)
         self.tier_height = TierHeight(asm)
         self.tier_height.changed.connect(self._tier_moved)
         v.addWidget(self.tier_height)
@@ -1289,7 +1296,8 @@ class AssemblyEditor(QtWidgets.QWidget):
             return lb
 
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(title("Linh kiện gia công"))
+        self.table_title = title("Linh kiện gia công")
+        row.addWidget(self.table_title)
         self.btn_excel = QtWidgets.QPushButton(tr("Xuất BOM Excel"))
         self.btn_excel.setToolTip(tr("File Excel chỉ gồm linh kiện gia công: mã linh kiện, vật liệu, số lượng"))
         self.btn_excel.clicked.connect(lambda: ask_export_excel(self, self.asm))
@@ -1297,7 +1305,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.btn_show_all.setAutoDefault(False)
         self.btn_show_all.setToolTip(tr("Hiện lại mọi linh kiện đã ẩn (bấm Ẩn trên hình 3D hoặc bỏ tích trong bảng)"))
         self.btn_show_all.clicked.connect(self.show_all)
-        names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
+        names = self.btn_names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
         names.clicked.connect(self._rename_materials)
         row.addSpacing(12)
         row.addWidget(self.btn_excel)
@@ -1338,6 +1346,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             row.addWidget(b)
         row.addStretch(1)
         tables.addLayout(row)
+        order_rows.append(row)
         self.extra_title = title("Bảng phụ")
         self.extra = ExtraTable(asm)
         self.extra.changed.connect(self._material_changed)
@@ -1345,7 +1354,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.extra.removed.connect(self._regroup)
         self.extra.picked.connect(lambda p: self._picked(self.extra, p))
         tables.addWidget(self.extra)
-        title("Kho linh kiện phụ")
+        self.store_title = title("Kho linh kiện phụ")
         self.store = ExtraStoreTable()
         self.store.add_requested.connect(self._add_from_store)
         tables.addWidget(self.store)
@@ -1359,6 +1368,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         row.addWidget(b_del)
         row.addStretch(1)
         tables.addLayout(row)
+        self.order_rows = [*order_rows, row]
         self.extra.stored.connect(self.store.refill)
         self.extra.learn()
         tables.addStretch(1)
@@ -1389,9 +1399,23 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.save_error = ""
         self._issues_key = None                  # nội dung danh sách thông báo đang hiện
         self._zoom_issues(False)
+        if asm.overview:
+            self._only_check()
         self.view.part_clicked.connect(self._clicked_3d)
         self.view.hide_bar.hide_parts.connect(self.hide_parts)
         self.refresh()
+
+    def _only_check(self):
+        """Bộ tổng thể: chỉ kiểm tra vị trí giữa các hạng mục, bỏ mọi thứ của đơn hàng và BOM."""
+        self.hint.setText(tr("Tổng thể chỉ để kiểm tra vị trí giữa các hạng mục. BOM, số bộ, ngày giao: chọn từng hạng mục ở ô Bộ lắp ráp."))
+        for row in self.order_rows:
+            for k in range(row.count()):
+                if w := row.itemAt(k).widget():
+                    w.hide()
+        for w in (self.btn_excel, self.btn_names, self.store_title, self.store):
+            w.hide()
+        self.table_title.setText(tr("Linh kiện"))
+        self.extra.setEnabled(False)
 
     def _zoom_issues(self, on: bool):
         """Phần cảnh báo chiếm hết cột bên phải, hoặc thu về ISSUE_ROWS dòng."""

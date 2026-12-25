@@ -267,6 +267,11 @@ class LayerRuleDialog(QtWidgets.QDialog):
         self.accept()
 
 
+def _set_names(sets, asms) -> list[str]:
+    """Tên hiện ở ô Bộ lắp ráp: khung, hạng mục, hoặc bộ tổng thể."""
+    return [(tr("Tổng thể") + (f" {s.name}" if s.name else "")) if a.overview else s.name for s, a in zip(sets, asms)]
+
+
 class MainWindow(QtWidgets.QMainWindow):
     _name_check_sig = QtCore.Signal(str, object)
 
@@ -1302,7 +1307,9 @@ class MainWindow(QtWidgets.QMainWindow):
             pick = getattr(self, "_set_pick", None)
             keep = [k for k, s in enumerate(sets_all) if pick is None or s.name in pick] or list(range(len(sets_all)))
             sets = [sets_all[k] for k in keep]   # chỉ các bộ người dùng chọn mở
-            asms = []                            # mỗi khung 'lapghep' 1 bộ
+            from ..core.asm_items import split_items
+            from ..core.asm_sets import AsmSet
+            shown = []                           # mỗi khung 'lapghep' 1 bộ; có bộ phụ thì từng hạng mục rồi tới tổng thể
             for k, s in zip(keep, sets):
                 dlg.setLabelText(tr("Đang dựng bộ lắp ghép...") + (f"  {s.name}" if s.name else ""))
                 dlg.setRange(0, 0)
@@ -1310,7 +1317,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._wait(aj)
                 if aj.error:
                     raise RuntimeError(aj.error)
-                asms.append(aj.result)
+                own = []
+                if aj.result.parts:
+                    dlg.setLabelText(tr("Đang tách bộ lắp ghép theo hạng mục..."))
+                    split = _Job(lambda a=aj.result: split_items(a, base.doc))
+                    split.done.connect(lambda ok, val: own.append((ok, val)))
+                    self._wait(split)
+                    ok, val = own[0] if own else (False, "")
+                    if not ok:
+                        raise RuntimeError(str(val))
+                    own = val
+                shown += [(AsmSet(a.tag, s.inserts), a) for a in own] + [(s, aj.result)]
+            sets, asms = [s for s, _ in shown], [a for _, a in shown]
             dlg.setLabelText(tr("Đang vẽ hình xem trước..."))
             dlg.setRange(0, 0)
             QtWidgets.QApplication.processEvents()
@@ -1335,7 +1353,7 @@ class MainWindow(QtWidgets.QMainWindow):
             items, sets, asms = self._build_batch(base, parts)
             ui, self._snap_ui = getattr(self, "_snap_ui", None), None     # thiết lập đang xem lúc lưu trạng thái
             if ui:
-                names = [s.name for s in sets]
+                names = _set_names(sets, asms)
                 if ui.get("bo") in names:
                     current = names.index(ui["bo"])
                 state = (ui.get("muc_tach"), None)
@@ -1374,10 +1392,14 @@ class MainWindow(QtWidgets.QMainWindow):
             stem = os.path.splitext(os.path.basename(base.path))[0]
             title = os.path.basename(base.path)
             asm = asms[current] if asms else None
+            if asm is not None and asm.overview:       # vật liệu, màu, tên vừa sửa ở từng hạng mục
+                from ..core.asm_items import pull
+                own = len(asm.overview)
+                pull(asm, asms[current - own:current])
             tag = f"_{asm.tag}" if asm is not None and asm.tag else ""
             shown = (note + "\n" + warn).strip() if warn else note
             box = BatchDialog(self, title, items, asm, stem + tag + "_lapghep", shown, base=base,
-                              sets=[s.name for s in sets], current=current)
+                              sets=_set_names(sets, asms), current=current)
             box.finished.connect(lambda _, b=box: self._follow_renames(b.renames))
             if state is not None:
                 box.restore_state(state)
