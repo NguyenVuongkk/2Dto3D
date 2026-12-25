@@ -1,7 +1,6 @@
 """Xuất hàng loạt: dựng 3D từng linh kiện, hộp thoại xem trước (không có bản vẽ 2D), xuất STEP tự động."""
 from __future__ import annotations
 
-import dataclasses
 import os
 import traceback
 from dataclasses import dataclass, field
@@ -10,7 +9,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.assembly import Assembly, build_assembly, save_assembly_step
-from ..core.batch import (Part, asm_part_files, export_asm_part, export_part_step, link_asm_parts, part_model,
+from ..core.batch import (Part, export_asm_part, export_part_step, link_asm_parts, part_model,
                           safe_name, unique_names)
 from ..core.model import JigModel
 from ..core.materials import default_name
@@ -216,7 +215,7 @@ def _state_name(b: Built) -> str:
 
 
 STRIP = 34                   # bề rộng dải nút thu / mở bảng bên phải
-PANEL_MIN_W = 578            # bảng bên phải kéo hẹp tới đây (bảng linh kiện tự cuộn ngang)
+PANEL_MIN_W = 500            # bảng bên phải kéo hẹp tới đây (bảng linh kiện tự cuộn ngang)
 
 
 def two_lines(text: str, font: QtGui.QFont, width: int) -> str:
@@ -459,8 +458,8 @@ class CardGrid(QtWidgets.QScrollArea):
 
 
 class BatchDialog(MinimizableDialog):
-    """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' theo phạm vi đã chọn:
-    chỉ bản lắp ráp (mặc định), chỉ linh kiện đã tích chọn, hoặc toàn bộ."""
+    """Xem trước: bộ lắp ghép hiện lớn, linh kiện là các thẻ nhỏ. 'Xuất STEP' ra bản lắp ráp;
+    bản vẽ không có bộ lắp ghép thì ra các linh kiện đã tích chọn."""
 
     RELANG = 2          # mã đóng: người dùng đổi ngôn ngữ, cửa sổ chính mở lại hộp thoại bằng ngôn ngữ mới
     SWITCH = 3          # mã đóng: chọn bộ lắp ráp khác (chosen_set), mở lại hộp thoại với bộ đó
@@ -483,15 +482,14 @@ class BatchDialog(MinimizableDialog):
         self.resize(1500, 900)
         self.setWindowState(QtCore.Qt.WindowMaximized)
         lay = QtWidgets.QVBoxLayout(self)
-        if items or self.asm is None:
-            text = tr("{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Viền đỏ: có lỗi, viền vàng: có cảnh báo.",
-                      file=title, n=len(items))
-        else:                                # chỉ có bộ lắp ghép: không có hình nhỏ nào để bấm
-            text = tr("{file}: bộ lắp ghép có {n} linh kiện.", file=title, n=len(self.asm.parts))
-        head = QtWidgets.QLabel(text)
-        theme.set_prop(head, role="heading")
-        top = QtWidgets.QHBoxLayout()
-        top.addWidget(head, 1)
+        self.top_bar = QtWidgets.QWidget()       # chọn bộ + ngôn ngữ; có bộ lắp ghép thì nằm trong cột bên phải
+        top = QtWidgets.QHBoxLayout(self.top_bar)
+        top.setContentsMargins(0, 0, 0, 0)
+        if self.asm is None:
+            head = QtWidgets.QLabel(tr("{file}: {n} linh kiện. Bấm vào hình nhỏ để phóng to. Viền đỏ: có lỗi, "
+                                       "viền vàng: có cảnh báo.", file=title, n=len(items)))
+            theme.set_prop(head, role="heading")
+            top.addWidget(head, 1)
         self.chosen_set = current
         self.cb_set = None
         if sets and len(sets) > 1:           # bản vẽ có nhiều khung 'lapghep'
@@ -516,7 +514,10 @@ class BatchDialog(MinimizableDialog):
         self.cb_lang.setCurrentIndex(max(0, self.cb_lang.findData(get_lang())))
         self.cb_lang.currentIndexChanged.connect(lambda _: self.done(self.RELANG))
         top.addWidget(self.cb_lang)
-        lay.addLayout(top)
+        if self.asm is None:
+            lay.addWidget(self.top_bar)
+        else:                                     # nhường chỗ cho hình 3D: chỉ giữ dòng cảnh báo, bỏ dòng thông tin
+            note = "\n".join(line for line in note.splitlines() if "⚠" in line)
         self.banner = QtWidgets.QFrame()          # DXF vừa được CAD lưu: chờ người dùng bấm cập nhật
         self.banner.setObjectName("reloadBar")
         brow = QtWidgets.QHBoxLayout(self.banner)
@@ -550,6 +551,7 @@ class BatchDialog(MinimizableDialog):
         for card, linked in zip(self.cards, self.links):
             card.clicked.connect(lambda c=card: self._enlarge(c))
             card.color.changed.connect(lambda _, c=card: self._push(c, "color"))
+            card.chk.setVisible(self.asm is None)       # có bộ lắp ghép thì chỉ xuất bản lắp ráp, ô tích ở thẻ không dùng
             if linked and linked[0].color != card.b.color:
                 card.b.color = linked[0].color
                 card.color.set_color(card.b.color)
@@ -560,6 +562,8 @@ class BatchDialog(MinimizableDialog):
             self.view = AssemblyView(asm, asm_name)
             split.addWidget(self.view)
             editor = AssemblyEditor(asm, self.view)
+            editor.top_row.addWidget(self.top_bar)
+            editor.hint.setVisible(self.cb_set is None)       # nhiều bộ: hàng này chật, chữ xuống 3 dòng lấn bảng
             need = editor.needed_width() + 40                 # + lề hộp thoại -> bảng không bị cắt, không cuộn ngang
             # màn hình nhỏ (1366 px, hoặc 1920 px phóng 125%): bảng hẹp lại và cuộn ngang, cửa sổ không tràn ra ngoài
             room = self.screen().availableGeometry().width() - VIEW_MIN_W - STRIP - 40
@@ -596,7 +600,7 @@ class BatchDialog(MinimizableDialog):
             n_sel = len(sel_items)
             n = sum(1 for b in sel_items if b.error or (b.model and b.model.errors)) + (
                 1 if asm is not None and asm.errors else 0)
-            prefix = tr("Đã chọn {k}/{n} linh kiện", k=n_sel, n=len(items)) + " · " if items else ""
+            prefix = tr("Đã chọn {k}/{n} linh kiện", k=n_sel, n=len(items)) + " · " if items and asm is None else ""
             tail = tr("Có {n} linh kiện còn lỗi.", n=n) if n else tr("Không có linh kiện nào còn lỗi.")
             warn = sum(_state_name(b) == "warning" for b in items)
             if warn:
@@ -649,10 +653,12 @@ class BatchDialog(MinimizableDialog):
         show_errors()
         if self.editor is not None:
             self.editor.issues_changed.connect(show_errors)
+            row.addWidget(self.editor.issue_actions)
+            self.editor.issue_actions.update_state()
         b_err = QtWidgets.QPushButton(tr("Xem lỗi"))
         b_err.clicked.connect(list_errors)
         row.addWidget(b_err)
-        if items:
+        if items and self.asm is None:
             b_all = QtWidgets.QPushButton(tr("Chọn tất cả"))
             b_all.clicked.connect(lambda: [c.set_selected(True) for c in self.cards])
             b_ok = QtWidgets.QPushButton(tr("Bỏ chọn lỗi"))
@@ -660,15 +666,6 @@ class BatchDialog(MinimizableDialog):
                                           for c in self.cards])
             row.addWidget(b_all)
             row.addWidget(b_ok)
-        row.addWidget(QtWidgets.QLabel(tr("Phạm vi STEP:")))
-        self.cb_scope = QtWidgets.QComboBox()
-        if self.asm is not None:                      # mục đầu là mặc định, không nhớ lựa chọn lần trước
-            self.cb_scope.addItem(tr("Chỉ bản lắp ráp"), "asm")
-        self.cb_scope.addItem(tr("Chỉ linh kiện đã tích chọn"), "parts")
-        self.cb_scope.addItem(tr("Toàn bộ"), "all")
-        self.cb_scope.setMinimumWidth(max(self.cb_scope.fontMetrics().horizontalAdvance(self.cb_scope.itemText(i))
-                                          for i in range(self.cb_scope.count())) + 70)
-        row.addWidget(self.cb_scope)
         if self.base_model is not None and getattr(self.base_model, "path", ""):
             b_save = QtWidgets.QPushButton(tr("Lưu trạng thái"))
             b_save.setToolTip(tr("Lưu mọi thông số đã điền (vật liệu, tên thay thế, bảng phụ, thời gian gia công, lỗi đã bỏ qua…) "
@@ -808,35 +805,23 @@ class BatchDialog(MinimizableDialog):
         return unique_names(raw)
 
     def export_plan(self) -> tuple[list, Assembly | None]:
-        """([(linh kiện, tên file)], bộ lắp ghép cần ghi hoặc None) theo phạm vi đang chọn.
-
-        'Linh kiện' là các thẻ nhỏ; bản vẽ không có thẻ nào (chỉ có khung lắp ghép) thì là các dòng trong
-        bảng lắp ghép. 'Toàn bộ' bỏ qua mọi ô tích."""
-        scope = self.cb_scope.currentData()
-        everything = scope == "all"
-        asm = self.asm
-        if asm is not None and everything:
-            asm = dataclasses.replace(asm, parts=[dataclasses.replace(p, shown=True) for p in asm.parts])
-        if scope == "asm":
-            return [], asm if any(p.shown for p in asm.parts) else None
-        if self.items:
-            files = [(b, nm) for b, nm in zip(self.items, self.names())
-                     if (b.selected or everything) and b.model is not None and not b.error]
-        else:
-            files = asm_part_files([p for p in asm.parts if p.shown]) if asm is not None else []
-        return files, asm if everything else None
+        """([(linh kiện, tên file)], bộ lắp ghép cần ghi hoặc None): có bộ lắp ghép thì chỉ xuất bản lắp ráp (các
+        linh kiện đang tích trong bảng), không có thì xuất các thẻ linh kiện đang tích."""
+        if self.asm is not None:
+            return [], self.asm if any(p.shown for p in self.asm.parts) else None
+        return [(b, nm) for b, nm in zip(self.items, self.names())
+                if b.selected and b.model is not None and not b.error], None
 
     def view_state(self) -> tuple:
-        """(phạm vi xuất, mức tách, thẻ đang mở) để mở lại y như cũ sau khi đổi ngôn ngữ."""
-        return (self.cb_scope.currentData(), self.view.sl.value() if self.view else None,
+        """(mức tách, thẻ đang mở) để mở lại y như cũ sau khi đổi ngôn ngữ."""
+        return (self.view.sl.value() if self.view else None,
                 self.tabs.currentIndex() if self.tabs else None)
 
     def _save_state(self):
         """Lưu bản trạng thái tạm thời cạnh file DXF (core/snapshot.py)."""
         from ..core import snapshot
         ui = {"bo": self.cb_set.currentText() if self.cb_set is not None else "",
-              "muc_tach": self.view.sl.value() if self.view else None,
-              "pham_vi": self.cb_scope.currentData()}
+              "muc_tach": self.view.sl.value() if self.view else None}
         try:
             path = snapshot.save_snapshot(self.base_model.path, ui)
         except OSError as e:
@@ -849,8 +834,7 @@ class BatchDialog(MinimizableDialog):
             QtWidgets.QToolTip.showText(self.mapToGlobal(self.rect().center()), msg, self, QtCore.QRect(), 3000)
 
     def restore_state(self, state: tuple):
-        scope, explode, tab = state
-        self.cb_scope.setCurrentIndex(max(0, self.cb_scope.findData(scope)))
+        explode, tab = state
         if self.view is not None and explode is not None:
             self.view.sl.setValue(explode)
         if self.tabs is not None and tab is not None:

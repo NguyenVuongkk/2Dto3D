@@ -103,7 +103,7 @@ def test_levels():
 
 
 def test_ui_pieces(tmp_path, monkeypatch):
-    """Cột 'In' của bảng linh kiện + xuất PDF theo khung trong DXF gốc."""
+    """Linh kiện được chọn in nhớ theo file DXF + xuất PDF theo khung trong DXF gốc."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6 import QtWidgets
@@ -111,7 +111,6 @@ def test_ui_pieces(tmp_path, monkeypatch):
     from jig2d3d.core.assembly import build_assembly, load_positions, save_positions
     from jig2d3d.core.model import JigModel
     from jig2d3d.ui import sheet_pdf
-    from jig2d3d.ui.asm_panel import C_PRINT, PartTable
 
     doc = ezdxf.new("R2013")
     msp = doc.modelspace()
@@ -123,10 +122,7 @@ def test_ui_pieces(tmp_path, monkeypatch):
     src = tmp_path / "a.dxf"
     doc.saveas(src)
     asm = build_assembly(JigModel(str(src)))
-    tbl = PartTable(asm)
-    rows = {tbl.item(r, 0).text(): r for r in range(tbl.rowCount())}
-    r = rows["KTD123456-01_Tren1_0"]
-    tbl.item(r, C_PRINT).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Checked)
+    next(p for p in asm.parts if p.block == "KTD123456-01_Tren1_0").sheet = True
     assert [p.block for p in asm.parts if p.sheet] == ["KTD123456-01_Tren1_0"]
     save_positions(asm)
     asm2 = build_assembly(JigModel(str(src)))

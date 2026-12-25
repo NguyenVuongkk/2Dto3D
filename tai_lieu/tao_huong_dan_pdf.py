@@ -217,7 +217,7 @@ def vi() -> list[tuple[str, str]]:
             "Thanh Mức tách (nổ) theo trục Z; hướng và nấc tự tính theo thứ tự xếp chồng, chốt rút lên trên cùng. Hướng chưa "
             "đúng: chuột phải vào dòng trong bảng → Hướng tách. Mỗi lần mở luôn ở 0%.",
             "Ô Nét cạnh, Khung dây (nhìn xuyên); bỏ tích linh kiện thì ẩn khỏi 3D, khối lượng, PDF và STEP.",
-            "Mỗi linh kiện chọn Vật liệu và Màu riêng (30 màu); cột Tên thay thế được nhớ theo mã linh kiện (`~/.jig2d3d/ten_phu.json`).",
+            "Mỗi linh kiện chọn Vật liệu riêng (màu chọn ở thẻ trong tab Linh kiện); cột Tên thay thế được nhớ theo mã linh kiện (`~/.jig2d3d/ten_phu.json`).",
             "Số bộ jig cần sản xuất → cột SL tổng = SL 1 bộ × số bộ. Ba bảng BOM: gia công / tiêu chuẩn (`lktc_`) / bảng phụ (tự thêm tay).",
             "Xuất PDF (góc phải bên dưới): đúng 1 trang A4 dọc, hình trục đo theo mức tách đang chọn, chú thích kèm mã bản vẽ + tên, "
             "bảng thông số (mã, tên, dài × rộng × cao, vật liệu, SL, khối lượng). Xuất STEP không tự xuất kèm PDF.",
@@ -228,6 +228,7 @@ def vi() -> list[tuple[str, str]]:
             "có nhiều mã bản vẽ nhất trong bộ.",
             "Đổi thứ tự dòng BOM: nhấn giữ số thứ tự của dòng rồi kéo lên / xuống (hoặc chọn dòng, bấm ▲ Lên / ▼ Xuống). PDF và "
             "Excel in theo thứ tự này. Chuột phải → Trở về thứ tự tự động để bỏ.",
+            "Cảnh báo hiện 3 dòng dưới bảng; bấm Phóng to để danh sách chiếm hết bảng bên phải, Thu nhỏ để trở lại.",
             "PDF mặc định in đen trắng; tích ô PDF có màu nếu muốn giữ màu linh kiện.",
             "Thông tin đơn hàng: ngày đặt, ngày giao (in ở đầu PDF).",
         ])))
@@ -239,7 +240,7 @@ def vi() -> list[tuple[str, str]]:
             "Cửa sổ xem trước: mỗi linh kiện 1 thẻ (hình + ô tích + tên). Viền đỏ = còn lỗi, viền cam = cảnh báo. Có thể Bỏ chọn lỗi để xuất riêng các linh kiện đạt.",
             "Tên file = chữ TEXT/MTEXT ngay DƯỚI viền phôi (tối đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy tên block, "
             "không phải block thì `năm tháng ngày_số thứ tự` (vd `20261210_02`). Tên trùng tự thêm `_2`, `_3`.",
-            "Ô Phạm vi STEP: Chỉ bản lắp ráp / Chỉ linh kiện đã tích chọn / Toàn bộ → bấm Xuất STEP, chọn thư mục.",
+            "Bấm Xuất STEP, chọn thư mục: có khung `lapghep` thì ra 1 file lắp ráp; không có thì mỗi linh kiện đang tích ra 1 file.",
         ])
         + "<h3>Khung `xuatbanve`: chỉ xuất bản vẽ cần</h3>"
         + para("Vẽ 1 hình chữ nhật trên layer `xuatbanve` (hoặc đặt cả khung thành block tên `xuatbanve`) rồi kéo các bản vẽ cần xuất vào trong.")
@@ -274,7 +275,7 @@ def vi() -> list[tuple[str, str]]:
         + para("Không khôi phục được: tên layer gốc, chữ, kích thước, ghi chú, nét laser, đường dao V; mặt cong và mặt nghiêng khác 45° bị bỏ qua (phần mềm báo số mặt).")))
 
     S.append(("11. Khung bản vẽ tự động và chi phí 1 bộ",
-        para("Các nút Xuất khung bản vẽ, Xem trước bản vẽ in, Nhập thời gian gia công, Kiểm tra chi phí hiện đã được bỏ "
+        para("Các nút Cài đặt khung…, Xuất khung bản vẽ, Xem trước bản vẽ in, Nhập thời gian gia công, Kiểm tra chi phí và cột In hiện đã được bỏ "
              "khỏi cửa sổ xem trước cho gọn.")
         + "<h3>Khung bản vẽ tự động</h3>"
         + steps([
@@ -459,7 +460,7 @@ def zh() -> list[tuple[str, str]]:
         + bullets([
             "“分离程度”滑块沿 Z 轴爆炸；方向和层级按叠放顺序自动计算，销向上抽出。方向不对：右键点击表中该行 → 分离方向。每次打开都是 0%。",
             "“边线”、“线框（透视）”选项；取消勾选的零件从 3D、质量、PDF 和 STEP 中隐藏。",
-            "每个零件可单独选择材料和颜色（30 色）；“替换名称”列按零件图号记忆（`~/.jig2d3d/ten_phu.json`）。",
+            "每个零件可单独选择材料（颜色在“零件”选项卡的卡片上选择）；“替换名称”列按零件图号记忆（`~/.jig2d3d/ten_phu.json`）。",
             "“需生产套数”→ 总数量列 = 单套数量 × 套数。三个 BOM 表：加工件 / 标准件（`lktc_`）/ 附加表（手动添加）。",
             "导出 PDF（右下角）：恰好 1 页 A4 竖版，轴测图按所选分离程度，标注含图号 + 名称，参数表（图号、名称、长 × 宽 × 高、材料、数量、重量）。"
             "导出 STEP 时不再自动导出 PDF。",
@@ -468,6 +469,7 @@ def zh() -> list[tuple[str, str]]:
             "DXF 改名后：打开新文件名的图纸时，软件会询问是否沿用旧文件名下已填写的参数（同一文件夹，零件名称相同）。",
             "PDF 上的项目编号：从列表选择 KTD 编号或输入其他编号，打印在 PDF 标题中。留空则自动取本套中图号最多的 KTD 编号。",
             "调整 BOM 行顺序：按住行序号上下拖动（或选中行后点 ▲ 上移 / ▼ 下移）。PDF 和 Excel 按此顺序输出。右键 → 恢复自动顺序 可取消。",
+            "警告在表格下方显示 3 行；点击“放大”可占满右侧面板，“收起”恢复。",
             "PDF 默认黑白；如需保留零件颜色，请勾选“彩色 PDF”。",
             "订单信息：下单日期、交货日期（打印在 PDF 页头）。",
         ])))
@@ -478,7 +480,7 @@ def zh() -> list[tuple[str, str]]:
         + bullets([
             "预览窗口：每个零件一张卡片（图 + 勾选框 + 名称）。红框 = 仍有错误，橙框 = 有警告。可“取消选择有错误者”，只导出合格零件。",
             "文件名 = 毛坯轮廓正【下方】的 TEXT/MTEXT 文字（最远 60 mm 或毛坯高度的 0.75）。没有文字则取块名称；不是块则用 `年月日_序号`（如 `20261210_02`）。重名自动加 `_2`、`_3`。",
-            "“导出”下拉框：仅装配体 / 仅已勾选零件 / 全部 → 点击“导出 STEP”，选择文件夹。",
+            "点击“导出 STEP”，选择文件夹：有 `lapghep` 框时导出 1 个装配文件；没有时每个已勾选零件导出 1 个文件。",
         ])
         + "<h3>`xuatbanve` 框：只导出需要的图纸</h3>"
         + para("在图层 `xuatbanve` 上画 1 个矩形（或把整个框做成名为 `xuatbanve` 的块），再把需要导出的图纸拖入框内。")
@@ -512,7 +514,7 @@ def zh() -> list[tuple[str, str]]:
         + para("无法恢复：原图层名称、文字、标注、说明、激光线条、V 刀路径；曲面和非 45° 斜面被忽略（软件会报告面数）。")))
 
     S.append(("11. 自动图框与单套成本",
-        para("为简化界面，“导出图框”“预览打印图纸”“导入加工时间”“成本核算”按钮已从预览窗口移除。")
+        para("为简化界面，“图框设置…”“导出图框”“预览打印图纸”“导入加工时间”“成本核算”按钮和“打印”列已从预览窗口移除。")
         + "<h3>自动图框</h3>"
         + steps([
             "图框设置…：选择公司的图框模板 DXF（图层 `khungin` 的封闭线 = 打印窗口；占位文字 `mã bản vẽ`、`mã hạng mục`、"

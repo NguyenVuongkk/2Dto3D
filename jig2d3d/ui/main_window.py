@@ -1392,7 +1392,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 names = [s.name for s in sets]
                 if ui.get("bo") in names:
                     current = names.index(ui["bo"])
-                state = (ui.get("pham_vi"), ui.get("muc_tach"), None)
+                state = (ui.get("muc_tach"), None)
             return self._batch_loop(base, items, sets, asms, note, state, current, exported, warn, reload_now)
         finally:
             self._batch_watch.stop()

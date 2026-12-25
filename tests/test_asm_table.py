@@ -159,7 +159,7 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
     assert part.material == other and box.currentData() == other
     card.color.set_color(PART_COLORS[3])
     card.color.changed.emit(PART_COLORS[3])
-    assert part.color == PART_COLORS[3] and dlg.editor.table.colors[row].color == PART_COLORS[3]
+    assert part.color == PART_COLORS[3]
 
     box.setCurrentIndex(box.findData(""))              # đổi ở bảng -> thẻ đổi theo
     assert card.b.material == ""
@@ -174,7 +174,11 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
     assert calls == [("pdf", 0.4), "views"] and dlg.result() == 0       # không đóng cửa sổ
     texts = {b.text() for b in dlg.view.findChildren(QtWidgets.QPushButton)}
     assert not texts & {"Nhập thời gian gia công", "Kiểm tra chi phí", "Xuất khung bản vẽ", "Xem trước bản vẽ in",
-                        "Xuất bản vẽ lắp ráp PDF"}
+                        "Xuất bản vẽ lắp ráp PDF", "Cài đặt khung…"}
+    assert dlg.export_plan() == ([], asm)                               # có bộ lắp ghép: chỉ xuất bản lắp ráp
+    head = [dlg.editor.table.horizontalHeaderItem(c).text() for c in range(dlg.editor.table.columnCount())
+            if not dlg.editor.table.isColumnHidden(c)]
+    assert head == ["Linh kiện", "Tên thay thế", "SL", "SL tổng", "Vật liệu", "Khối lượng"]
     dlg.btn_step.click()
     assert dlg.result() == QtWidgets.QDialog.Accepted
 
@@ -215,3 +219,39 @@ def test_ktd_codes_first_and_pdf_follows_table(tmp_path):
     again = build_assembly(JigModel(str(p)))
     assert again.sort == (0, True)
     assert [q.named.code for q in PartTable(again).parts] == flipped
+
+
+def test_issue_list_three_rows_and_zoom(tmp_path):
+    """Cảnh báo cao tối đa 3 dòng; phóng to thì chiếm hết cột bên phải; hết cảnh báo thì tự thu về."""
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel, Issue
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    doc = ezdxf.new()
+    doc.blocks.new("A_BASE").add_lwpolyline([(0, 0), (80, 0), (80, 60), (0, 60)], close=True, dxfattribs={"layer": "PHOI 5"})
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (300, 0), (300, 100), (0, 100)], close=True, dxfattribs={"layer": "lapghep"})
+    m.add_blockref("A_BASE", (10, 10))
+    p = tmp_path / "s.dxf"
+    doc.saveas(p)
+    asm = build_assembly(JigModel(str(p)))
+    asm.issues = [Issue("warning", f"thử {k}") for k in range(10)]
+    view = AssemblyView(asm, "x")
+    ed = AssemblyEditor(asm, view)
+    ed.resize(700, 700)
+    ed.show()
+    app.processEvents()
+    row = ed.issues.sizeHintForRow(0)
+    assert 3 * row <= ed.issues.height() < 4 * row
+    ed.btn_zoom.click()
+    app.processEvents()
+    assert ed.body.isHidden() and ed.issues.height() > 600
+    ed.btn_zoom.click()
+    app.processEvents()
+    assert not ed.body.isHidden() and ed.issues.height() < 4 * row
+    ed.btn_zoom.click()
+    asm.issues = []
+    ed.refresh()
+    assert not ed.body.isHidden() and ed.issue_box.isHidden()
+    ed.close()
+    view.close_plotter()

@@ -499,6 +499,34 @@ QScrollArea {{
     border: none;
 }}
 
+/* ==== cột bên phải cửa sổ xem trước lắp ghép: nhỏ gọn để hiện nhiều dòng BOM (số đo khớp FONT_PX, ROW_H ở asm_panel.py) ==== */
+#asmPanel QWidget {{
+    font-size: 12px;
+}}
+#asmPanel QPushButton {{
+    min-height: 22px;
+    padding: 0 8px;
+}}
+#asmPanel QLineEdit, #asmPanel QSpinBox, #asmPanel QComboBox, #asmPanel QDateEdit {{
+    min-height: 22px;
+}}
+#asmPanel QTableWidget QLineEdit, #asmPanel QTableWidget QComboBox, #asmPanel QTableWidget QSpinBox {{
+    min-height: 18px;
+    border-radius: 3px;
+}}
+#asmPanel QTableWidget::item {{
+    padding: 0 4px;
+}}
+#asmPanel QListWidget::item {{
+    padding: 1px 4px;
+}}
+#asmPanel QHeaderView::section {{
+    padding: 2px 4px;
+}}
+#asmPanel QLabel[role="heading"] {{
+    padding: 0;
+}}
+
 /* ==== kiểu chữ & sắc thái dùng qua thuộc tính động (không dùng setStyleSheet rải rác) ==== */
 QLabel[role="title"] {{
     font-size: 15px;

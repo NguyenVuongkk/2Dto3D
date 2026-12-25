@@ -46,9 +46,9 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
   vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Đóng** để sửa bản vẽ rồi làm lại (thông số đã điền
   vẫn được giữ). Phím Esc chỉ rời ô đang gõ, không đóng cửa sổ này.
-- **Màu từng linh kiện**: nút màu trên mỗi thẻ (cả trong cửa sổ phóng to và cột **Màu** của bảng lắp ghép) mở
+- **Màu từng linh kiện**: nút màu trên mỗi thẻ ở tab Linh kiện (cả trong cửa sổ phóng to) mở
   bảng **30 màu** kèm mục **Tự động**. Màu đã chọn dùng cho hình 3D, bản vẽ PDF và file STEP.
-- **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bảng lắp ghép (và PDF) đổi theo, và ngược lại. Thẻ
+- **Vật liệu và màu đi theo nhau**: đổi ở thẻ linh kiện thì bộ lắp ghép (và PDF) đổi theo; vật liệu đổi ở bảng lắp ghép thì thẻ cũng đổi theo. Thẻ
   được ghép với linh kiện lắp ghép theo tên block / mã bản vẽ, tên không khớp thì so hình.
 - **Màu nền 3D**: ô **Màu nền** trên thanh góc nhìn của mọi khung 3D (mặc định hoặc 1 trong 30 màu), được nhớ lại.
 - **Thứ tự linh kiện**: mặc định mã có chữ **KTD** đứng trước (theo số -01, -02…), các linh kiện khác ở cuối;
@@ -62,10 +62,10 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
   và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi cả mã bản vẽ
   và tên đó.
-- **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải cửa sổ xem trước, không mất lựa chọn đang làm.
+- **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải bảng lắp ghép, không mất lựa chọn đang làm.
 - **Để trống vật liệu**: chọn **(để trống)** ở ô Vật liệu; PDF không ghi vật liệu và khối lượng của linh kiện đó,
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).
-- **Đổi tên vật liệu…** (dưới bảng lắp ghép, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
+- **Đổi tên vật liệu…** (hàng tiêu đề Linh kiện gia công, hoặc Cài đặt → Vật liệu): sửa tên và tên tiếng Trung hiện khi giao diện 中文.
 - **Sắp xếp bảng lắp ghép**: bấm tiêu đề cột, bấm lần nữa để đảo chiều.
 - **Số bộ và 3 bảng BOM** (tab Lắp ghép): điền **Số bộ jig cần sản xuất**; cột **SL tổng** = SL 1 bộ × số bộ.
   - **Linh kiện gia công** và **Linh kiện tiêu chuẩn** (tên block bắt đầu bằng `lktc_`, vd `lktc_LOXO_Duoi1_-10`;
@@ -86,16 +86,16 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
     sang cho từng bộ, file cũ giữ nguyên. DXF cũ vẫn còn trong thư mục (chép ra thành bản khác) thì phải trùng cả 80% linh kiện của
     bản vẽ mới, để không nhận nhầm jig khác dùng chung vài tấm. Bản cũ chỉ điền số bộ / ngày mà chưa đụng tới linh kiện nào thì
     không nhận ra được.
-  - **Xuất BOM Excel** (dưới bảng lắp ghép): file `.xlsx` chỉ gồm **linh kiện gia công**, 3 cột **Mã linh kiện**,
+  - **Xuất BOM Excel** (cạnh chữ Linh kiện gia công): file `.xlsx` chỉ gồm **linh kiện gia công**, 3 cột **Mã linh kiện**,
     **Vật liệu**, **Số lượng** (tổng = SL 1 bộ × số bộ). Cùng mã và vật liệu gộp 1 dòng.
     Không gồm linh kiện tiêu chuẩn, bảng phụ và linh kiện đã bỏ tích.
   - PDF lắp ráp in đủ các bảng tách riêng, ghi số bộ. Số bộ và bảng phụ được nhớ trong `<tên DXF>.lapghep.json`.
 - **Thu gọn bảng bên phải** bằng dải nút ▶ / ◀ cao hết khung.
-- Ổn thì chọn phạm vi ở ô **Xuất** rồi bấm **Xuất STEP**, chọn thư mục:
-  - **Chỉ bản lắp ráp** (mặc định khi có khung `lapghep`): 1 file STEP lắp ráp, gồm các linh kiện đang tích trong bảng lắp ghép.
-  - **Chỉ linh kiện đã tích chọn**: mỗi linh kiện ra 1 file `.step` riêng (theo ô tích trên thẻ; bản vẽ chỉ có khung lắp
-    ghép, không có thẻ, thì theo ô tích trong bảng lắp ghép, chi tiết giống nhau ghi 1 file).
-  - **Toàn bộ**: mọi linh kiện và cả bản lắp ráp, không tính ô tích.
+- **Cảnh báo** nằm dưới bảng, hiện 3 dòng (cuộn để xem tiếp); nút **Phóng to** cho danh sách chiếm hết bảng bên phải,
+  bấm **Thu nhỏ** để trở lại.
+- Ổn thì bấm **Xuất STEP**, chọn thư mục:
+  - Bản vẽ có khung `lapghep`: ra 1 file STEP lắp ráp, gồm các linh kiện đang tích trong bảng lắp ghép.
+  - Bản vẽ không có khung `lapghep`: mỗi linh kiện đang tích trên thẻ ra 1 file `.step` riêng.
 - **Tên file** = chữ (TEXT/MTEXT) nằm ngay bên dưới viền phôi (chữ thuộc viền phôi nằm ngay phía trên nó, cách tối
   đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy **tên block** (nếu linh kiện vẽ thành block), không phải
   block thì đặt `năm tháng ngày_số thứ tự`, vd `20261210_02`. Số thứ tự xếp từ trên xuống dưới, trái sang phải. Sửa tên
@@ -264,7 +264,7 @@ phóng bằng chuột) với:
 - **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
   (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
   sớm hơn ngày đặt thì có cảnh báo;
-- tab **Lắp ghép**: bảng tên thay thế, số lượng, **vật liệu**, màu, khối lượng. Bảng không đổi vị trí lắp: chỉnh chiều
+- tab **Lắp ghép**: bảng tên thay thế, số lượng, **vật liệu**, khối lượng. Bảng không đổi vị trí lắp: chỉnh chiều
   cao bằng hình chiếu đứng (mục trên) hoặc tên block (tên không ghi vị trí thì tạm đặt lên trên tấm nền). Bấm vào dòng
   lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Vật liệu, màu, tên thay thế lưu ở
   file `<tên DXF>.lapghep.json` cạnh bản vẽ;
@@ -272,11 +272,11 @@ phóng bằng chuột) với:
   xem lỗi). Tên lấy theo chữ ghi dưới bản vẽ; không có chữ thì lấy tên block; không phải block thì `ngày_số`.
 
 Bấm
-Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
+**Xuất STEP** sẽ ra file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 1 chi tiết riêng có tên, đúng vị trí (dùng cung
 tròn thật, không có phần vát V).
 
 ## Khung bản vẽ tự động (in bản vẽ linh kiện)
-> Các nút của phần này (**Xuất khung bản vẽ, Xem trước bản vẽ in**) đã được bỏ khỏi cửa sổ xem trước cho gọn; mã xử lý vẫn còn.
+> Các nút của phần này (**Cài đặt khung…, Xuất khung bản vẽ, Xem trước bản vẽ in**) và cột **In** đã được bỏ khỏi cửa sổ xem trước cho gọn; mã xử lý vẫn còn.
 
 Trong cửa sổ xem trước bộ lắp ghép:
 1. **Cài đặt khung…**: chọn DXF khung mẫu của công ty (nét kín layer `khungin` = cửa sổ in; chữ giữ chỗ
