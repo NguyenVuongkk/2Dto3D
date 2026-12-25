@@ -61,6 +61,23 @@ def result_text(r: Result, a: Face, b: Face) -> str:
     return f"{text}   ({face_name(a)} – {face_name(b)})"
 
 
+def pick_actor(plotter, actors, x: float, y: float):
+    """(vật thể, số tam giác, điểm 3D) nằm dưới chuột trong số `actors`; bấm ra ngoài thì None. x, y: toạ độ chuột
+    trong khung hình."""
+    from vtkmodules.vtkRenderingCore import vtkCellPicker
+    w = plotter.interactor
+    dpr = w.devicePixelRatioF()
+    picker = vtkCellPicker()
+    picker.SetTolerance(0.0005)
+    picker.PickFromListOn()
+    for a in actors:
+        picker.AddPickList(a)
+    picker.Pick(x * dpr, (w.height() - y) * dpr, 0, plotter.renderer)
+    if picker.GetCellId() < 0 or picker.GetActor() is None:
+        return None
+    return picker.GetActor(), picker.GetCellId(), np.array(picker.GetPickPosition())
+
+
 class FaceMeasure(QtCore.QObject):
     """targets(): các khối đang có trong khung hình, thứ tự cố định. `action` để đặt lên thanh nút;
     `label` là dòng kết quả (chỉ hiện khi đang đo), người gọi tự đặt vào bố cục."""
@@ -130,22 +147,14 @@ class FaceMeasure(QtCore.QObject):
 
     def click(self, x: float, y: float):
         """x, y: toạ độ chuột trong khung hình."""
-        from vtkmodules.vtkRenderingCore import vtkCellPicker
         targets = self.targets()
         shown = {t.actor: k for k, t in enumerate(targets) if t.actor is not None and t.actor.GetVisibility()}
-        w = self.plotter.interactor
-        dpr = w.devicePixelRatioF()
-        picker = vtkCellPicker()
-        picker.SetTolerance(0.0005)
-        picker.PickFromListOn()
-        for a in shown:
-            picker.AddPickList(a)
-        picker.Pick(x * dpr, (w.height() - y) * dpr, 0, self.plotter.renderer)
-        cell, key = picker.GetCellId(), shown.get(picker.GetActor())
-        if cell < 0 or key is None:
+        hit = pick_actor(self.plotter, shown, x, y)
+        key = shown.get(hit[0]) if hit else None
+        if key is None:
             return
-        t = targets[key]
-        at = np.array(picker.GetPickPosition()) - np.array(t.actor.GetPosition())
+        t, cell = targets[key], hit[1]
+        at = hit[2] - np.array(t.actor.GetPosition())
         if t.clipped:
             import pyvista as pv
             faces = np.hstack([np.full((len(t.tris), 1), 3), t.tris]).ravel()

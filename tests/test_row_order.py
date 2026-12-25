@@ -1,6 +1,7 @@
 """Người dùng tự xếp thứ tự dòng bảng BOM (kéo thả, nút Lên / Xuống) và PDF đen trắng."""
 import json
 import os
+from unittest.mock import MagicMock
 
 import ezdxf
 import pytest
@@ -38,6 +39,7 @@ def read(path):
 class _View:
     """Thay khung 3D: bảng chỉ cần gọi được các hàm này."""
     name = "x"
+    part_clicked = hide_bar = MagicMock()
 
     def __getattr__(self, _):
         return lambda *a, **k: None

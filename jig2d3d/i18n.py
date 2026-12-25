@@ -297,6 +297,11 @@ ZH = {
         "装配高度按图中的主视图（HC_… 块）；没有则按块名称。",
     "Xuất hình chiếu đứng": "导出主视图",
     "Xuất BOM Excel": "导出 BOM Excel",
+    "Ẩn": "隐藏", "Ẩn cả {n} cái giống nhau": "隐藏全部 {n} 个相同零件",
+    "Hiện tất cả": "全部显示", "Hiện tất cả ({n} đang ẩn)": "全部显示（已隐藏 {n} 个）",
+    "Hiện lại mọi linh kiện đã ẩn (bấm Ẩn trên hình 3D hoặc bỏ tích trong bảng)": "重新显示所有已隐藏的零件（在 3D 中点“隐藏”或在表中取消勾选的）",
+    "Linh kiện ẩn cũng không vào PDF, Excel, STEP. Bấm \"Hiện tất cả\" ở bảng bên phải để hiện lại":
+        "隐藏的零件也不会输出到 PDF、Excel、STEP。点右侧表格的“全部显示”可恢复",
     "Mã linh kiện": "零件编号",
     "Số lượng": "数量",
     "File Excel chỉ gồm linh kiện gia công: mã linh kiện, vật liệu, số lượng": "Excel 文件仅含加工件：零件编号、材质、数量",

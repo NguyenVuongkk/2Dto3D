@@ -517,6 +517,19 @@ QScrollArea {{
 #asmPanel QTableWidget::item {{
     padding: 0 4px;
 }}
+#asmPanel QTableWidget::item:selected {{     /* bấm linh kiện trên hình 3D: dòng của nó phải thấy ngay */
+    background-color: {ACCENT_PRESSED};
+    color: white;
+}}
+#hideBar {{
+    background-color: {SURFACE};
+    border: 1px solid {ACCENT};
+    border-radius: 6px;
+}}
+#hideBar QPushButton {{
+    min-height: 22px;
+    padding: 0 10px;
+}}
 #asmPanel QListWidget::item {{
     padding: 1px 4px;
 }}
@@ -639,7 +652,8 @@ class _ThemeStyle(QtWidgets.QProxyStyle):
         enabled = bool(st & QtWidgets.QStyle.StateFlag.State_Enabled)
         hovered = bool(st & QtWidgets.QStyle.StateFlag.State_MouseOver)
         if element in (PE.PE_IndicatorCheckBox, PE.PE_IndicatorItemViewItemCheck):
-            checked = bool(st & QtWidgets.QStyle.StateFlag.State_On)
+            partly = bool(st & QtWidgets.QStyle.StateFlag.State_NoChange)      # nửa chừng: vẽ gạch ngang
+            checked = partly or bool(st & QtWidgets.QStyle.StateFlag.State_On)
             r = QtCore.QRectF(option.rect)
             sz = min(r.width(), r.height(), 16.0)
             box = QtCore.QRectF(r.center().x() - sz / 2.0, r.center().y() - sz / 2.0, sz, sz)
@@ -661,6 +675,9 @@ class _ThemeStyle(QtWidgets.QProxyStyle):
                 painter.setPen(pen)
                 x, y, w, h = box.x(), box.y(), box.width(), box.height()
                 painter.drawPolyline([
+                    QtCore.QPointF(x + w * 0.27, y + h * 0.5),
+                    QtCore.QPointF(x + w * 0.73, y + h * 0.5),
+                ] if partly else [
                     QtCore.QPointF(x + w * 0.24, y + h * 0.52),
                     QtCore.QPointF(x + w * 0.43, y + h * 0.72),
                     QtCore.QPointF(x + w * 0.77, y + h * 0.30),

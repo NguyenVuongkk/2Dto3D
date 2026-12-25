@@ -21,7 +21,7 @@ from . import busy, theme
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
-from .measure_tool import FaceMeasure, Target
+from .measure_tool import FaceMeasure, Target, pick_actor
 from .material_names import MaterialNamesDialog
 from .row_drag import RowDrag
 from . import pdf_style
@@ -175,6 +175,16 @@ C_ALIAS, C_QTY, C_TOTAL, C_MAT, C_COLOR, C_MASS, C_PRINT = 1, 2, 3, 4, 5, 6, 7
 HIDDEN = (C_COLOR, C_PRINT)       # không hiện nữa; giữ số cột vì kiểu sắp theo cột lưu trong .lapghep.json bằng số
 
 
+def _counted(parts: list) -> list:
+    """Các cái được tính số lượng: ẩn bớt vài cái giống nhau thì chỉ tính cái còn hiện (như PDF); ẩn hết thì ghi cả nhóm."""
+    return [p for p in parts if p.shown] or parts
+
+
+def _check_state(parts: list):
+    n = sum(p.shown for p in parts)
+    return QtCore.Qt.Checked if n == len(parts) else QtCore.Qt.PartiallyChecked if n else QtCore.Qt.Unchecked
+
+
 def _row_name(parts) -> str:
     """Tên ở cột đầu: tên block; dòng gộp nhiều block (khác chiều cao) thì ghi mã bản vẽ."""
     return strip_standard(parts[0].block) if len({q.block for q in parts}) == 1 else part_code_of(parts[0])
@@ -264,7 +274,22 @@ class PartTable(QtWidgets.QTableWidget):
 
     def show_totals(self):
         for row, grp in enumerate(self.groups):
-            self.item(row, C_TOTAL).setText(str(len(grp) * self.asm.sets))
+            self.item(row, C_TOTAL).setText(str(len(_counted(grp)) * self.asm.sets))
+
+    def show_checks(self):
+        """Linh kiện bị ẩn / hiện từ chỗ khác (hình 3D, nút hiện tất cả): đưa lên bảng, không phát tín hiệu."""
+        self.blockSignals(True)
+        for row, grp in enumerate(self.groups):
+            self.item(row, 0).setCheckState(_check_state(grp))
+            self.item(row, C_QTY).setText(str(len(_counted(grp))))
+            self.item(row, C_MASS).setText(self._mass_text(row))
+        self.show_totals()
+        self.show_numbers()
+        self.blockSignals(False)
+
+    def row_of(self, part) -> int:
+        """Dòng chứa linh kiện, -1 nếu nó nằm ở bảng khác."""
+        return next((r for r, g in enumerate(self.groups) if any(q is part for q in g)), -1)
 
     def current_part(self):
         rows = self.selectionModel().selectedRows()
@@ -303,12 +328,12 @@ class PartTable(QtWidgets.QTableWidget):
         for row, p in enumerate(self.parts):
             name_item = QtWidgets.QTableWidgetItem(_row_name(self.groups[row]))
             name_item.setFlags(name_item.flags() | QtCore.Qt.ItemIsUserCheckable)
-            name_item.setCheckState(QtCore.Qt.Checked if p.shown else QtCore.Qt.Unchecked)
+            name_item.setCheckState(_check_state(self.groups[row]))
             self.setItem(row, 0, name_item)
-            qty = QtWidgets.QTableWidgetItem(str(len(self.groups[row])))
+            qty = QtWidgets.QTableWidgetItem(str(len(_counted(self.groups[row]))))
             qty.setTextAlignment(QtCore.Qt.AlignCenter)
             self.setItem(row, C_QTY, qty)
-            total = QtWidgets.QTableWidgetItem(str(len(self.groups[row]) * self.asm.sets))
+            total = QtWidgets.QTableWidgetItem(str(len(_counted(self.groups[row])) * self.asm.sets))
             total.setTextAlignment(QtCore.Qt.AlignCenter)
             self.setItem(row, C_TOTAL, total)
             alias = _AliasEdit(p.alias)
@@ -416,11 +441,11 @@ class PartTable(QtWidgets.QTableWidget):
             return
         for q in grp:
             q.shown = on
-        self.show_numbers()
+        self.show_checks()
         self.shown_changed.emit()
 
     def _mass_text(self, row: int) -> str:
-        return fmt_mass(sum(q.mass_g for q in self.groups[row]))
+        return fmt_mass(sum(q.mass_g for q in _counted(self.groups[row])))
 
     def _fit_columns(self):
         """Mỗi cột vừa đủ nội dung dài nhất: mã bản vẽ đọc trọn, ô số / ô chọn không thừa chỗ."""
@@ -557,6 +582,9 @@ class ExtraTable(QtWidgets.QTableWidget):
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeToContents)
         self.itemSelectionChanged.connect(self._selected)
         self.refill()
+
+    def row_of(self, part) -> int:
+        return next((r for r, row in enumerate(self.asm.extra) if any(q is part for q in row_parts(self.asm, row))), -1)
 
     def refill(self):
         self.blockSignals(True)
@@ -804,8 +832,51 @@ def ask_export_views(parent, asm: Assembly):
 VIEW_MIN_W = 634       # đủ thanh nút hướng nhìn (tiếng Việt) trên 1 hàng
 
 
+class HideBar(QtWidgets.QFrame):
+    """Ô nhỏ hiện cạnh chuột sau khi bấm 1 linh kiện trên hình 3D: tên linh kiện và nút ẩn."""
+    hide_parts = QtCore.Signal(list)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("hideBar")
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(8, 4, 4, 4)
+        row.setSpacing(4)
+        self.name = QtWidgets.QLabel()
+        self.one, self.all = QtWidgets.QPushButton(), QtWidgets.QPushButton()
+        row.addWidget(self.name)
+        for b in (self.one, self.all):
+            b.setAutoDefault(False)
+            b.setFocusPolicy(QtCore.Qt.NoFocus)          # phím mũi tên, F vẫn điều khiển hình 3D
+            b.setToolTip(tr("Linh kiện ẩn cũng không vào PDF, Excel, STEP. Bấm \"Hiện tất cả\" ở bảng bên phải để hiện lại"))
+            row.addWidget(b)
+        self.one.clicked.connect(lambda: self.hide_parts.emit([self.part]))
+        self.all.clicked.connect(lambda: self.hide_parts.emit(list(self.same)))
+        self.part, self.same = None, []
+        self.hide()
+
+    def open(self, part, same: list, at: QtCore.QPoint, area: QtCore.QRect):
+        """at: chỗ chuột; area: khung hình 3D (cùng toạ độ với cha) – ô luôn nằm trọn trong đó."""
+        self.part, self.same = part, same
+        self.name.setText(strip_standard(part.block))
+        self.one.setText(tr("Ẩn"))
+        self.all.setText(tr("Ẩn cả {n} cái giống nhau", n=len(same)))
+        self.all.setVisible(len(same) > 1)
+        self.layout().activate()
+        self.adjustSize()
+        x, y = at.x() + 14, at.y() + 14
+        if x + self.width() > area.right():
+            x = at.x() - 14 - self.width()
+        if y + self.height() > area.bottom():
+            y = at.y() - 14 - self.height()
+        self.move(max(area.left(), x), max(area.top(), y))
+        self.show()
+        self.raise_()
+
+
 class AssemblyView(QtWidgets.QWidget):
     """Hình 3D lớn của cả bộ + thanh công cụ (mức tách, nét cạnh, nhìn xuyên, tuỳ chọn PDF)."""
+    part_clicked = QtCore.Signal(object)          # bấm linh kiện trên hình (None = bấm ra ngoài)
 
     def __init__(self, asm: Assembly, name: str):
         super().__init__()
@@ -820,6 +891,10 @@ class AssemblyView(QtWidgets.QWidget):
         self.actors, self.edges, self._hit_actors = [], [], []
         self.faces = FaceMeasure(self.plotter, self._measure_targets)      # đo khoảng cách giữa 2 mặt
         v.addWidget(self.faces.label)
+        self.hide_bar = HideBar(self)
+        self._press = None
+        self.faces.action.toggled.connect(lambda on: self.hide_bar.hide())
+        self.plotter.interactor.installEventFilter(self)
         self._active_hit: tuple[str, str] | None = None
         shapes: dict[int, tuple] = {}                    # ốc, chốt lặp lại dùng chung 1 lưới (toạ độ riêng)
         for p in asm.parts:
@@ -870,6 +945,42 @@ class AssemblyView(QtWidgets.QWidget):
         self.place()
         set_view(self.plotter, zoom=1.2)
 
+    # ------------------------------------------------------------------ bấm chọn linh kiện trên hình
+    def eventFilter(self, obj, ev):
+        t, E, Q = ev.type(), QtCore.QEvent.Type, QtCore.Qt
+        if obj is not self.plotter.interactor:
+            return False
+        if t in (E.Wheel, E.Resize) or t == E.MouseButtonPress and ev.button() == Q.MiddleButton:
+            self.hide_bar.hide()               # hình sắp dời đi, ô nút không còn nằm cạnh linh kiện
+        if self.faces.on:                      # đang đo mặt: bấm là để chọn mặt
+            self._press = None
+        elif t in (E.MouseButtonPress, E.MouseButtonDblClick) and ev.button() == Q.LeftButton:
+            self._press = ev.position()
+        elif t == E.MouseButtonRelease and ev.button() == Q.LeftButton and self._press is not None:
+            moved = (ev.position() - self._press).manhattanLength()
+            self._press = None
+            if moved <= 4:
+                self.click(ev.position().toPoint())
+        elif t == E.KeyPress:
+            self.hide_bar.hide()
+            if ev.key() == Q.Key_Escape and self.selected is not None:
+                self.part_clicked.emit(None)
+                return True
+        return False
+
+    def click(self, at: QtCore.QPoint):
+        """at: toạ độ chuột trong khung hình 3D."""
+        self.hide_bar.hide()
+        shown = {a: p for p, a in zip(self.asm.parts, self.actors) if p.shown}
+        hit = pick_actor(self.plotter, shown, at.x(), at.y())
+        self._clicked_at = at
+        self.part_clicked.emit(shown.get(hit[0]) if hit else None)
+
+    def offer_hide(self, part, same: list):
+        """Hiện nút ẩn cạnh chỗ vừa bấm; same: các linh kiện cùng dòng trong bảng đang hiện."""
+        w = self.plotter.interactor
+        self.hide_bar.open(part, same, w.mapTo(self, self._clicked_at), QtCore.QRect(w.mapTo(self, QtCore.QPoint(0, 0)), w.size()))
+
     def export_pdf(self):
         """Bản vẽ lắp ráp PDF, đúng mức tách đang chọn (nút ở góc phải dưới cửa sổ xem trước)."""
         ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, self.cb_open_pdf.isChecked())
@@ -890,6 +1001,7 @@ class AssemblyView(QtWidgets.QWidget):
 
     def place(self, refit: bool = False):
         """Đặt các linh kiện theo chiều cao lắp + mức tách đang chọn."""
+        self.hide_bar.hide()
         self.level.setText(tr("Mức tách các chi tiết: {p}%", p=self.sl.value()))
         offs = explode_offsets(self.asm, self.sl.value() / 100) if self.asm.parts else []
         for p, a, e, dz in zip(self.asm.parts, self.actors, self.edges, offs):
@@ -930,6 +1042,7 @@ class AssemblyView(QtWidgets.QWidget):
             self._hit_actors.append(name)
 
     def select(self, part):
+        self.hide_bar.hide()
         self.selected = part
         self.restyle()
 
@@ -1033,13 +1146,18 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.btn_excel = QtWidgets.QPushButton(tr("Xuất BOM Excel"))
         self.btn_excel.setToolTip(tr("File Excel chỉ gồm linh kiện gia công: mã linh kiện, vật liệu, số lượng"))
         self.btn_excel.clicked.connect(lambda: ask_export_excel(self, self.asm))
+        self.btn_show_all = QtWidgets.QPushButton()
+        self.btn_show_all.setAutoDefault(False)
+        self.btn_show_all.setToolTip(tr("Hiện lại mọi linh kiện đã ẩn (bấm Ẩn trên hình 3D hoặc bỏ tích trong bảng)"))
+        self.btn_show_all.clicked.connect(self.show_all)
         names = QtWidgets.QPushButton(tr("Đổi tên vật liệu…"))
         names.clicked.connect(self._rename_materials)
         row.addSpacing(12)
         row.addWidget(self.btn_excel)
+        row.addWidget(self.btn_show_all)
         row.addStretch(1)
         row.addWidget(names)
-        tables.addLayout(row)
+        v.addLayout(row)                                 # ngoài vùng cuộn: bảng dài vẫn thấy nút hiện tất cả
         self.table = PartTable(asm, machined_parts(asm))
         tables.addWidget(self.table)
         self.standard_title = title("Linh kiện tiêu chuẩn")
@@ -1124,6 +1242,8 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.save_error = ""
         self._issues_key = None                  # nội dung danh sách thông báo đang hiện
         self._zoom_issues(False)
+        self.view.part_clicked.connect(self._clicked_3d)
+        self.view.hide_bar.hide_parts.connect(self.hide_parts)
         self.refresh()
 
     def _zoom_issues(self, on: bool):
@@ -1163,6 +1283,46 @@ class AssemblyEditor(QtWidgets.QWidget):
                 t.setCurrentCell(-1, -1)
                 t.blockSignals(False)
         self.view.select(part)
+
+    def _clicked_3d(self, part):
+        """Bấm linh kiện trên hình 3D: sáng dòng của nó trong bảng (cuộn tới nơi) và hiện nút ẩn cạnh chuột."""
+        found = None
+        for t in (*self.tables, self.extra):
+            row = t.row_of(part) if part is not None else -1
+            t.blockSignals(True)
+            if row >= 0:
+                found = (t, row)
+                t.selectRow(row)
+            else:
+                t.clearSelection()
+                t.setCurrentCell(-1, -1)
+            t.blockSignals(False)
+        self.view.select(part)
+        if found is None:
+            return
+        self.btn_zoom.setChecked(False)                  # bảng đang bị danh sách cảnh báo che
+        t, row = found
+        at = t.viewport().mapTo(self.scroll.widget(), t.visualRect(t.model().index(row, 0)).center())
+        self.scroll.ensureVisible(self.scroll.horizontalScrollBar().value(), at.y(), 0, 2 * ROW_H)
+        same = t.groups[row] if t is not self.extra else row_parts(self.asm, self.asm.extra[row])
+        self.view.offer_hide(part, [q for q in same if q.shown])
+
+    def hide_parts(self, parts: list):
+        """Ẩn linh kiện, y như bỏ tích trong bảng (không vào PDF / Excel / STEP)."""
+        for p in parts:
+            p.shown = False
+        self._clicked_3d(None)
+        self._sync_shown()
+
+    def show_all(self):
+        for p in self.asm.parts:
+            p.shown = True
+        self._sync_shown()
+
+    def _sync_shown(self):
+        for t in self.tables:
+            t.show_checks()
+        self._shown_changed()
 
     def _regroup(self):
         """Linh kiện vừa đổi bảng: dựng lại cả 3 bảng."""
@@ -1258,6 +1418,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.materials_renamed.emit(renames)
 
     def _shown_changed(self):
+        self.view.hide_bar.hide()
         self.extra.show_numbers()
         self.view.restyle()
         self.refresh()
@@ -1305,6 +1466,9 @@ class AssemblyEditor(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(ms, drop)
 
     def refresh(self):
+        hidden = sum(not p.shown for p in self.asm.parts)
+        self.btn_show_all.setText(tr("Hiện tất cả ({n} đang ẩn)", n=hidden) if hidden else tr("Hiện tất cả"))
+        self.btn_show_all.setEnabled(hidden > 0)
         self.item_code.show_auto(project_code(self.asm.only_shown().parts) or self.view.name)
         key = (get_lang(), self.save_error, self.asm.ordered, self.asm.delivery,
                [tuple(x[:3]) for x in self.asm.interferences],
