@@ -19,11 +19,10 @@ from ..core.safe_file import why
 from ..core.solid import PART_DENSITY
 from ..i18n import get_lang, tr
 from . import busy, theme
-from .icons import load_icon
 from .issue_actions import ISSUE_ROLE, IssueActions
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
-from . import cost_dialog, sheet_ui
+from . import sheet_ui
 from .measure_tool import FaceMeasure, Target
 from .material_names import MaterialNamesDialog
 from .palette import PaletteButton
@@ -828,31 +827,16 @@ def ask_export_views(parent, asm: Assembly):
         "xuống để đổi chiều cao, rồi mở lại bản vẽ gốc trong phần mềm.", fn=path))
 
 
-BIG = (28, "min-height: 46px; padding: 0 16px; font-size: 16px; font-weight: 600;")
-COMPACT = (20, "min-height: 36px; padding: 0 6px; font-size: 13px; font-weight: 600;")
-
-
-def _big_buttons(buttons, compact: bool = False):
-    """Các nút xuất chính: icon màu, chữ to (khung hẹp thì cỡ gọn), rộng bằng nhau cho thẳng cột."""
-    size, style = COMPACT if compact else BIG
-    for b, icon, color in buttons:
-        b.setIcon(load_icon(icon, color, 28))
-        b.setIconSize(QtCore.QSize(size, size))
-        b.setStyleSheet(style)
-        b.setCursor(QtCore.Qt.PointingHandCursor)
-        b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-
-
 def size_text(asm: Assembly) -> str:
     x, y, z = (f"{round(v, 2):g}" for v in asm.only_shown().size)
     return tr("Kích thước tổng thể: {x} × {y} × {z} mm (dài × rộng × cao)", x=x, y=y, z=z)
 
 
-VIEW_MIN_W = 634       # đủ thanh nút hướng nhìn (tiếng Việt) và 3 nút xuất cỡ gọn trên 1 hàng
+VIEW_MIN_W = 634       # đủ thanh nút hướng nhìn (tiếng Việt) trên 1 hàng
 
 
 class AssemblyView(QtWidgets.QWidget):
-    """Hình 3D lớn của cả bộ + thanh công cụ (mức tách, nét cạnh, nhìn xuyên, xuất PDF)."""
+    """Hình 3D lớn của cả bộ + thanh công cụ (mức tách, nét cạnh, nhìn xuyên, tuỳ chọn PDF)."""
 
     def __init__(self, asm: Assembly, name: str):
         super().__init__()
@@ -878,7 +862,7 @@ class AssemblyView(QtWidgets.QWidget):
             self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5, render=False,
                                                     reset_camera=False))
 
-        bar = QtWidgets.QVBoxLayout()            # 3 hàng để thanh trượt luôn đủ rộng ở cửa sổ 1280px
+        bar = QtWidgets.QVBoxLayout()            # 2 hàng để thanh trượt luôn đủ rộng ở cửa sổ 1280px
         bar.setSpacing(4)
         row1, row2 = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
         self.level = QtWidgets.QLabel()
@@ -897,10 +881,6 @@ class AssemblyView(QtWidgets.QWidget):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
         row2.addStretch(1)
-        grid = QtWidgets.QGridLayout()            # 6 nút xuất: 3 cột bằng nhau, chiếm hết bề ngang
-        grid.setSpacing(6)
-        pdf = QtWidgets.QPushButton(tr("Xuất bản vẽ lắp ráp PDF"))
-        pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
         self.cb_open_pdf = QtWidgets.QCheckBox(tr("Mở PDF sau khi xuất"))
         st = QtCore.QSettings("jig2d3d", "jig2d3d")
         self.cb_open_pdf.setChecked(str(st.value("pdf_open", "true")).lower() == "true")      # mặc định bật
@@ -909,58 +889,29 @@ class AssemblyView(QtWidgets.QWidget):
         self.cb_color_pdf.setToolTip(tr("Bỏ tích: mọi PDF (lắp ráp, chi phí) in đen trắng. Tích: giữ màu linh kiện như trên hình 3D"))
         self.cb_color_pdf.setChecked(pdf_style.in_color())
         self.cb_color_pdf.toggled.connect(pdf_style.set_in_color)
-        pdf.clicked.connect(lambda: ask_export_pdf(self, asm, name, self.sl.value() / 100,
-                                                   self.cb_open_pdf.isChecked()))
-        pdf.setEnabled(bool(asm.parts))
-        views = QtWidgets.QPushButton(tr("Xuất hình chiếu đứng"))
-        views.setToolTip(tr("DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao"))
-        views.clicked.connect(lambda: ask_export_views(self, asm))
-        views.setEnabled(bool(asm.parts))
-        b_time = QtWidgets.QPushButton(tr("Nhập thời gian gia công"))
-        b_time.setToolTip(tr("File JSON thời gian gia công từng linh kiện (xuất từ phần mềm gia công)"))
-        b_time.clicked.connect(lambda: cost_dialog.ask_import_times(self, asm))
         row2.addWidget(self.cb_open_pdf)
         row2.addWidget(self.cb_color_pdf)
         # khung bản vẽ tự động (core/drawing_sheet.py)
         b_set = QtWidgets.QPushButton(tr("Cài đặt khung…"))
         b_set.clicked.connect(lambda: sheet_ui.SheetSettingsDialog(self).exec())
-        b_frames = QtWidgets.QPushButton(tr("Xuất khung bản vẽ"))
-        b_frames.setToolTip(tr("DXF các khung cho linh kiện đã tích cột 'In' (điền theo bảng BOM), chép về file gốc rồi sửa"))
-        b_frames.clicked.connect(lambda: sheet_ui.export_frames(self, asm))
-        b_prev = QtWidgets.QPushButton(tr("Xem trước bản vẽ in"))
-        b_prev.setToolTip(tr("PDF của các khung đã có bản vẽ linh kiện trong file DXF gốc"))
-        b_prev.clicked.connect(lambda: sheet_ui.open_preview(self, asm.source))
-        b_cost = QtWidgets.QPushButton(tr("Kiểm tra chi phí"))
-        b_cost.setToolTip(tr("Chi phí 1 bộ: vật liệu + gia công + linh kiện mua; xuất báo cáo PDF"))
-        b_cost.clicked.connect(lambda: cost_dialog.open_cost(self, asm, name))
+        b_set.setEnabled(bool(asm.parts))
         row2.addWidget(b_set)
-        for k, b in enumerate((b_time, views, pdf, b_cost, b_frames, b_prev)):
-            grid.addWidget(b, k // 3, k % 3)
-            grid.setColumnStretch(k % 3, 1)
-        for b in (b_set, b_frames, b_prev, b_time, b_cost):
-            b.setEnabled(bool(asm.parts))
-        self._big = ((views, "frontview", "#6ea8fe"), (pdf, "pdf", "#ff8a80"),
-                     (b_frames, "sheetframe", "#7ee2a8"), (b_prev, "printview", "#ffd479"),
-                     (b_time, "importtime", "#b39ddb"), (b_cost, "cost", "#80deea"))
-        _big_buttons(self._big)
-        self._big_w = 3 * max(b.sizeHint().width() for b, _, _ in self._big) + 2 * grid.spacing()
-        self._compact = False
-        for r in (row1, row2, grid):
+        for r in (row1, row2):
             bar.addLayout(r)
         v.addLayout(bar)
-        self.setMinimumWidth(VIEW_MIN_W)          # hẹp nữa thì nút xuất chuyển cỡ gọn (resizeEvent), không đẩy cửa sổ tràn màn hình
+        self.setMinimumWidth(VIEW_MIN_W)
 
         self.sl.valueChanged.connect(lambda _: self.place(refit=True))
         self.sl.setValue(round(DEFAULT_EXPLODE * 100))       # luôn mở ở mức chưa phân tách
         self.place()
         set_view(self.plotter, zoom=1.2)
 
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        compact = self.width() < self._big_w
-        if compact != self._compact:
-            self._compact = compact
-            _big_buttons(self._big, compact)
+    def export_pdf(self):
+        """Bản vẽ lắp ráp PDF, đúng mức tách đang chọn (nút ở góc phải dưới cửa sổ xem trước)."""
+        ask_export_pdf(self, self.asm, self.name, self.sl.value() / 100, self.cb_open_pdf.isChecked())
+
+    def export_views(self):
+        ask_export_views(self, self.asm)
 
     def _center(self):
         if not self.asm.parts:

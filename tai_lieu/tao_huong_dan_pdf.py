@@ -219,8 +219,8 @@ def vi() -> list[tuple[str, str]]:
             "Ô Nét cạnh, Khung dây (nhìn xuyên); bỏ tích linh kiện thì ẩn khỏi 3D, khối lượng, PDF và STEP.",
             "Mỗi linh kiện chọn Vật liệu và Màu riêng (30 màu); cột Tên thay thế được nhớ theo mã linh kiện (`~/.jig2d3d/ten_phu.json`).",
             "Số bộ jig cần sản xuất → cột SL tổng = SL 1 bộ × số bộ. Ba bảng BOM: gia công / tiêu chuẩn (`lktc_`) / bảng phụ (tự thêm tay).",
-            "Xuất bản vẽ lắp ráp PDF: đúng 1 trang A4 dọc, hình trục đo theo mức tách đang chọn, chú thích kèm mã bản vẽ + tên, "
-            "bảng thông số (mã, tên, dài × rộng × cao, vật liệu, SL, khối lượng). Xuất STEP lắp ráp thì tự xuất luôn PDF.",
+            "Xuất PDF (góc phải bên dưới): đúng 1 trang A4 dọc, hình trục đo theo mức tách đang chọn, chú thích kèm mã bản vẽ + tên, "
+            "bảng thông số (mã, tên, dài × rộng × cao, vật liệu, SL, khối lượng). Xuất STEP không tự xuất kèm PDF.",
             "Xuất BOM Excel: file .xlsx chỉ gồm linh kiện gia công (Mã linh kiện, Vật liệu, Số lượng).",
             "Lưu trạng thái (Ctrl+S): chép mọi thông số đã điền vào `<tên DXF>.trangthai.json`; lần sau mở được hỏi có khôi phục không.",
             "Đổi tên file DXF: mở bản vẽ tên mới thì phần mềm hỏi có dùng lại thông số đã điền ở tên cũ không (cùng thư mục, linh kiện trùng tên).",
@@ -239,7 +239,7 @@ def vi() -> list[tuple[str, str]]:
             "Cửa sổ xem trước: mỗi linh kiện 1 thẻ (hình + ô tích + tên). Viền đỏ = còn lỗi, viền cam = cảnh báo. Có thể Bỏ chọn lỗi để xuất riêng các linh kiện đạt.",
             "Tên file = chữ TEXT/MTEXT ngay DƯỚI viền phôi (tối đa 60 mm hoặc 0.75 chiều cao phôi). Không có chữ thì lấy tên block, "
             "không phải block thì `năm tháng ngày_số thứ tự` (vd `20261210_02`). Tên trùng tự thêm `_2`, `_3`.",
-            "Ô Xuất: Chỉ bản lắp ráp / Chỉ linh kiện đã tích chọn / Toàn bộ → bấm Xuất STEP, chọn thư mục.",
+            "Ô Phạm vi STEP: Chỉ bản lắp ráp / Chỉ linh kiện đã tích chọn / Toàn bộ → bấm Xuất STEP, chọn thư mục.",
         ])
         + "<h3>Khung `xuatbanve`: chỉ xuất bản vẽ cần</h3>"
         + para("Vẽ 1 hình chữ nhật trên layer `xuatbanve` (hoặc đặt cả khung thành block tên `xuatbanve`) rồi kéo các bản vẽ cần xuất vào trong.")
@@ -274,7 +274,9 @@ def vi() -> list[tuple[str, str]]:
         + para("Không khôi phục được: tên layer gốc, chữ, kích thước, ghi chú, nét laser, đường dao V; mặt cong và mặt nghiêng khác 45° bị bỏ qua (phần mềm báo số mặt).")))
 
     S.append(("11. Khung bản vẽ tự động và chi phí 1 bộ",
-        "<h3>Khung bản vẽ tự động</h3>"
+        para("Các nút Xuất khung bản vẽ, Xem trước bản vẽ in, Nhập thời gian gia công, Kiểm tra chi phí hiện đã được bỏ "
+             "khỏi cửa sổ xem trước cho gọn.")
+        + "<h3>Khung bản vẽ tự động</h3>"
         + steps([
             "Cài đặt khung…: chọn DXF khung mẫu công ty (nét kín layer `khungin` = cửa sổ in; chữ giữ chỗ `mã bản vẽ`, `mã hạng mục`, "
             "`vật liệu`, `phương pháp xử lý`, `số lượng`, `ngày tháng` được thay bằng giá trị).",
@@ -459,8 +461,8 @@ def zh() -> list[tuple[str, str]]:
             "“边线”、“线框（透视）”选项；取消勾选的零件从 3D、质量、PDF 和 STEP 中隐藏。",
             "每个零件可单独选择材料和颜色（30 色）；“替换名称”列按零件图号记忆（`~/.jig2d3d/ten_phu.json`）。",
             "“需生产套数”→ 总数量列 = 单套数量 × 套数。三个 BOM 表：加工件 / 标准件（`lktc_`）/ 附加表（手动添加）。",
-            "导出装配图 PDF：恰好 1 页 A4 竖版，轴测图按所选分离程度，标注含图号 + 名称，参数表（图号、名称、长 × 宽 × 高、材料、数量、重量）。"
-            "导出装配 STEP 时会自动同时导出 PDF。",
+            "导出 PDF（右下角）：恰好 1 页 A4 竖版，轴测图按所选分离程度，标注含图号 + 名称，参数表（图号、名称、长 × 宽 × 高、材料、数量、重量）。"
+            "导出 STEP 时不再自动导出 PDF。",
             "导出 BOM Excel：.xlsx 文件，仅含加工件（零件编号、材料、数量）。",
             "保存状态（Ctrl+S）：把已填写的全部参数保存到 `<DXF 名>.trangthai.json`；下次打开时询问是否恢复。",
             "DXF 改名后：打开新文件名的图纸时，软件会询问是否沿用旧文件名下已填写的参数（同一文件夹，零件名称相同）。",
@@ -510,7 +512,8 @@ def zh() -> list[tuple[str, str]]:
         + para("无法恢复：原图层名称、文字、标注、说明、激光线条、V 刀路径；曲面和非 45° 斜面被忽略（软件会报告面数）。")))
 
     S.append(("11. 自动图框与单套成本",
-        "<h3>自动图框</h3>"
+        para("为简化界面，“导出图框”“预览打印图纸”“导入加工时间”“成本核算”按钮已从预览窗口移除。")
+        + "<h3>自动图框</h3>"
         + steps([
             "图框设置…：选择公司的图框模板 DXF（图层 `khungin` 的封闭线 = 打印窗口；占位文字 `mã bản vẽ`、`mã hạng mục`、"
             "`vật liệu`、`phương pháp xử lý`、`số lượng`、`ngày tháng` 会被替换为实际值）。",

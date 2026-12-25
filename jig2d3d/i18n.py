@@ -194,8 +194,6 @@ ZH = {
     "Bấm chọn 1 dòng rồi bấm nút này để đổi thứ tự trong bảng và trong PDF (hoặc kéo số thứ tự)":
         "先选中一行再点此按钮，调整表格和 PDF 中的顺序（也可拖动序号）",
     "Hãy bấm chọn 1 dòng trong bảng trước.": "请先在表格中选中一行。",
-    "Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn":
-        "导出装配体时自动在同一文件夹导出装配图 PDF，按当前分离程度",
     "Vật liệu lấy từ thuộc tính Vật-liệu của block trong CAD ({m}); sửa trong CAD rồi cập nhật bản vẽ":
         "材质取自 CAD 中块的 Vật-liệu 属性（{m}）；请在 CAD 中修改后更新图纸",
     "Mức tách các chi tiết: {p}%": "零件分离程度：{p}%",
@@ -377,7 +375,7 @@ ZH = {
     "Tên / mã linh kiện": "零件名称 / 编号",
     "(để trống)": "（留空）", "Thu gọn bảng": "收起面板", "Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều": "点击列标题排序，再次点击反向", "Mở bảng": "展开面板",
     "Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ": "填入装配图 PDF 的“零件名称”列和标注；留空时标注只显示图号",
-    "Xuất:": "导出范围：",
+    "Phạm vi STEP:": "STEP 范围：", "Xuất PDF": "导出 PDF",
     "Chỉ bản lắp ráp": "仅装配体",
     "Chỉ linh kiện đã tích chọn": "仅已勾选的零件",
     "Toàn bộ": "全部",

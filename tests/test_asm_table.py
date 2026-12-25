@@ -123,7 +123,7 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
     from jig2d3d.core.model import JigModel
     from jig2d3d.core.part_colors import PART_COLORS
     from jig2d3d.core.solid import PART_DENSITY
-    from jig2d3d.ui import batch_dialog
+    from jig2d3d.ui import asm_panel, batch_dialog
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     ini = str(tmp_path / "s.ini")                      # không đụng tới cài đặt thật của máy
     real = QtCore.QSettings
@@ -163,7 +163,20 @@ def test_card_and_assembly_table_share_material_and_color(tmp_path, monkeypatch)
 
     box.setCurrentIndex(box.findData(""))              # đổi ở bảng -> thẻ đổi theo
     assert card.b.material == ""
-    dlg.done(0)
+
+    # 3 nút xuất tách riêng ở hàng dưới cùng; khung 3D không còn nút xuất / chi phí / khung bản vẽ
+    calls = []
+    monkeypatch.setattr(asm_panel, "ask_export_pdf", lambda parent, a, name, explode, open_after: calls.append(("pdf", explode)))
+    monkeypatch.setattr(asm_panel, "ask_export_views", lambda parent, a: calls.append("views"))
+    dlg.view.sl.setValue(40)
+    dlg.btn_pdf.click()
+    dlg.btn_views.click()
+    assert calls == [("pdf", 0.4), "views"] and dlg.result() == 0       # không đóng cửa sổ
+    texts = {b.text() for b in dlg.view.findChildren(QtWidgets.QPushButton)}
+    assert not texts & {"Nhập thời gian gia công", "Kiểm tra chi phí", "Xuất khung bản vẽ", "Xem trước bản vẽ in",
+                        "Xuất bản vẽ lắp ráp PDF"}
+    dlg.btn_step.click()
+    assert dlg.result() == QtWidgets.QDialog.Accepted
 
 
 def test_ktd_codes_first_and_pdf_follows_table(tmp_path):

@@ -588,6 +588,7 @@ class BatchDialog(MinimizableDialog):
 
         row = QtWidgets.QHBoxLayout()
         self.lbl = QtWidgets.QLabel()
+        self.lbl.setWordWrap(True)                    # màn hình 1366 px: chữ xuống dòng, hàng nút không tràn ra ngoài
         row.addWidget(self.lbl, 1)
 
         def show_errors():
@@ -659,7 +660,7 @@ class BatchDialog(MinimizableDialog):
                                           for c in self.cards])
             row.addWidget(b_all)
             row.addWidget(b_ok)
-        row.addWidget(QtWidgets.QLabel(tr("Xuất:")))
+        row.addWidget(QtWidgets.QLabel(tr("Phạm vi STEP:")))
         self.cb_scope = QtWidgets.QComboBox()
         if self.asm is not None:                      # mục đầu là mặc định, không nhớ lựa chọn lần trước
             self.cb_scope.addItem(tr("Chỉ bản lắp ráp"), "asm")
@@ -678,14 +679,22 @@ class BatchDialog(MinimizableDialog):
             row.addWidget(b_save)
         ok = QtWidgets.QPushButton(tr("Xuất STEP"))
         theme.set_prop(ok, primary=True)
-        if self.asm is not None:
-            ok.setToolTip(tr("Xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF cùng thư mục, đúng mức tách đang chọn"))
         ok.setAutoDefault(False)
         ok.clicked.connect(self.accept)
         cancel = QtWidgets.QPushButton(tr("Đóng"))
         cancel.setToolTip(tr("Đóng cửa sổ này, không xuất file. Thông số đã điền vẫn được giữ cho lần mở sau."))
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
+        if self.view is not None:                     # 3 nút xuất riêng nhau: STEP không kèm PDF
+            self.btn_views = QtWidgets.QPushButton(tr("Xuất hình chiếu đứng"))
+            self.btn_views.setToolTip(tr("DXF mỗi linh kiện 1 block, kéo lên / xuống trong CAD để đổi chiều cao"))
+            self.btn_views.clicked.connect(self.view.export_views)
+            self.btn_pdf = QtWidgets.QPushButton(tr("Xuất PDF"))
+            self.btn_pdf.setToolTip(tr("PDF xuất đúng mức tách đang chọn"))
+            self.btn_pdf.clicked.connect(self.view.export_pdf)
+            row.addWidget(self.btn_views)
+            row.addWidget(self.btn_pdf)
+        self.btn_step = ok
         row.addWidget(ok)
         row.addWidget(cancel)
         lay.addLayout(row)

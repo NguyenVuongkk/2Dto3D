@@ -247,7 +247,7 @@ phóng bằng chuột) với:
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - chú thích linh kiện dồn hết về 1 cột bên phải hình (chữ nhỏ hơn chữ bảng một chút), thứ tự chú thích chọn sao cho mũi tên ít cắt nhau nhất, còn chỗ thì giãn cách cho dễ đọc; đầu mũi tên được dời trong linh kiện (nhóm linh kiện giống nhau thì chỉ vào cái nằm thoáng nhất) cho không chụm vào nhau; hình 3D phóng to hết phần còn lại của trang
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
-- nút **Xuất bản vẽ lắp ráp PDF**: **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
+- nút **Xuất PDF** (góc phải bên dưới, cạnh **Xuất hình chiếu đứng** và **Xuất STEP**): bản vẽ lắp ráp **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
   kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (mã ghi ở ô **Mã hạng mục trên PDF**, để trống thì lấy số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
@@ -255,9 +255,8 @@ phóng bằng chuột) với:
   nhau gộp 1 dòng. Hình nằm trên, các bảng nằm dưới; chữ cao **3,5 mm** khi in, chữ dài xuống dòng chứ không bị
   cắt. Nhiều linh kiện thì phần mềm thu nhỏ dần chữ (và bảng) để vẫn vừa 1 trang – bộ càng nhiều linh kiện chữ
   càng nhỏ. PDF in **đen trắng** (màu linh kiện đổi thành xám); tích ô **PDF có màu** thì giữ màu như trên hình 3D –
-  lựa chọn này được nhớ, áp dụng cho cả PDF tự xuất kèm STEP và báo cáo chi phí. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. Bấm **Xuất STEP** mà có xuất bộ lắp ghép thì
-  phần mềm **tự xuất luôn PDF lắp ráp** `<tên>_lapghep.pdf` vào cùng thư mục với file STEP (đúng mức tách đang chọn),
-  không cần bấm nút PDF riêng;
+  lựa chọn này được nhớ, áp dụng cho mọi PDF. Ô **Mở PDF sau khi xuất** (mặc định bật) tự mở file vừa tạo. **Xuất STEP** chỉ ra file STEP,
+  không tự xuất kèm PDF;
 - **Mã hạng mục trên PDF** (tab Lắp ghép, cạnh số bộ jig): chọn mã KTD có trong bộ hoặc gõ mã bất kỳ để in ở tiêu đề
   PDF – dùng khi linh kiện của hạng mục khác nhiều mã hơn làm mã tự lấy bị sai. Để trống (bấm ✕ trong ô) thì tự lấy như
   trên, mã đang được lấy hiện chữ mờ trong ô. Nhớ trong `<tên DXF>.lapghep.json`, bản vẽ nhiều bộ thì mỗi bộ ghi riêng.
@@ -277,6 +276,8 @@ Xuất sẽ ra thêm file `<tên file DXF>_lapghep.step`: mỗi linh kiện là 
 tròn thật, không có phần vát V).
 
 ## Khung bản vẽ tự động (in bản vẽ linh kiện)
+> Các nút của phần này (**Xuất khung bản vẽ, Xem trước bản vẽ in**) đã được bỏ khỏi cửa sổ xem trước cho gọn; mã xử lý vẫn còn.
+
 Trong cửa sổ xem trước bộ lắp ghép:
 1. **Cài đặt khung…**: chọn DXF khung mẫu của công ty (nét kín layer `khungin` = cửa sổ in; chữ giữ chỗ
    `mã bản vẽ`, `mã hạng mục`, `vật liệu`, `phương pháp xử lý`, `số lượng`, `ngày tháng` được thay bằng giá trị),
@@ -295,8 +296,9 @@ Trong cửa sổ xem trước bộ lắp ghép:
    bỏ qua), vào thư mục `<tên DXF>_banve_pdf`; có nút In tất cả. Lưu lại DXF thì PDF tự cập nhật.
 
 ## Chi phí 1 bộ jig
+> Các nút của phần này (**Nhập thời gian gia công, Kiểm tra chi phí**) đã được bỏ khỏi cửa sổ xem trước cho gọn; mã xử lý vẫn còn.
 
-Trong cửa sổ xem trước lắp ghép có 2 nút:
+2 chức năng:
 
 - **Nhập thời gian gia công**: chọn file JSON thời gian do phần mềm gia công xuất ra (khoá `linh_kien`: mã linh kiện →
   `thoi_gian_1_cai_s`; không có thì lấy `thoi_gian_1_cai_phut`, hoặc cộng `chuong_trinh[].thoi_gian_s`). Mã khớp với mã

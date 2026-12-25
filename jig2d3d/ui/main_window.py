@@ -1504,27 +1504,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self.settings.setValue("last_out_dir", d)
             jobs = [(b, os.path.join(d, nm + ".step"), nm) for b, nm in todo]
             asm_path = os.path.join(d, stem + tag + "_lapghep.step") if asm_out is not None else ""
-            pdf_path = os.path.splitext(asm_path)[0] + ".pdf" if asm_path and box.asm is not None else ""
-            exist = [j for j in jobs if os.path.exists(j[1])] + [f for f in (asm_path, pdf_path) if f and os.path.exists(f)]
+            exist = [j for j in jobs if os.path.exists(j[1])] + [f for f in [asm_path] if f and os.path.exists(f)]
             if exist and not self._ask(tr("Có {n} file đã tồn tại trong thư mục. Ghi đè?", n=len(exist))):
                 continue
-            pdf_note = ""
-            if pdf_path:                     # xuất bộ lắp ghép thì tự xuất luôn bản vẽ lắp ráp PDF, cùng thư mục
-                from .asm_panel import write_pdf
-                explode = box.view.sl.value() / 100 if box.view is not None else 0.0
-                err = write_pdf(self, box.asm, pdf_path, stem + tag + "_lapghep", explode)
-                if err:
-                    pdf_note = "⚠ " + tr("Lỗi xuất PDF:\n{e}", e=err)
-                else:
-                    pdf_note = tr("Đã lưu: {fn}", fn=os.path.basename(pdf_path))
-                    if box.view is not None and box.view.cb_open_pdf.isChecked():
-                        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(pdf_path))
-            exported = self._export_step_files(base, jobs, mode, asm_out, asm_path, d, pdf_note)
+            exported = self._export_step_files(base, jobs, mode, asm_out, asm_path, d)
             if len(sets) < 2:
                 return exported
             state = box.view_state()         # nhiều bộ: quay lại để chọn bộ khác, đóng cửa sổ khi xong
 
-    def _export_step_files(self, base, jobs, mode, asm_out, asm_path, d, pdf_note="") -> str:
+    def _export_step_files(self, base, jobs, mode, asm_out, asm_path, d) -> str:
         total = len(jobs) + (1 if asm_path else 0)
         if not total:
             return tr("Không có gì để xuất.")
@@ -1543,9 +1531,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if missed:
             msg += "\n\n⚠ " + tr("File STEP thiếu vát hoặc lệch so với hình 3D (kiểm lại trước khi gia công):") + "\n"
             msg += "\n".join(f"• {nm}: {tr(t)}" for nm, t in missed[:12]) + ("\n…" if len(missed) > 12 else "")
-        if pdf_note:
-            msg += "\n\n" + pdf_note
-        bad = bool(job.fail) or bool(missed) or pdf_note.startswith("⚠")
+        bad = bool(job.fail) or bool(missed)
         (QtWidgets.QMessageBox.warning if bad else QtWidgets.QMessageBox.information)(self, APP, msg)
         if job.fail:
             self.show_name_check(msg, model=base)
