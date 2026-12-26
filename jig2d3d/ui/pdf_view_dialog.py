@@ -46,8 +46,8 @@ class _Angle(QtWidgets.QWidget):
 class PdfViewDialog(QtWidgets.QDialog):
     """exec() = Accepted thì `view` là góc đã chọn (None = tự chọn góc cho hình to nhất)."""
 
-    def __init__(self, parent, drawing: AsmDrawing, view, current=None):
-        """current: góc đang xem trên khung 3D (None = không có)."""
+    def __init__(self, parent, drawing: AsmDrawing, view, current=None, save=None):
+        """current: góc đang xem trên khung 3D (None = không có). save(view): nhớ góc cho các lần xuất sau."""
         super().__init__(parent)
         self.drawing, self.view = drawing, view
         self.setWindowTitle(tr("Góc xoay bộ jig trên PDF"))
@@ -88,7 +88,13 @@ class PdfViewDialog(QtWidgets.QDialog):
         self.ok.clicked.connect(self.accept)
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
+        self.btn_save = QtWidgets.QPushButton(tr("Lưu góc nhìn"))
+        self.btn_save.setAutoDefault(False)
+        self.btn_save.setToolTip(tr("Nhớ góc này cho các lần xuất PDF sau, kể cả bản vẽ khác chưa chọn góc riêng"))
+        self.btn_save.setVisible(save is not None)
+        self.btn_save.clicked.connect(lambda: self._save(save))
         row.addStretch(1)
+        row.addWidget(self.btn_save)
         row.addWidget(self.ok)
         row.addWidget(cancel)
         side.addLayout(row)
@@ -110,8 +116,19 @@ class PdfViewDialog(QtWidgets.QDialog):
         roll = float(self.roll.value())
         self.set_view((float(self.turn.value()), float(self.tilt.value()), *([roll] if roll else [])))
 
+    def _save(self, save):
+        try:
+            save(self.view)
+        except OSError as e:
+            self.error.setText(tr("Không lưu được góc nhìn: {e}", e=why(e)))
+            return
+        self.btn_save.setText(tr("Đã lưu góc nhìn"))
+        self.btn_save.setEnabled(False)
+
     def set_view(self, view):
         self.view = view
+        self.btn_save.setText(tr("Lưu góc nhìn"))
+        self.btn_save.setEnabled(True)
         self.auto.blockSignals(True)
         self.auto.setChecked(view is None)
         self.auto.blockSignals(False)

@@ -312,6 +312,9 @@ ZH = {
     "Xoay bộ jig (0° = nhìn mặt trước):": "旋转治具（0° = 正对前面）：",
     "Nhìn từ trên xuống (90° = nhìn thẳng đứng):": "俯视角度（90° = 垂直俯视）：",
     "Nghiêng hình (180° = lật ngược trên dưới):": "图形倾斜（180° = 上下颠倒）：",
+    "Lưu góc nhìn": "保存视角", "Đã lưu góc nhìn": "视角已保存",
+    "Nhớ góc này cho các lần xuất PDF sau, kể cả bản vẽ khác chưa chọn góc riêng": "以后导出 PDF 时沿用此视角，包括尚未单独选择视角的其他图纸",
+    "Không lưu được góc nhìn: {e}": "无法保存视角：{e}",
     "Lấy góc đang xem trên hình 3D": "使用当前 3D 视角", "Đang dựng bản vẽ PDF...": "正在生成 PDF 图纸...",
     "Chiều cao bộ phụ:": "副装配组高度：", "Theo bản vẽ ({z} mm)": "按图纸（{z} mm）",
     "Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "

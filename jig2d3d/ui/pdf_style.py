@@ -23,6 +23,20 @@ def set_open_after(on: bool):
     QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_open", bool(on))
 
 
+def saved_view() -> tuple | None:
+    """Góc nhìn PDF lắp ráp người dùng bấm Lưu: dùng cho bản vẽ chưa có góc riêng. None = tự chọn góc."""
+    text = str(QtCore.QSettings("jig2d3d", "jig2d3d").value("pdf_view", "") or "")
+    try:
+        view = tuple(float(v) for v in text.split(";"))
+    except ValueError:
+        return None
+    return view if len(view) in (2, 3) and all(abs(v) <= 360 for v in view) else None
+
+
+def set_saved_view(view: tuple | None):
+    QtCore.QSettings("jig2d3d", "jig2d3d").setValue("pdf_view", ";".join(str(v) for v in view or ()))
+
+
 def gray(color: str) -> str:
     """Màu xám cùng độ sáng với `color`."""
     c = QtGui.QColor(color)

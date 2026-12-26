@@ -871,6 +871,20 @@ def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float, drawi
         QtWidgets.QApplication.restoreOverrideCursor()
 
 
+def _keep_view(asm: Assembly, view):
+    """Nhớ góc nhìn PDF riêng cho bản vẽ này."""
+    auto = view is None and pdf_style.saved_view() is not None
+    if (view, auto) != (asm.pdf_view, asm.pdf_auto):
+        asm.pdf_view, asm.pdf_auto = view, auto
+        save_positions(asm)
+
+
+def _save_view(asm: Assembly, view):
+    """Nút Lưu góc nhìn: nhớ cho bản vẽ này và làm góc mặc định cho bản vẽ / hạng mục chưa có góc riêng."""
+    pdf_style.set_saved_view(view)
+    _keep_view(asm, view)
+
+
 def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after: bool = False, current=None):
     """Chọn góc xoay bộ jig (xem trước nguyên trang), hỏi nơi lưu rồi xuất bản vẽ lắp ráp PDF.
     current: góc đang xem trên khung 3D."""
@@ -887,15 +901,14 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
         return
     QtWidgets.QApplication.restoreOverrideCursor()
     try:
-        dlg = PdfViewDialog(parent, drawing, asm.pdf_view, current)
+        view = asm.pdf_view if asm.pdf_view is not None or asm.pdf_auto else pdf_style.saved_view()
+        dlg = PdfViewDialog(parent, drawing, view, current, lambda v: _save_view(asm, v))
         if run_dialog(dlg) != QtWidgets.QDialog.Accepted:
             return
-        if dlg.view != asm.pdf_view:
-            asm.pdf_view = dlg.view
-            try:
-                save_positions(asm)
-            except OSError as e:                     # không nhớ được góc cho lần sau, vẫn xuất
-                logging.getLogger("jig2d3d").warning("Không lưu được góc nhìn PDF: %s", e)
+        try:
+            _keep_view(asm, dlg.view)
+        except OSError as e:                         # không nhớ được góc cho lần sau, vẫn xuất
+            logging.getLogger("jig2d3d").warning("Không lưu được góc nhìn PDF: %s", e)
         _save_pdf(parent, asm, name, explode, open_after, drawing)
     finally:
         drawing.close()

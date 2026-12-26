@@ -174,6 +174,42 @@ def test_export_flow_remembers_view(tmp_path, monkeypatch):
     assert not out.exists() and pdf_view_dialog.PREVIEW_DPI < 600
 
 
+def test_saved_view_is_used_for_next_exports(tmp_path, monkeypatch):
+    from jig2d3d.core.assembly import build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui import asm_panel, pdf_style
+    _device()
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    first, second = build_asm(tmp_path / "a", 3), build_asm(tmp_path / "b", 3)
+    seen = []
+
+    def run(act, answer=QtWidgets.QDialog.Rejected):
+        def fake(dlg):
+            seen.append(dlg.view)
+            act(dlg)
+            return answer
+        monkeypatch.setattr(asm_panel, "run_dialog", fake)
+
+    def save(dlg):
+        dlg.set_view((45.0, -34.0, 179.0))
+        dlg.btn_save.click()
+        assert not dlg.btn_save.isEnabled()
+        dlg.turn.slider.setValue(10)                                               # chỉnh tiếp thì lưu lại được
+        assert dlg.btn_save.isEnabled()
+    run(save)
+    asm_panel.ask_export_pdf(None, first, "a", 0.0)                                # lưu rồi bấm Huỷ vẫn nhớ
+    assert build_assembly(JigModel(first.source)).pdf_view == (45.0, -34.0, 179.0)
+    run(lambda dlg: dlg.set_view(None), QtWidgets.QDialog.Accepted)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+    asm_panel.ask_export_pdf(None, second, "b", 0.0)                               # bản vẽ khác: có sẵn góc đã lưu
+    assert seen == [None, (45.0, -34.0, 179.0)]
+    again = build_assembly(JigModel(second.source))                                # riêng bản này cố ý tự chọn góc
+    assert again.pdf_view is None and again.pdf_auto
+    run(lambda dlg: dlg.btn_save.click())
+    asm_panel.ask_export_pdf(None, again, "b", 0.0)
+    assert seen[-1] is None and pdf_style.saved_view() is None                     # lưu lúc tự chọn góc: bỏ góc chung
+
+
 def test_current_3d_view_is_copied_exactly(tmp_path):
     """Lật, xoay tự do trên khung 3D rồi lấy góc: mọi điểm nằm trên PDF đúng như trên màn hình (chỉ khác tỉ lệ)."""
     from jig2d3d.ui.asm_panel import AssemblyView
