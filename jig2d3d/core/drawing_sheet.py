@@ -30,7 +30,7 @@ from shapely.geometry import box
 
 from . import safe_file
 from .naming_config import normalize
-from .rules import parse_layer
+from .rules import is_cnc_engrave_layer, parse_layer
 
 FRAME_LAYER = "khungin"
 APP_ID = "JIG2D3D"
@@ -558,9 +558,9 @@ def _draw_frame(out, msp, tpl: Template, f: Frame, opt: SheetOptions, date: str)
                        override=ov, dxfattribs=da).render()
     # danh sách layer: mỗi dòng 1 chữ nằm trên chính layer đó (cùng màu, tắt / mở cùng layer)
     def add_name(name, x, y, attach):
-        # chữ trên layer khắc laser sẽ bị khắc khi chép về DXF gốc: để layer '0', chỉ lấy màu
+        # chữ trên layer khắc (laser, CNC) sẽ bị khắc khi chép về DXF gốc: để layer '0', chỉ lấy màu
         at = {"layer": name, "char_height": lh, "attachment_point": attach, "insert": (x, y, 0)}
-        if parse_layer(name).kind == "LASER":
+        if parse_layer(name).kind == "LASER" or is_cnc_engrave_layer(name):
             at.update(layer="0", color=out.layers.get(name).color)
         msp.add_mtext(name.replace("\\", "\\\\"), dxfattribs=at)
     step = 1.7 * lh

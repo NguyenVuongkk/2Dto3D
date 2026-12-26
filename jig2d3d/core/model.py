@@ -22,7 +22,7 @@ from .bigfont import find_bigfont, find_unifont
 from .cad_text import cjk_text_paths, has_cjk
 from . import ignored, light_read
 from .naming_config import is_frame_block
-from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_gerber_layer, parse_layer
+from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_cnc_engrave_layer, is_gerber_layer, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
@@ -723,6 +723,9 @@ class JigModel:
         self.tool_paths: dict[str, list] = {}   # VTOOL: [(pts, segs)]
         for n in self.layers_of("VTOOL"):
             self.tool_paths[n] = [(s.pts, s.segs) for s in self.shapes.get(n, []) if inside(s)]
+            if is_cnc_engrave_layer(n):         # chữ TEXT/MTEXT: dao chạy theo nét chữ
+                self.tool_paths[n] += [(v, None) for v in self._text_paths(n)
+                                       if len(v) > 1 and LineString(v).intersects(zone)]
             r = self.rule(n)
             if not r.angle or not r.depth:
                 add(Issue("error", f"Layer '{n}': thiếu góc dao hoặc độ sâu (vd 'BOT V120 sau 3.0').", n))
@@ -1274,8 +1277,12 @@ class JigModel:
 
     def laser_paths(self, layer: str) -> list[np.ndarray]:
         """Nét laser: đường vẽ + chữ (TEXT/MTEXT) đã đổi thành nét, toạ độ DXF."""
+        return [s.pts for s in self.shapes.get(layer, [])] + self._text_paths(layer)
+
+    def _text_paths(self, layer: str) -> list[np.ndarray]:
+        """Chữ TEXT/MTEXT của layer thành đường: viền chữ (font TrueType) và nét đơn (font SHX)."""
         groups, strokes, _ = self._laser_texts(layer)
-        return [s.pts for s in self.shapes.get(layer, [])] + [v for group in groups for v in group] + strokes
+        return [v for group in groups for v in group] + strokes
 
     def _text_entities(self, layer: str) -> list:
         """TEXT/MTEXT của 1 layer: chữ rời và chữ nằm trong block (trừ block của bộ lắp ghép)."""
@@ -1398,7 +1405,8 @@ class JigModel:
         return unary_union([p for p in _polys(region) if p.area > 1e-3])
 
     def _check_laser(self):
-        for n in self.layers_of("LASER"):
+        cnc = [n for n in self.layers_of("VTOOL") if is_cnc_engrave_layer(n)]
+        for n in self.layers_of("LASER") + cnc:
             missing = self._laser_texts(n)[2]
             if n in self._laser_failed:
                 self.issues.append(Issue("error", f"Layer '{n}': không dựng được chữ khắc ({self._laser_failed[n]}), "
@@ -1406,11 +1414,12 @@ class JigModel:
             if missing:
                 self.issues.append(Issue("warning", f"Layer '{n}': thiếu font, không khắc được chữ "
                                                     f"'{''.join(sorted(missing))}'.", n))
-        cut = [self.regions[n] for n in self.layers_of("F", "THR") if n in self.regions]
-        if not cut:
-            return
-        cut = unary_union(cut)
-        for n in self.layers_of("LASER"):
+        for n in self.layers_of("LASER") + cnc:
+            side = self.rule(n).side if n in cnc else "F"
+            cut = [self.regions[k] for k in self.layers_of(side, "THR") if k in self.regions]
+            if not cut:
+                continue
+            cut = unary_union(cut)
             bad = []
             for pts in self.laser_paths(n):
                 g = LineString(pts)
@@ -1418,7 +1427,8 @@ class JigModel:
                     bad.append(pts)
             if bad:
                 c = bad[0][0]
-                self.issues.append(Issue("warning", f"Nét/chữ laser nằm trên vùng phay ({n}): {len(bad)} nét.",
+                self.issues.append(Issue("warning", f"Nét/chữ {'khắc CNC' if n in cnc else 'laser'} nằm trên vùng phay "
+                                                    f"({n}): {len(bad)} nét.",
                                          n, (c[0], c[1]), bad))
 
     @property

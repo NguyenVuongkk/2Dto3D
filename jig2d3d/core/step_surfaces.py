@@ -75,6 +75,9 @@ def arc_centers(model) -> np.ndarray:
     for n in model.layers_of("VTOOL", "VAT"):
         for s in model.shapes.get(n, []):
             out.extend(map(tuple, np.asarray(s.pts, float)[:, :2]))
+    for paths in model.tool_paths.values():          # gồm cả chữ khắc (không nằm trong shapes)
+        for pts, _ in paths:
+            out.extend(map(tuple, np.asarray(pts, float)[:, :2]))
     if not out:
         return np.zeros((0, 2))
     x0, y0, _, _ = model.plate.bounds
@@ -126,10 +129,10 @@ def _known_surfaces(model, centers, origin) -> dict:
             continue
         zt, up, _, _ = tool_cone_params(r, T)
         k = up * np.tan(np.radians(r.angle / 2))    # bán kính dao ở cao độ z: k·(z - zt)
-        for sh in model.shapes.get(n, []):
-            for q in np.asarray(sh.pts, float):
+        for pts, segs in model.tool_paths.get(n, []):
+            for q in np.asarray(pts, float):
                 add(q, k, -k * zt)
-            for sg in sh.segs or []:
+            for sg in segs or []:
                 if sg[0] == "C":
                     c, rp = sg[1], float(sg[2])
                 elif sg[0] == "A":

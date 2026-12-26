@@ -77,10 +77,12 @@ LAYER_RULES: list[LayerRuleDoc] = [
                  ("VAT C1", "VAT 0.5+C1", "VAT C1 BOT", "BOT VAT C1")),
     LayerRuleDoc("VTOOL",
                  ("V<góc> sau <sâu> · BOT V<góc> sau <sâu>", "V<角度> sau <深度> · BOT V<角度> sau <深度>"),
-                 ("Đường tâm dao vát V (góc dao 90° / 120°…), mũi dao sâu <sâu> mm; BOT là mặt sau.",
-                  "V 形倒角刀的刀心线（刀具角度 90° / 120° 等），刀尖深度 <深度> mm；BOT 表示背面。"),
+                 ("Đường tâm dao vát V (góc dao 90° / 120°…), mũi dao sâu <sâu> mm; BOT là mặt sau. "
+                  "Layer `CNC khac chu`: nét và chữ được khắc bằng dao 90° sâu 0.15 mm (thêm BOT là mặt sau).",
+                  "V 形倒角刀的刀心线（刀具角度 90° / 120° 等），刀尖深度 <深度> mm；BOT 表示背面。"
+                  "图层 `CNC khac chu`：线条和文字用 90° 刀刻深 0.15 mm（加 BOT 表示背面）。"),
                  "V90 sau 1.0 · VAT V60 sau 5 · BOT V120 sau 3.0",
-                 ("V90 sau 1.0", "BOT V120 sau 3.0", "VAT120 sau 3", "VAT V60 sau 5")),
+                 ("V90 sau 1.0", "BOT V120 sau 3.0", "VAT120 sau 3", "VAT V60 sau 5", "CNC khac chu")),
     LayerRuleDoc("DAO",
                  ("DAO · DAO VAT C<cỡ> · BOT DAO", "DAO · DAO VAT C<尺寸> · BOT DAO"),
                  ("Đảo / chốt giữ lại (không phay); có thể vát đỉnh đảo; BOT là mặt sau.",

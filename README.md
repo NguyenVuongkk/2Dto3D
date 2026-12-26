@@ -405,6 +405,7 @@ nhiều; số nét đếm được và mọi cảnh báo vẫn như cũ.
 | | `DAO VAT C0.2` / `DAO VAT C0.2 BOT` | Vát đỉnh đảo C0.2, mặt trước / mặt sau | |
 | Dao vát V | `V90 sau 1.0` | Đường **tâm dao** vát 90° mặt trước, mũi dao sâu 1.0 | Đường tâm dao, không cần trùng mép |
 | | `BOT V120 sau 3.0` | Dao 120° mặt sau, mũi sâu 3.0 tính từ mặt sau. `VAT120 sau 3`, `V90 sau 1.0`… đều được | |
+| Khắc chữ CNC | `CNC khac chu` | Nét vẽ và chữ TEXT/MTEXT được khắc bằng **dao vát 90°, sâu 0.15 mm** ở mặt trước (rãnh rộng 0.3 mm trên mặt phôi); dao chạy đúng theo nét, chữ font TrueType thì chạy theo viền chữ. Thêm `BOT` là mặt sau. Muốn khác mặc định thì ghi thêm, vd `CNC khac chu V60 sau 0.2`. Quy tắc cố định, không phụ thuộc bảng từ khoá trong Cài đặt | Chữ / nét |
 | Khắc laser | `LASER`, `KHAC…`, `刻字`, `激光` | Khắc chìm 0.1 mm (chữ TEXT/MTEXT khắc đặc ruột, nét vẽ thành rãnh rộng 0.15; chữ Trung dùng font bigfont của CAD như `fangsongII.shx`, `gbcbig.shx` thì khắc theo nét đơn, giữ cỡ như trên CAD và cùng đường đáy với chữ Latin), kiểm tra chữ nằm trên vùng phay. Font bigfont được tìm cạnh bản vẽ, trong `~/.jig2d3d/fonts`, `Documents/FontCAD` và thư mục `Fonts` của AutoCAD. Font chữ Latin SHX tự chế (vd `romans_vn.shx` có chữ Việt) cũng được đọc nét đơn từ các thư mục đó | Chữ / nét |
 | Khung xuất bản vẽ | `xuatbanve` | Chỉ xuất những gì nằm trong khung (xem mục trên) | Hình chữ nhật |
 | Bỏ qua | tên khác | Khung, kích thước, ghi chú, hình chiếu… | |
@@ -434,7 +435,7 @@ Quy tắc nét kín cùng layer:
 - Cảnh báo nằm cạnh nét hở sẽ ghi thêm "có thể do nét hở".
 - Độ sâu vượt chiều dày phôi.
 - Tên layer cộng sai (vd `F1.47+1.53=4.0`).
-- Chữ laser nằm trên vùng phay.
+- Chữ laser / chữ khắc CNC nằm trên vùng phay.
 - Nét vát không nằm trên mép phay nào.
 
 ## Khi có lỗi

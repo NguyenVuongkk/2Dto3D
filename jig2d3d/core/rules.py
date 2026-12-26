@@ -13,6 +13,7 @@ Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   VAT V60 sau 5     : dao vát khác 90° (60°, 120°…) ghi theo đường tâm dao như dưới; chữ C chỉ dành cho dao 90°
   BOT V120 sau 3.0  : đường TÂM dao vát 120° (mũi nhọn), mũi dao sâu 3.0 tính từ mặt sau
   V90 sau 1.0       : như trên, dao 90°, mặt trước
+  CNC khac chu      : nét / chữ khắc bằng dao vát 90° sâu 0.15 mặt trước; thêm BOT là mặt sau; ghi 'V60' / 'sau 0.2' thì theo số ghi
   DAO VAT C0.2      : đảo/chốt giữ lại (đỉnh = mặt phôi), vát đỉnh C0.2
   LASER / 刻字       : khắc laser (chỉ hiển thị)
   lapghep           : khung chữ nhật chứa các block lắp ghép (xem core/assembly.py)
@@ -105,6 +106,24 @@ _GERBER = re.compile(
     r"|(?:G(?:TL|BL|TO|BO|TS|BS|TP|BP|KO)|GM\d+|DEFPOINTS)$)")
 
 
+# 'CNC khac chu': khắc chữ bằng dao vát V, tên không cần ghi góc / độ sâu
+_CNC_ENGRAVE = re.compile(r"^(?:(?:BOT|TOP)[\s_\-]+)?CNC[\s_\-]*KHAC[\s_\-]*CHU(?![A-Z])")
+ENGRAVE_ANGLE = 90.0        # độ
+ENGRAVE_V_DEPTH = 0.15      # mm
+
+
+def is_cnc_engrave_layer(name: str) -> bool:
+    """Layer 'CNC khac chu': cả chữ TEXT/MTEXT trên layer cũng thành đường dao V, không chỉ nét vẽ."""
+    return bool(_CNC_ENGRAVE.match(normalize(name)))
+
+
+def _cnc_engrave_rule(n: str) -> LayerRule:
+    a, d = _TOOL.search(n), re.search(rf"SAU\s*({_NUM})", n)
+    return LayerRule("VTOOL", depth=float(d.group(1)) if d else ENGRAVE_V_DEPTH,
+                     angle=float(a.group(1)) if a else ENGRAVE_ANGLE,
+                     side="B" if re.search(r"(?<![A-Z])BOT(?![A-Z])", n) else "F")
+
+
 def is_gerber_layer(name: str) -> bool:
     """Layer Gerber (và Defpoints): nếu không khớp quy tắc gia công nào thì phần mềm lờ đi hẳn."""
     return bool(_GERBER.match(normalize(name)))
@@ -125,6 +144,8 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
     n = normalize(name)
     if mt := _PHOI_T.match(n):                 # chỉ ghi chiều dày liền chữ T: '5T' = 'PHOI 5' (trước cả luật bỏ qua: '0.8T')
         return _phoi_rule(comp, n, mt, mt.group(1))
+    if _CNC_ENGRAVE.match(n):                  # cố định, không phụ thuộc bảng từ khoá người dùng tự đặt
+        return _cnc_engrave_rule(n)
     if comp.ignore_re and comp.ignore_re.match(n):
         return LayerRule("IGNORE")
     if (any(ck in n for ck in comp.laser_cjk)

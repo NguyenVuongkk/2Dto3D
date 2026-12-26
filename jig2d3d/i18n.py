@@ -829,6 +829,7 @@ PATTERNS = [
      "精确实体在 X {x}, Y {y} mm 附近（从毛坯角点算起）有误：已改用由 3D 图形生成的实体（曲面细分为小平面）"),
     ("File STEP khác hình 3D ở quanh X {x}, Y {y} mm tính từ góc phôi", "STEP 文件与 3D 图形在 X {x}, Y {y} mm 附近不一致（从毛坯角点算起）"),
     ("Lỗi phép {c}", "布尔运算 {c} 出错"),
+    ("Nét/chữ khắc CNC nằm trên vùng phay ({n}): {c} nét.", "CNC 刻字线条/文字位于铣削区域上（{n}）：{c} 条。"),
     ("Nét/chữ laser nằm trên vùng phay ({n}): {c} nét.", "激光线条/文字位于铣削区域上（{n}）：{c} 条。"),
     ("Layer '{n}': thiếu font, không khắc được chữ '{c}'.", "图层 '{n}'：缺少字体，无法雕刻文字 '{c}'。"),
 ]
