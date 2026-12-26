@@ -4,7 +4,7 @@ import pytest
 from PySide6 import QtWidgets
 from test_asm_pdf import _device, build_asm
 
-from jig2d3d.ui.asm_drawing import Camera, Item, Scene, _cross, _Edges, fit_picture, outline, place_labels, profile, view_axes, view_of
+from jig2d3d.ui.asm_drawing import Camera, Item, Scene, _Edges, clearance, column_choices, fit_picture, outline, place_labels, profile, view_axes, view_of
 
 
 def test_view_axes_and_back():
@@ -59,59 +59,79 @@ def _diamond(w=1000, h=500):
     return sides, x1 - x0
 
 
-def _place(n_left, n_right, extra=0):
+AREA = (70.0, 200.0, 1960.0, 1300.0)
+
+
+def _place(areas, seed=1, ends=3):
+    """Xếp thử: mỗi chú thích có `ends` linh kiện giống nhau ở chỗ bất kỳ trong hình thoi."""
     sides, width = _diamond()
-    area = (70.0, 200.0, 1960.0, 1300.0)
-    items = [Item(300.0 + 15 * (k % 9), a) for k, a in enumerate([0] * n_left + [1] * n_right + [2] * extra)]
-    fit = fit_picture(sides, width, area, items, 80)
-    rng = np.random.default_rng(1)
-    s = fit.scale
-    tips = [[(fit.x + s * width * (0.3 + 0.4 * a), fit.y + s * len(sides) * (0.3 + 0.4 * b), 0.0) for a, b in rng.random((3, 2))]
-            for _ in items]
-    spots, anchors, messy = place_labels(tips, items, fit, sides, area, 80, 40)
-    return sides, width, area, items, fit, tips, spots, anchors
+    items = [Item(300.0 + 15 * (k % 9), a) for k, a in enumerate(areas)]
+    rng = np.random.default_rng(seed)
+    tips = [[(width * (0.2 + 0.6 * a), len(sides) * (0.3 + 0.4 * b), 0.0) for a, b in rng.random((ends, 2))] for _ in items]
+    done = []
+    for columns in column_choices(areas, tips):
+        fit = fit_picture(sides, width, AREA, items, 80, columns)
+        if fit is not None:
+            on_page = [[(fit.x + x * fit.scale, fit.y + y * fit.scale, f) for x, y, f in t] for t in tips]
+            done.append((*place_labels(on_page, items, fit, sides, AREA, 80, 40), fit, on_page))
+    spots, anchors, messy, fit, on_page = min(done, key=lambda d: d[2])
+    return sides, items, fit, on_page, spots, anchors
 
 
-def test_labels_grouped_in_bom_order_around_full_width_picture():
-    """Gia công ở lề trái, tiêu chuẩn ở lề phải, trên xuống đúng thứ tự; hình vẫn hết bề ngang; không chữ nào đè nhau / đè hình."""
-    sides, width, area, items, fit, tips, spots, anchors = _place(7, 6)
-    assert fit.scale * width == pytest.approx(1960, rel=0.01)
-    assert [p.left for p in spots] == [True] * 7 + [False] * 6
-    for col in (spots[:7], spots[7:]):
-        assert all(b.top - a.top >= 80 - 1e-6 for a, b in zip(col, col[1:]))
-        assert col[0].top >= area[1] and col[-1].top + 80 <= area[1] + area[3] + 1e-6
-    assert all(a in [t[:2] for t in ts] for a, ts in zip(anchors, tips))
+def _leaders(spots, anchors):
+    return [(complex(p.elbow, p.top + 40), complex(*a)) for p, a in zip(spots, anchors)]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_leaders_do_not_cross_or_crowd(seed):
+    """Mũi tên không cắt nhau, không sát nhau, không chạy qua chữ; chữ không đè nhau, không đè hình."""
+    sides, items, fit, tips, spots, anchors = _place([0] * 4 + [1] * 8, seed)
+    lines = _leaders(spots, anchors)
+    apart = [float(clearance(*lines[i], *lines[j])) for i in range(12) for j in range(i)]
+    assert min(apart) > 0 and sum(d < 40 for d in apart) <= 3                       # linh kiện đặt bừa nên vài cặp có thể hơi gần
+    assert all(any(a == pytest.approx(t[:2]) for t in ts) for a, ts in zip(anchors, tips))       # vẫn trỏ đúng linh kiện của nó
     boxes = []
     for it, p in zip(items, spots):
-        left = area[0] if p.left else area[0] + area[2] - it.width
+        left = AREA[0] if p.left else AREA[0] + AREA[2] - it.width
+        assert AREA[1] <= p.top and p.top + 80 <= AREA[1] + AREA[3] + 1e-6
         boxes.append((left, p.top, left + it.width, p.top + 80))
         for row in range(max(int((p.top - fit.y) / fit.scale), 0), min(int((p.top + 80 - fit.y) / fit.scale), len(sides))):
             assert left + it.width <= fit.x + sides[row, 0] * fit.scale or left >= fit.x + sides[row, 1] * fit.scale
-    for i, (p, tip) in enumerate(zip(spots, anchors)):
-        e = (p.elbow, p.top + 40)
-        assert not any(_cross(e, tip, b[:2], b[2:]) or _cross(e, tip, (b[0], b[3]), (b[2], b[1])) for b in boxes)
+    for x0, y0, x1, y1 in boxes:
+        assert all(clearance(*line, complex(x0, y0), complex(x1, y1)) > 0 and clearance(*line, complex(x0, y1), complex(x1, y0)) > 0
+                   for line in lines)
+    for left in (True, False):
+        col = sorted(p.top for p in spots if p.left == left)
+        assert all(b - a >= 80 - 1e-6 for a, b in zip(col, col[1:]))
 
 
-def test_long_machined_list_continues_on_the_right_above_standard():
-    *_, items, fit, _, spots, _ = _place(24, 3)
-    assert 12 <= fit.split < 24 and [p.left for p in spots] == [k < fit.split for k in range(27)]
-    right = spots[fit.split:]
-    assert all(a.top < b.top for a, b in zip(right, right[1:]))
-    assert right[-3].top - right[-4].top >= 80 * 1.7                              # 2 khu cách hẳn nhau
-    *_, spots, _ = _place(3, 4, 2)
-    assert [p.left for p in spots] == [True] * 3 + [False] * 6
+@pytest.mark.parametrize("areas", [[0] * 3 + [1] * 9, [0] * 10 + [1] * 2, [0] * 4 + [1] * 4 + [2] * 2])
+def test_each_area_stays_in_one_block(areas):
+    *_, spots, _ = _place(areas)
+    for left in (True, False):
+        col = [areas[i] for i in sorted((i for i, p in enumerate(spots) if p.left == left), key=lambda i: spots[i].top)]
+        assert sum(a != b for a, b in zip(col, col[1:])) == len(set(col)) - 1        # trong 1 lề mỗi khu nằm liền 1 khối
+
+
+def test_column_choices_balance_the_two_sides():
+    tips = [[(100.0 * k, 0.0, 0.0)] for k in range(11)]
+    choices = column_choices([0] * 3 + [1] * 8, tips)
+    assert choices[0] == ([0, 1, 2], list(range(3, 11)))
+    assert any(sorted(a) == [0, 1, 2, 3, 4] for a, _ in choices)                    # nhường linh kiện ở nửa trái sang lề trái
+    assert all(sorted(a + b) == list(range(11)) for a, b in choices)
+    assert sorted(map(len, column_choices([1] * 5)[0])) == [2, 3] and column_choices([]) == [([], [])]
 
 
 def test_picture_shrinks_only_when_labels_need_room():
     sides, width = np.tile([0, 1000], (900, 1)), 1000                              # hình chữ nhật: không có góc trống
     area = (0.0, 0.0, 1960.0, 1300.0)
-    few = fit_picture(sides, width, area, [Item(300.0, k % 2) for k in (0, 0, 1, 1)], 80)
-    many = fit_picture(sides, width, area, [Item(300.0, int(k > 11)) for k in range(24)], 80)
-    assert few.scale >= many.scale
-    assert fit_picture(sides, width, area, [Item(300.0)] * 200, 80) is None
+
+    def fit(n):
+        return fit_picture(sides, width, area, [Item(300.0)] * n, 80, (list(range(n // 2)), list(range(n // 2, n))))
+    assert fit(4).scale >= fit(24).scale and fit(200) is None
 
 
-def test_label_order_matches_bom(tmp_path):
+def test_label_groups_follow_bom_rows(tmp_path):
     from jig2d3d.core.assembly import set_row_order
     from jig2d3d.core.bom import machined_parts
     from jig2d3d.ui.asm_pdf import bom_rows, drawing_code, label_groups

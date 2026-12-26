@@ -29,7 +29,7 @@ from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
 from ..i18n import tr
 from . import pdf_style
-from .asm_drawing import (AUTO_VIEWS, COVER, MAX_SIDE, RENDER, Camera, Fit, Item, Layout, Scene, fit_picture, place_labels, profile,
+from .asm_drawing import (AUTO_VIEWS, CROSS, MAX_SIDE, RENDER, Camera, Fit, Item, Layout, Scene, column_choices, fit_picture, place_labels, profile,
                           view_axes)
 from .view3d import fmt_mass
 
@@ -48,6 +48,7 @@ LABEL_KS = (1.0, 0.92, 0.85, 0.78)      # cỡ chữ chú thích so với chữ 
 GOOD = 0.88                 # hình đạt chừng này so với cỡ to nhất có thể thì giữ cỡ chữ lớn, không đổi lấy hình to hơn
 TRY_VIEWS = 5               # số góc dựng thử đầy đủ khi tự chọn góc
 QR_K = 1.35                 # dòng 'Nội dung QR' to hơn chữ bảng
+LEADER, HALO = 3.5, 9        # bề dày đường dẫn chú thích và viền trắng quanh nó
 DPI = 600                   # độ nét của hình khi in
 MIN_PIC_H = 1200            # vùng hình 3D cao ít nhất chừng này, bảng dài hơn thì phải thu nhỏ
 # tiêu đề cột; bảng gọn gộp Dài/Rộng/Cao thành 1 cột (khổ dọc, hoặc bảng đặt bên phải)
@@ -591,9 +592,9 @@ def make_labels(device, px: int, parts: list[tuple]) -> Labels:
     return Labels(px, texts, widths, 1.17 * px, *(max(len(t[k]) for t in texts) for k in (0, 1)))
 
 
-def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[int]) -> tuple[Page, Labels, Fit]:
+def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[int], columns) -> tuple[Page, Labels, Fit]:
     """Chữ to nhất mà hình vẫn gần to nhất có thể. sides, width: bao hình (asm_drawing.profile); labels_at(px) -> Labels;
-    areas: khu của từng chú thích (Item.area).
+    areas: khu của từng chú thích (Item.area); columns: cách chia 2 lề (asm_drawing.column_choices).
     Trả về (khung trang, chú thích, kết quả fit_picture)."""
     last = pages[-1]
     full = min(last.area.width() / width, last.area.height() / len(sides))       # hình to nhất: chưa kể chú thích
@@ -604,7 +605,7 @@ def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[i
     for page in pages:
         for k in LABEL_KS:
             labels = labels_at(round(page.px * k))
-            fit = fit_picture(sides, width, page.box, items(labels), labels.height)
+            fit = fit_picture(sides, width, page.box, items(labels), labels.height, columns)
             if fit is None:
                 continue
             if fit.scale >= GOOD * full:
@@ -617,7 +618,7 @@ def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[i
         if px < 4:
             raise ValueError(tr("Quá nhiều linh kiện, không xếp vừa 1 trang A4."))
         labels = labels_at(px)
-        fit = fit_picture(sides, width, last.box, items(labels), labels.height, 0.25)
+        fit = fit_picture(sides, width, last.box, items(labels), labels.height, columns, 0.25)
         best = (last, labels, fit) if fit is not None else None
     return best
 
@@ -658,8 +659,8 @@ class Drawing:
 
 
 def _tidy(messy: float) -> float:
-    """Hệ số trừ điểm vì đường dẫn đè chữ (6% mỗi chỗ) hoặc cắt nhau."""
-    return 0.94 ** (messy / COVER)
+    """Hệ số trừ điểm vì đường dẫn đè chữ, cắt nhau (8% mỗi chỗ) hoặc sát nhau."""
+    return 0.92 ** (messy / CROSS)
 
 
 class AsmDrawing:
@@ -703,17 +704,17 @@ class AsmDrawing:
                 cam = self.scene.camera(view, (400, 320), self._ends())
                 ids = self.scene.ids(cam)
                 sides, (x0, _, x1, _) = profile(ids, [cam.on_image(p) for p in self._ends()])
-                page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas)
-                return np.count_nonzero(ids) * fit.scale ** 2 * (labels.px / self.pages[0].px) ** 0.5
+                fits = [choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas, c) for c in column_choices(self.areas)]
+                return np.count_nonzero(ids) * max(fit.scale ** 2 * (labels.px / self.pages[0].px) ** 0.5 for _, labels, fit in fits)
             scores = {v: score(v) for v in AUTO_VIEWS}
             short = sorted(AUTO_VIEWS, key=lambda v: -scores[v])[:TRY_VIEWS]      # vài góc hình to nhất: dựng thử cả chú thích
-            worth = {v: self.plan(v).worth for v in short}
+            worth = {v: self.plan(v, rough=True).worth for v in short}
             top = max(worth.values())
             self._auto = next(v for v in AUTO_VIEWS if worth.get(v, 0) >= 0.97 * top)       # hơn kém ít thì lấy góc quen dùng
         return self._auto
 
-    def plan(self, view: tuple[float, float] | None = None) -> Drawing:
-        """Bố cục trang; view None = tự chọn góc."""
+    def plan(self, view: tuple[float, float] | None = None, rough: bool = False) -> Drawing:
+        """Bố cục trang; view None = tự chọn góc. rough: xếp chú thích sơ bộ cho nhanh, chỉ để so các góc nhìn."""
         view = tuple(view) if view is not None else self.auto_view()
         cam = self.scene.camera(view, RENDER, self._ends())
         ids = self.scene.ids(cam)
@@ -727,32 +728,37 @@ class AsmDrawing:
         axes = [(cam.on_image(a), cam.on_image(b)) for a, b in [*self.pins, *links]]
         tips = tip_choices(ids, len(self.asm.parts), self.groups, hidden)
         sides, (x0, y0, x1, y1) = profile(ids, [p for a in axes for p in a])
-        page, labels, fit = choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas)
-        s, x, y = fit.scale, fit.x, fit.y
 
         def on_page(p):
             return x + (p[0] - x0) * s, y + (p[1] - y0) * s
-        items = [Item(w, a) for w, a in zip(labels.widths, self.areas)]
         best = None
-        for most in (1.0, 0.92, 0.85):              # đường dẫn còn đè chữ thì thử thu hình lại chút cho nhãn có chỗ tốt hơn
-            if most < 1:
-                small = fit_picture(sides, x1 - x0, page.box, items, labels.height, 0.25, most)
-                if small is None or small.scale >= fit.scale:
-                    continue
-                fit = small
+
+        def attempt(columns, page, labels, fit) -> float:
+            nonlocal best, s, x, y
             s, x, y = fit.scale, fit.x, fit.y
+            items = [Item(w, a) for w, a in zip(labels.widths, self.areas)]
             spots, anchors, messy = place_labels([[(*on_page(p), p[2]) for p in t] for t in tips], items, fit, sides, page.box,
-                                                 labels.height, labels.line)
-            worth = s * s * _tidy(messy)
+                                                 labels.height, labels.line, 1 if rough else 6)
+            worth = s * s * (labels.px / self.pages[0].px) ** 0.5 * _tidy(messy)
             if best is None or worth > best[0]:
-                best = worth, s, x, y, spots, anchors, messy
-            if messy < COVER:
+                best = worth, s, x, y, spots, anchors, page, labels, columns, messy
+            return messy
+
+        s = x = y = 0.0
+        for columns in column_choices(self.areas, tips):
+            if attempt(columns, *choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas, columns)) < CROSS / 8:
+                break                               # gọn rồi: khỏi thử cách chia 2 lề khác
+        *_, page, labels, columns, messy = best
+        for most in (0.92, 0.85) if messy >= CROSS / 2 and not rough else ():     # còn vướng nhau thì thử thu hình lại chút cho nhãn có chỗ tốt hơn
+            small = fit_picture(sides, x1 - x0, page.box, [Item(w, a) for w, a in zip(labels.widths, self.areas)], labels.height,
+                                columns, 0.25, most)
+            if small is not None and small.scale < best[1] and attempt(columns, page, labels, small) < CROSS / 4:
                 break
-        _, s, x, y, spots, anchors, messy = best
+        worth, s, x, y, spots, anchors, page, labels, *_ = best
         right, up, _ = view_axes(view)
         focus = cam.focus + (right * ((x0 + x1 - cam.size[0]) / 2) - up * ((y0 + y1 - cam.size[1]) / 2)) * cam.unit
         return Drawing(view, page, labels, Layout(s, x, y, spots), Camera(view, focus, (x1 - x0, y1 - y0), cam.unit),
-                       anchors, [(on_page(a), on_page(b)) for a, b in axes], np.count_nonzero(ids) * s * s * _tidy(messy))
+                       anchors, [(on_page(a), on_page(b)) for a, b in axes], np.count_nonzero(ids) * worth)
 
     def image(self, d: Drawing, dpi: float = DPI) -> QtGui.QImage:
         """Hình in, nét đúng bề dày trên giấy."""
@@ -791,6 +797,15 @@ class AsmDrawing:
         f = _font(labels.px, True)
         fm = QtGui.QFontMetricsF(f, self.device)
         pt.setFont(f)
+        paths = []
+        for tw, tip, slot in zip(labels.widths, d.anchors, lay.spots):
+            ly = slot.top + labels.line
+            paths.append([QtCore.QPointF(page.area.left() if slot.left else page.area.right(), ly), QtCore.QPointF(slot.elbow, ly),
+                          QtCore.QPointF(*tip)])
+        for color, thick in ((QtCore.Qt.white, HALO), (black, LEADER)):          # viền trắng: đường dẫn tách hẳn khỏi nét của hình
+            pt.setPen(QtGui.QPen(QtGui.QColor(color), thick, QtCore.Qt.SolidLine, QtCore.Qt.FlatCap, QtCore.Qt.RoundJoin))
+            for path in paths:
+                pt.drawPolyline(path)
         for (above, below), tw, tip, slot in zip(labels.texts, labels.widths, d.anchors, lay.spots):
             tx = page.area.left() if slot.left else page.area.right() - tw
             ly = slot.top + labels.line
@@ -799,9 +814,7 @@ class AsmDrawing:
             for lines, first in ((above, ly - 6 - 0.2 * labels.px - (len(above) - 1) * labels.line_h), (below, ly + 4 + 0.95 * labels.px)):
                 for j, t in enumerate(lines):
                     pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
-            start, elbow = tx if slot.left else tx + tw, slot.elbow
-            pt.drawPolyline([QtCore.QPointF(start, ly), QtCore.QPointF(elbow, ly), QtCore.QPointF(*tip)])
-            _arrow_head(pt, (elbow, ly), tip, black)
+            _arrow_head(pt, (slot.elbow, ly), tip, black)
 
         if page.table is None:
             return
