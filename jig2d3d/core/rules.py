@@ -45,6 +45,7 @@ class LayerRule:
     notes: list[str] = field(default_factory=list)  # cảnh báo khi đọc tên
     fixed_offset: bool = False      # vát của THR: độ sâu mép đúng như tên ghi, không tự lấy theo đáy hốc
     near: float = 0.0               # VAT: nét được vẽ lệch ra ngoài mép tối đa chừng này (0 = phải trùng mép)
+    floor: float = float("inf")     # vát ghi chung tên layer phay: đáy của chính layer đó (mép sâu tới đây không phải mép phay)
 
     def describe(self) -> str:
         k = self.kind

@@ -11,7 +11,8 @@ import numpy as np
 from shapely.geometry import LineString, box
 from shapely.geometry.polygon import orient
 
-from .model import ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, near_edge, nest_groups, path_rule
+from .model import (ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, has_lower_edge, near_edge, nest_groups,
+                    path_rule)
 from .rules import LayerRule
 from .step_check import Reference, score
 
@@ -633,6 +634,8 @@ def _apply_chamfers(o, model: JigModel, shape, specs, ref, plain=()):
     OpenCascade mà cắt bằng khối riêng. Người gọi soi lại kết quả (step_check) rồi sửa chỗ sai (_mend_chamfers)."""
     whole = shape_volume(shape)
     most = 1.3 * ref.chamfered + 1.0 if ref else 0.5 * whole
+    # nét chạy qua cả mép thấp hơn (bậc nông): lệnh vát của OpenCascade chỉ làm được phần mép đúng độ sâu
+    plain = {*plain, *(i for i, sp in enumerate(specs) if has_lower_edge(model, sp[0], sp[3]))}
     matched, seen = _match_edges(o, shape, specs, only={i for i in range(len(specs)) if i not in plain})
     n_ok = n_fail = 0
     if matched:

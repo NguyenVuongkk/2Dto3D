@@ -26,6 +26,7 @@ Người vẽ không đánh dấu "ngoài/trong" – họ vẽ đường rồi �
 
 ## Sai lầm đã gặp (đừng lặp lại)
 - **Lọc nét theo "giao với phôi"** đã bỏ mất nét bao trùm phôi → 4 đảo chỉ còn 1 (file 10-12, layer `F1.5`). Nay `inside()` trong `analyze()` giữ cả nét kín chứa phôi.
+- **Nét vát chạy qua bậc nông** (`vat C1` quanh lỗ, 1 cạnh nằm trên `F0.2`) bị bỏ sót cạnh trên bậc mà không báo. Mỗi nét vẫn chỉ có 1 độ sâu mép (`path_rule`, xét mép đúng độ sâu – `lower=False`), nhưng `chamfer_sides` nhận cả mép thấp hơn nếu nón vát còn chạm: cạnh thấp hơn h vát C − h. STEP cắt các nét này bằng khối riêng (`has_lower_edge`), không dùng `MakeChamfer`.
 - **Bậc trùng khít** làm lỗ 4.4 chỉ sâu 2.3 (file test6). Nay `_find_steps()` bỏ qua nét nông trùng khít hốc sâu.
 
 ## Cách chẩn đoán khi người dùng báo "phay sai / mất đảo / không đủ sâu"

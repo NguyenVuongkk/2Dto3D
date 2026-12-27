@@ -414,7 +414,10 @@ Lưu ý khi đặt tên vát:
 - Số trước `+C` là **độ sâu của mép vát** (= độ sâu bậc/hốc nơi có mép), không phải độ sâu lỗ.
 - Không ghi số trước `+C` mà nét vát nằm trong hốc cùng mặt → phần mềm tự lấy đáy hốc làm mép vát.
 - Nét vát (layer `VAT C…`) vẽ trùng mép phay, hoặc **lệch ra ngoài mép (về phía khoảng trống) tối đa 1 mm** để mũi dao tù không để lại phần bằng ở đáy vát. Cỡ C tính từ chính nét vẽ: `vat C5` lệch 0.2 mm thì ở mép còn C4.8. Lệch quá 1 mm, lệch vào phía vật liệu, lệch từ cỡ C trở lên, hoặc nằm chính giữa 2 mép → không vát và có cảnh báo. Vát ghi chung tên layer phay / phôi / `THR` / `DAO` vẫn theo đúng biên dạng của layer đó.
-- Mỗi cỡ vát / mỗi độ sâu mép khác nhau thì dùng layer riêng.
+- Một nét vát chạy qua cả mặt phôi lẫn bậc nông (vd `VAT C1` quanh lỗ, một cạnh nằm trên bậc `F0.2`): vát liền cả nét, dao đi 1 lượt
+  cùng độ sâu nên cạnh thấp hơn 0.2 còn vát C0.8. Không cần vẽ thêm nét `VAT 0.2+C0.8` (đã vẽ cũng không sao). Bậc sâu từ cỡ C
+  trở lên thì dao không chạm tới, cạnh đó không vát.
+- Mỗi cỡ vát khác nhau thì dùng layer riêng. Muốn cạnh trên bậc vát đủ C1 thì tách cạnh đó ra layer `VAT 0.2+C1`.
 - Muốn vát đỉnh đảo đã bị hạ thấp: dùng `VAT <độ sâu>+C…` vẽ trùng biên đảo thay cho `DAO`.
 
 Quy tắc nét kín cùng layer:

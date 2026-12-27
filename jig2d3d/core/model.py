@@ -1080,7 +1080,7 @@ class JigModel:
             elif r.chamfer and r.kind == "THR":
                 out.append((n, LayerRule("VAT", chamfer=r.chamfer, offset=r.offset, side=r.side, fixed_offset=True)))
             elif r.chamfer:
-                out.append((n, LayerRule("VAT", chamfer=r.chamfer, side=r.kind)))
+                out.append((n, LayerRule("VAT", chamfer=r.chamfer, side=r.kind, floor=r.depth or float("inf"))))
         return out
 
     def _chamfer_tools(self):
@@ -1467,13 +1467,16 @@ def near_edge(model: JigModel, a, b, rule: LayerRule):
     return found[0]
 
 
-def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
+def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule, lower: bool = True):
     """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None).
-    Quy tắc có `near` (layer VAT) thì nhận cả đoạn vẽ lệch ra ngoài mép."""
+    Quy tắc có `near` (layer VAT) thì nhận cả đoạn vẽ lệch ra ngoài mép.
+    lower: nhận cả đoạn có mép thấp hơn `offset` (nét chạy qua bậc nông): dao đi 1 lượt cùng độ sâu nên mép thấp hơn
+    h vẫn còn vát C - h, miễn nón vát (offset .. offset + C) còn chạm vật liệu."""
     side = rule.side
     eps = 0.05
     # 'THR vat': mép ghi lệch mép thật vẫn vát, miễn nón vát (offset .. offset + C) còn chạm vật liệu
     lim = rule.offset + (rule.chamfer - 1e-3 if rule.fixed_offset else 1e-6)
+    deep = max(lim, min(rule.offset + rule.chamfer - 1e-3, rule.floor - 1e-6)) if lower else lim    # mép thấp nhất còn nhận
     normals = []
     ok = 0
     for a, b in zip(pts[:-1], pts[1:]):
@@ -1492,14 +1495,26 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule):
         elif dr <= lim < dl:
             normals.append(-nrm)
             ok += 1
+        elif lim < min(dl, dr) <= deep and abs(dl - dr) > 1e-6:
+            normals.append(nrm if dl < dr else -nrm)
+            ok += 1
         else:
             hit = near_edge(model, a, b, rule) if rule.near and min(dl, dr) > lim else None
-            if hit is not None and hit[2] <= lim:
+            if hit is not None and hit[2] <= deep and hit[0] + max(hit[2] - rule.offset, 0.0) < rule.chamfer - 1e-3:
                 normals.append(hit[1])
                 ok += 1
             else:
                 normals.append(None)
     return normals if ok else None
+
+
+def has_lower_edge(model: JigModel, pts: np.ndarray, rule: LayerRule) -> bool:
+    """Nét vát (đã biết độ sâu mép) có đoạn chạy trên mép thấp hơn `offset`, vd 'vat C1' đi qua bậc F0.2."""
+    if rule.fixed_offset:
+        return False
+    every, level = chamfer_sides(model, pts, rule), chamfer_sides(model, pts, rule, lower=False)
+    return every is not None and (level is None or any(
+        a is not None and (b is None or a @ b < 0.99) for a, b in zip(every, level)))
 
 
 def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | None:
@@ -1517,8 +1532,8 @@ def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | 
             return None
         if not rule.offset:
             rule = replace(rule, offset=max(set(depths), key=lambda k: (depths.count(k), -k)), notes=[])
-        return rule if chamfer_sides(model, pts, rule) is not None else None
-    if chamfer_sides(model, pts, rule) is not None:
+        return rule if chamfer_sides(model, pts, rule, lower=False) is not None else None
+    if chamfer_sides(model, pts, rule, lower=False) is not None:
         return rule
     if rule.offset or rule.fixed_offset:
         return None          # đã ghi rõ độ sâu mép (hoặc 'THR vat') -> không đoán
@@ -1540,7 +1555,7 @@ def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | 
     if not count:
         return None
     r2 = replace(rule, offset=max(count, key=count.get), notes=[])
-    return r2 if chamfer_sides(model, pts, r2) is not None else None
+    return r2 if chamfer_sides(model, pts, r2, lower=False) is not None else None
 
 
 def nested_region(polys: list[Polygon]):
