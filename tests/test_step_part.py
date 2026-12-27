@@ -53,6 +53,7 @@ def test_step_becomes_block(tmp_path, step_file):
     assert m.plate is not None and np.isclose(m.thickness, 14, atol=0.05)      # góc bao dời về gốc
     x0, y0, x1, y1 = m.plate.bounds
     assert np.allclose((x0, y0, x1, y1), (0, 0, 40, 20), atol=0.05)
+    assert m.doc.layers.get("THR").color == 6
 
 
 def test_choose_x_and_y_decides_z(tmp_path, step_file):

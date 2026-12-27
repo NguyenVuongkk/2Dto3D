@@ -30,6 +30,7 @@ from .step import _fn, _occ
 LOG = logging.getLogger("jig2d3d")
 APPID = "JIG2D3D"
 EDGE_LAYER = "STEP_NET"            # nét cạnh bên trong, chỉ để nhìn
+THR_COLOR = 6                  # màu layer cắt thủng trong mọi DXF phần mềm tạo ra (người dùng chọn)
 MESH_TOL = 0.05                    # mm – sai lệch khi chia lưới mặt cong
 # mã theo mặt hướng lên: (hướng X, hướng Y) của bản vẽ tính trong toạ độ file 3D
 UP_AXES = {"Z+": ((1, 0, 0), (0, 1, 0)), "Z-": ((1, 0, 0), (0, -1, 0)),
@@ -571,6 +572,7 @@ def make_block_dxf(step_paths: list[str], out_path: str, orient: str | list[str]
     doc = ezdxf.new("R2018", units=4)
     doc.appids.new(APPID)
     doc.layers.new(EDGE_LAYER, dxfattribs={"color": 8})
+    doc.layers.new("THR", dxfattribs={"color": THR_COLOR})
     x = 0.0
     for path, name, part, code, mode in zip(step_paths, names, parts, orients, modes):
         layer = f"PHOI {round(part.height, 2):g}"

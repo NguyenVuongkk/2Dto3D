@@ -136,7 +136,7 @@ File này mở lại bằng phần mềm là dựng được 3D.
 |---|---|
 | Biên ngoài, chiều dày | layer `PHOI <dày>` |
 | Hốc mặt trước / mặt sau | `F<sâu>` / `B<sâu>`; mọi vị trí cùng độ sâu chung 1 layer |
-| Lỗ thủng | `THR` |
+| Lỗ thủng | `THR` (màu số 6) |
 | Vát 45° | layer `VAT C1`, `VAT 3+C0.5 BOT`… Ghi chung tên layer phay (`B2 vat C1`, `THR vat C1`) khi nhờ vậy khỏi cần layer `VAT` riêng |
 | Vát quanh mép phôi | ghi vào layer phôi: `PHOI 5 vat C0.2` (mặt sau `BOT`, hai mặt `TOPBOT`) |
 | Chữ khắc, mũi tên chỉ hướng ở mặt trước | layer `LASER` (viền chữ) |

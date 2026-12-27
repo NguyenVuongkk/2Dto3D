@@ -33,7 +33,7 @@ from .rules import fmt
 from .step import _bool, _fn, _occ
 from .step_loops import (FIT_TOL, Edge, Frame, Loop, _end, _heading, _mid, _reverse, _start, close_edges, close_loops,
                          complete_loop, fit_loop, narrow_spots, simplify_loop, split_overlaps, TOOLS, _trace)
-from .step_part import _mesh, orient_shape, read_step_shape
+from .step_part import THR_COLOR, _mesh, orient_shape, read_step_shape
 
 TEXT_H = 5.0
 SLIVER = 0.08               # mặt hẹp hơn thế này là vụn của phép khối, không phải hốc (mm)
@@ -705,7 +705,7 @@ def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None =
             if thr_key:
                 done.add(mine[thr_key])
             name = "THR" + (" vat" + _chamfer_name(thr_key)[3:] if thr_key else "")
-            _add_path(msp, lp.segs, True, layer(name, 6), dx, dy)
+            _add_path(msp, lp.segs, True, layer(name, THR_COLOR), dx, dy)
         for key, edges in sorted(part.chamfers.items()):
             for i, e in enumerate(edges):
                 if (key, i) not in done:

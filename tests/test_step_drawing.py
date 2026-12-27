@@ -128,6 +128,7 @@ def test_countersink_in_pocket_keeps_depth_in_thr_name(tmp_path):
         msp.add_circle((30, 30), 8, dxfattribs={"layer": "THR vat 2+C1 BOT"})
     _, b, va, vb = round_trip(tmp_path, draw)
     assert "THR vat 2+C1 BOT" in b.layers
+    assert b.doc.layers.get("THR vat 2+C1 BOT").color == 6
     assert vb == pytest.approx(va, rel=1e-4)
     assert not [i for i in b.issues if "THR" in i.layer]
 
@@ -292,6 +293,7 @@ def test_only_some_holes_chamfered_share_one_thr_layer(tmp_path):
     assert vb == pytest.approx(va, rel=1e-5)
     assert used(b) == {"PHOI 6", "THR", "VAT C1", "VAT C1 BOT"}
     assert len(entities(b, "THR")) == 3
+    assert b.doc.layers.get("THR").color == 6                          # màu người dùng chọn cho lỗ thủng
 
 
 def letters(msp, layer, x=20.0, y=10.0):
