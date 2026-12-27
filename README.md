@@ -440,6 +440,9 @@ Lưu ý khi đặt tên vát:
 - Một nét vát chạy qua cả mặt phôi lẫn bậc nông (vd `VAT C1` quanh lỗ, một cạnh nằm trên bậc `F0.2`): vát liền cả nét, dao đi 1 lượt
   cùng độ sâu nên cạnh thấp hơn 0.2 còn vát C0.8. Không cần vẽ thêm nét `VAT 0.2+C0.8` (đã vẽ cũng không sao). Bậc sâu từ cỡ C
   trở lên thì dao không chạm tới, cạnh đó không vát.
+- Một đoạn nét vát chỉ trùng mép ở một khúc, khúc còn lại chạy ra lỗ thủng / cửa sổ (vẽ nét vát trọn vòng quanh hốc bị cửa sổ
+  cắt ngang): vát hết đúng phần có mép, tới sát thành lỗ kể cả thành nghiêng hoặc góc bo. Không cần cắt nét vát theo mép.
+  Ở đầu mép dao còn chạm vật liệu thì vát kéo thêm tối đa 3 lần cỡ C; mép khác chạy song song gần đó muốn vát thì vẽ nét riêng.
 - Mỗi cỡ vát khác nhau thì dùng layer riêng. Muốn cạnh trên bậc vát đủ C1 thì tách cạnh đó ra layer `VAT 0.2+C1`.
 - Muốn vát đỉnh đảo đã bị hạ thấp: dùng `VAT <độ sâu>+C…` vẽ trùng biên đảo thay cho `DAO`.
 

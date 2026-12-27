@@ -27,6 +27,8 @@ from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_cnc_engrave_layer
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
 JOIN_TOL = 0.02     # khe hở được tự nối (mm)
 NEAR_EDGE = 1.0     # nét layer VAT được vẽ lệch ra ngoài mép tối đa (mm), để mũi dao tù không chạm đáy vát
+SPLIT_MIN, SPLIT_STEP = 0.5, 0.25     # nét vát: đoạn dài từ SPLIT_MIN mm được dò tình trạng mép mỗi SPLIT_STEP mm
+RUN_OUT = 3.0       # mặt vát kéo dài quá đầu mép tối đa chừng này lần cỡ C
 ENGRAVE_DEPTH = 0.1     # laser khắc chìm vào mặt phôi (mm)
 ENGRAVE_WIDTH = 0.15    # bề rộng rãnh khắc của nét vẽ đơn trên layer LASER (mm)
 CURVE_TYPES = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
@@ -1194,6 +1196,18 @@ class JigModel:
                 return d
         return 0.0
 
+    def depths_at(self, xy: np.ndarray, side="F") -> np.ndarray:
+        """Như depth_at nhưng cho cả mảng điểm (n, 2)."""
+        plate, holes, bands = self._depth_zones(side)
+        x, y = np.asarray(xy, float).T
+        out = np.zeros(len(x))
+        for d, g in bands:                                 # các dải không chồng nhau
+            out[shapely.intersects_xy(g, x, y)] = d
+        for g in holes:
+            out[shapely.intersects_xy(g, x, y)] = np.inf
+        out[~shapely.intersects_xy(plate, x, y)] = np.inf
+        return out
+
     def _depth_zones(self, side):
         """(phôi, các vùng thủng, các dải độ sâu) đã lập chỉ mục: depth_at được gọi hàng chục nghìn lần khi dò mép vát."""
         cache = self.__dict__.setdefault("_bands", {})
@@ -1440,7 +1454,8 @@ def near_edge(model: JigModel, a, b, rule: LayerRule):
     """Đoạn a-b của nét vát vẽ lệch ra ngoài mép (2 bên nét đều là khoảng trống): tìm mép gần nhất theo phương
     vuông góc. Trả về (khoảng lệch, pháp tuyến về phía vật liệu, độ sâu mép); None nếu không có mép nào trong
     phạm vi cho phép, hoặc 2 bên có 2 mép cách đều (không biết vát bên nào)."""
-    reach = min(rule.near, (rule.chamfer or 0) - 0.01)       # lệch từ C trở lên: dao không chạm mép
+    # lệch từ C trở lên: dao không chạm mép; vẽ lệch đúng mức tối đa thì sai số chia cung không được làm hụt vài đoạn
+    reach = min(rule.near + JOIN_TOL, (rule.chamfer or 0) - 0.01) if rule.near else 0.0
     d = b - a
     L = np.linalg.norm(d)
     if reach <= 0 or L < 1e-9:
@@ -1467,6 +1482,13 @@ def near_edge(model: JigModel, a, b, rule: LayerRule):
     return found[0]
 
 
+def _edge_levels(rule: LayerRule) -> tuple[float, float]:
+    """(độ sâu mép đúng tầm của nét vát, độ sâu thấp nhất mà nón vát offset .. offset + C còn chạm tới)."""
+    # 'THR vat': mép ghi lệch mép thật vẫn vát, miễn nón vát còn chạm vật liệu
+    lim = rule.offset + (rule.chamfer - 1e-3 if rule.fixed_offset else 1e-6)
+    return lim, max(lim, min(rule.offset + rule.chamfer - 1e-3, rule.floor - 1e-6))
+
+
 def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule, lower: bool = True):
     """Với mỗi đoạn của nét vát, trả về pháp tuyến hướng về phía vật liệu (hoặc None).
     Quy tắc có `near` (layer VAT) thì nhận cả đoạn vẽ lệch ra ngoài mép.
@@ -1474,9 +1496,9 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule, lower: bool
     h vẫn còn vát C - h, miễn nón vát (offset .. offset + C) còn chạm vật liệu."""
     side = rule.side
     eps = 0.05
-    # 'THR vat': mép ghi lệch mép thật vẫn vát, miễn nón vát (offset .. offset + C) còn chạm vật liệu
-    lim = rule.offset + (rule.chamfer - 1e-3 if rule.fixed_offset else 1e-6)
-    deep = max(lim, min(rule.offset + rule.chamfer - 1e-3, rule.floor - 1e-6)) if lower else lim    # mép thấp nhất còn nhận
+    lim, deep = _edge_levels(rule)
+    if not lower:
+        deep = lim
     normals = []
     ok = 0
     for a, b in zip(pts[:-1], pts[1:]):
@@ -1508,10 +1530,144 @@ def chamfer_sides(model: JigModel, pts: np.ndarray, rule: LayerRule, lower: bool
     return normals if ok else None
 
 
+def _path_circles(model: JigModel, pts: np.ndarray) -> list:
+    """Đường tròn gốc chứa từng đoạn của nét vát (None = đoạn thẳng)."""
+    from .solid import _circles, _seg_circles
+    cache = model.__dict__.setdefault("_bands", {})
+    if "circles" not in cache:
+        cache["circles"] = _circles(model)
+    return _seg_circles(pts, cache["circles"])
+
+
+def split_path(model: JigModel, pts: np.ndarray, rule: LayerRule) -> np.ndarray:
+    """Chia đoạn dài của nét vát ở chỗ 2 bên nét đổi độ sâu (nét chạy hết mép rồi ra lỗ thủng, qua bậc…), để mỗi đoạn chỉ
+    còn 1 tình trạng: `chamfer_sides` chỉ xét điểm giữa đoạn. Điểm chia dây cung nằm đúng trên cung tròn gốc."""
+    reach = min(rule.near + JOIN_TOL, (rule.chamfer or 0) - 0.01) if rule.near else 0.0
+    lanes = (0.05, -0.05, reach, -reach) if reach > 0.05 else (0.05, -0.05)     # reach: nét vẽ lệch ra ngoài mép
+    lengths = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    if not (lengths >= SPLIT_MIN).any():
+        return pts
+    out = [pts[0]]
+    for a, b, L, arc in zip(pts[:-1], pts[1:], lengths, _path_circles(model, pts)):
+        if L >= SPLIT_MIN:
+            across = np.array([a[1] - b[1], b[0] - a[0]]) / L
+
+            def state(t):
+                at = a + np.asarray(t)[:, None] * (b - a)
+                return np.array([model.depths_at(at + across * k, rule.side) for k in lanes]).T
+            k = int(np.ceil(L / SPLIT_STEP))
+            ts = (np.arange(k) + 0.5) / k
+            st = state(ts)
+            i = np.nonzero((st[1:] != st[:-1]).any(axis=1))[0]
+            if len(i):
+                lo, hi, first = ts[i], ts[i + 1], st[i]
+                for _ in range(20):
+                    mid = (lo + hi) / 2
+                    same = (state(mid) == first).all(axis=1)
+                    lo, hi = np.where(same, mid, lo), np.where(same, hi, mid)
+                for p in (a + t * (b - a) for t in hi):
+                    out.append(p if arc is None else arc[:2] + (p - arc[:2]) * arc[2] / np.linalg.norm(p - arc[:2]))
+        out.append(b)
+    return np.array(out)
+
+
+def _strip_reach(model: JigModel, a, b, nr, rule: LayerRule) -> float:
+    """Đoạn a-b của nét vát chạy trên khoảng trống, nối tiếp 1 mép đang vát ở a: dao còn chạm vật liệu của mép đó
+    (thành lỗ nghiêng hoặc bo tròn) tới khoảng cách nào tính từ a. 0 = không chạm."""
+    c = rule.chamfer - 0.02                                 # mép cách nét đúng bằng C: dao chỉ sượt qua, không tính là chạm
+    u = (b - a) / np.linalg.norm(b - a)
+    rest = Polygon([a, b, b + nr * c, a + nr * c])
+    plate, holes, bands = model._depth_zones(rule.side)
+    rest = rest.intersection(plate)
+    deep = _edge_levels(rule)[1]
+    for g in (*holes, *(g for d, g in bands if d > deep)):
+        if g.intersects(rest):
+            rest = rest.difference(g)
+    start = LineString([a, a + nr * c])
+    return max((float(((np.array(p.exterior.coords) - a) @ u).max()) for p in _polys(rest)
+                if p.area > 1e-6 and p.distance(start) < 0.02), default=0.0)
+
+
+def _run_out(model: JigModel, pts: list, normals: list, rule: LayerRule, closed: bool):
+    """Kéo dài mặt vát ở cuối mỗi mép (theo chiều đi của nét) ra khoảng trống cho tới khi dao hết chạm vật liệu, như dao
+    chạy thật. Dừng đúng chỗ tim dao ra khỏi mép thì phần vật liệu nằm chéo phía sau còn sót thành mũi nhọn.
+    Chỉ dọn đầu mép (tối đa RUN_OUT x C): mép khác chạy song song gần đó không phải mép của nét này."""
+    if closed and any(n is None for n in normals):          # bắt đầu ở đầu 1 mép: mép nằm vắt qua điểm nối không bị cắt
+        k = next((i for i, n in enumerate(normals) if n is not None and normals[i - 1] is None), 0)
+        pts, normals = [*pts[k:-1], *pts[:k + 1]], [*normals[k:], *normals[:k]]
+    arcs = _path_circles(model, np.array(pts))
+    deep = _edge_levels(rule)[1]
+    i, room = 0, None                                       # room: còn được kéo thêm bao xa, None = đang ở mép thật
+    while i < len(normals) - 1:
+        if normals[i] is None or normals[i + 1] is not None:
+            i, room = i + 1, None
+            continue
+        room = RUN_OUT * rule.chamfer if room is None else room
+        a, b = pts[i + 1], pts[i + 2]
+        before, d = a - pts[i], b - a
+        L = float(np.linalg.norm(d))
+        turn = before[0] * normals[i][1] - before[1] * normals[i][0]             # vật liệu ở bên trái / phải nét
+        nr = np.array([-d[1], d[0]]) / L * (1.0 if turn > 0 else -1.0)
+        m = (a + b) / 2
+        i += 1
+        if min(model.depth_at(*(m + nr * 0.05), rule.side), model.depth_at(*(m - nr * 0.05), rule.side)) <= deep:
+            continue                                        # nét chạy vào giữa mặt phôi, không phải khoảng trống
+        far = min(_strip_reach(model, a, b, nr, rule), room)
+        room -= L
+        more = far > L - 1e-3 and room > 0                  # hết đoạn vẫn còn chạm: xét tiếp đoạn sau
+        if normals[i - 1] @ nr > 0.98:                      # luôn ló ra 1 chút, khỏi để lại vách mỏng sát thành lỗ
+            far = max(far + 0.02, 0.05)
+        if far < 0.005:
+            continue
+        normals[i] = nr
+        if arcs[i] is None and far < L - SPLIT_MIN / 2:     # dây cung thì lấy cả dây để cung không bị vỡ
+            pts.insert(i + 1, a + d / L * far)
+            normals.insert(i + 1, None)
+            arcs.insert(i + 1, None)
+        if not more:
+            i, room = i + 1, None
+    return pts, normals
+
+
+def chamfer_path(model: JigModel, pts: np.ndarray, rule: LayerRule, resample=None):
+    """(điểm, pháp tuyến từng đoạn về phía vật liệu hoặc None) để dựng khối cắt vát dọc 1 nét; None nếu không vát được.
+    Quy tắc phải đã biết độ sâu mép (`path_rule`). resample: hàm lấy lại điểm trên cung (STEP dạng lưới)."""
+    drawn = shapely.STRtree(shapely.points(pts))
+    pts = split_path(model, pts, rule)
+    added = np.ones(len(pts), bool)
+    added[drawn.query(shapely.points(pts), predicate="dwithin", distance=1e-7)[0]] = False
+    added = {tuple(p) for p in pts[added]}
+    if resample is not None:
+        pts = resample(pts)
+    pts = pts[np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > 1e-9]]
+    normals = chamfer_sides(model, pts, rule)
+    if normals is None:
+        return None
+    closed = len(normals) > 2 and np.allclose(pts[0], pts[-1])
+    ps, ns = list(pts), list(normals)
+    for _ in range(2):                                      # lần lượt 2 chiều đi
+        ps, ns = _run_out(model, ps, ns, rule, closed)
+        ps, ns = ps[::-1], ns[::-1]
+    # bỏ các điểm vừa chia mà 2 bên cùng 1 tình trạng: mặt vát không bị chia vụn, dây cung trở lại như nét vẽ
+    i = 1
+    while i < len(ps) - 1:
+        a, b = ns[i - 1], ns[i]
+        if tuple(ps[i]) in added and (a is None) == (b is None) and (a is None or a @ b > 0.9):
+            if a is not None:
+                d = ps[i + 1] - ps[i - 1]
+                nr = np.array([-d[1], d[0]]) / np.linalg.norm(d)
+                ns[i - 1] = nr if nr @ a > 0 else -nr
+            del ps[i], ns[i]
+        else:
+            i += 1
+    return np.array(ps), ns
+
+
 def has_lower_edge(model: JigModel, pts: np.ndarray, rule: LayerRule) -> bool:
     """Nét vát (đã biết độ sâu mép) có đoạn chạy trên mép thấp hơn `offset`, vd 'vat C1' đi qua bậc F0.2."""
     if rule.fixed_offset:
         return False
+    pts = split_path(model, pts, rule)
     every, level = chamfer_sides(model, pts, rule), chamfer_sides(model, pts, rule, lower=False)
     return every is not None and (level is None or any(
         a is not None and (b is None or a @ b < 0.99) for a, b in zip(every, level)))
@@ -1522,8 +1678,16 @@ def path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | 
     trong hốc cùng mặt (mép thấp hơn mặt phôi) -> tự lấy độ sâu mép từ phía vật liệu.
     Nét nằm đúng trên mép được ưu tiên; không có mới xét nét vẽ lệch ra ngoài mép (`rule.near`).
     Trả về None nếu nét không thuộc mép phay nào."""
+    found = _path_rule(model, pts, rule)
+    if found is None:                       # điểm giữa mọi đoạn đều nằm ngoài mép: xét kỹ từng khúc của đoạn dài
+        parts = split_path(model, pts, rule)
+        found = _path_rule(model, parts, rule) if len(parts) > len(pts) else None
+    return found
+
+
+def _path_rule(model: JigModel, pts: np.ndarray, rule: LayerRule) -> LayerRule | None:
     if rule.near:
-        exact = path_rule(model, pts, replace(rule, near=0.0))
+        exact = _path_rule(model, pts, replace(rule, near=0.0))
         if exact is not None:
             return replace(exact, near=rule.near)
         hits = [near_edge(model, a, b, rule) for a, b in zip(pts[:-1], pts[1:])]

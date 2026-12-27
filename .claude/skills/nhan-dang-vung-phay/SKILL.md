@@ -27,6 +27,7 @@ Người vẽ không đánh dấu "ngoài/trong" – họ vẽ đường rồi �
 ## Sai lầm đã gặp (đừng lặp lại)
 - **Lọc nét theo "giao với phôi"** đã bỏ mất nét bao trùm phôi → 4 đảo chỉ còn 1 (file 10-12, layer `F1.5`). Nay `inside()` trong `analyze()` giữ cả nét kín chứa phôi.
 - **Nét vát chạy qua bậc nông** (`vat C1` quanh lỗ, 1 cạnh nằm trên `F0.2`) bị bỏ sót cạnh trên bậc mà không báo. Mỗi nét vẫn chỉ có 1 độ sâu mép (`path_rule`, xét mép đúng độ sâu – `lower=False`), nhưng `chamfer_sides` nhận cả mép thấp hơn nếu nón vát còn chạm: cạnh thấp hơn h vát C − h. STEP cắt các nét này bằng khối riêng (`has_lower_edge`), không dùng `MakeChamfer`.
+- **Vát cụt giữa chừng** khi 1 đoạn thẳng dài của nét vát chỉ có 1 khúc trên mép (khúc kia chạy ra lỗ thủng): `chamfer_sides` chỉ xét điểm giữa đoạn. Dựng khối cắt phải đi qua `chamfer_path` (chia đoạn ở chỗ đổi tình trạng mép bằng `split_path`, rồi kéo dài ở 2 đầu tới khi dao hết chạm vật liệu bằng `_run_out`), đừng gọi thẳng `chamfer_sides`. Sửa chỗ này phải đếm số khối `step._path_tools` trước/sau: chia vụn nét hoặc làm vỡ cung tròn thì hình 3D vẫn đúng nhưng OpenCascade treo khi xuất STEP. Điểm chèn trên cung phải nằm đúng trên đường tròn gốc, `_run_out` chỉ kéo tối đa `RUN_OUT` × C.
 - **Bậc trùng khít** làm lỗ 4.4 chỉ sâu 2.3 (file test6). Nay `_find_steps()` bỏ qua nét nông trùng khít hốc sâu.
 
 ## Cách chẩn đoán khi người dùng báo "phay sai / mất đảo / không đủ sâu"

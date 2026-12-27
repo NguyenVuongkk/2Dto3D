@@ -11,8 +11,8 @@ import numpy as np
 from shapely.geometry import LineString, box
 from shapely.geometry.polygon import orient
 
-from .model import (ENGRAVE_DEPTH, JigModel, _polys, chamfer_sides, has_lower_edge, near_edge, nest_groups,
-                    path_rule)
+from .model import (ENGRAVE_DEPTH, JigModel, _polys, chamfer_path, chamfer_sides, has_lower_edge, near_edge, nest_groups,
+                    path_rule, split_path)
 from .rules import LayerRule
 from .step_check import Reference, score
 
@@ -303,13 +303,15 @@ def _unify(shape):
 
 
 def _near_gaps(model, pts, rule):
-    """[(khoảng lệch, pháp tuyến) hoặc None] từng đoạn của nét vát vẽ lệch ra ngoài mép; None nếu không đoạn nào lệch."""
+    """(nét đã chia ở chỗ đổi tình trạng mép, [(khoảng lệch, pháp tuyến) hoặc None] từng đoạn vẽ lệch ra ngoài mép); None nếu
+    không đoạn nào lệch."""
     if not rule.near:
         return None
+    pts = split_path(model, pts, rule)
     exact = chamfer_sides(model, pts, replace(rule, near=0.0)) or [None] * (len(pts) - 1)
     out = [near_edge(model, a, b, rule) if n is None else None for a, b, n in zip(pts[:-1], pts[1:], exact)]
     out = [h[:2] if h is not None and h[2] <= rule.offset + 1e-6 else None for h in out]
-    return out if any(out) else None
+    return (pts, out) if any(out) else None
 
 
 def _edge_gap(ps, pts, gaps):
@@ -355,7 +357,7 @@ def _match_edges(o, shape, specs, edges=None, only=None):
     # độ cao thì chắc chắn không khớp, khỏi đo khoảng cách
     zones = []
     for pts, z0, _, _, gaps in specs:
-        far = TOL_EDGE + max((g[0] for g in gaps or () if g is not None), default=0.0)
+        far = TOL_EDGE + max((g[0] for g in (gaps[1] if gaps else ()) if g is not None), default=0.0)
         (ax, ay), (bx, by) = pts.min(axis=0).tolist(), pts.max(axis=0).tolist()
         zones.append((z0, ax - far, ay - far, bx + far, by + far))
     for e, c, t0, t1, p in edges if edges is not None else _edges(o, shape):
@@ -371,7 +373,7 @@ def _match_edges(o, shape, specs, edges=None, only=None):
             if any(abs(p.Z() - z0) >= 1e-3 for p in ps):
                 continue
             hit = all(_seg_dist(p, pts) < TOL_EDGE for p in flat)
-            if not hit and gaps is not None and (gap := _edge_gap(flat, pts, gaps)) is not None:
+            if not hit and gaps is not None and (gap := _edge_gap(flat, *gaps)) is not None:
                 hit, ch = True, ch - gap
             if hit:
                 if not any(e.IsSame(x) for _, x in matched):
@@ -384,9 +386,10 @@ def _match_edges(o, shape, specs, edges=None, only=None):
 def _path_tools(o, model: JigModel, pts: np.ndarray, rule: LayerRule) -> list:
     """Khối cắt vát dựng riêng cho 1 nét (nét ngắn hơn cạnh hốc, hoặc OpenCascade không vát được cạnh đó)."""
     c = rule.chamfer or 0.0
-    normals = chamfer_sides(model, pts, rule) if c > 0 else None
-    if normals is None:
+    run = chamfer_path(model, pts, rule) if c > 0 else None
+    if run is None:
         return []
+    pts, normals = run
     T = model.thickness
     z0, dz = (T - rule.offset, -1.0) if rule.side == "F" else (rule.offset, 1.0)
     d = 0.02
@@ -402,6 +405,8 @@ def _cut_each(o, shape, tools, fuzzy: float = 0.0):
     try:
         for t in tools:
             out = _bool(o, "BRepAlgoAPI_Cut", [out], [t], fuzzy)
+            if fuzzy and not _valid(out):               # trừ tiếp trên khối đã hỏng: OpenCascade có khi treo hẳn
+                break
         if _valid(out):
             return out
     except RuntimeError:
@@ -575,8 +580,10 @@ def _near_spots(spec, spots, at) -> bool:
 
 def _mend_chamfers(o, model: JigModel, milled, shape, specs, spots, ref):
     """Sửa các chỗ mặt vát khác hình 3D. -> (khối, các chỗ còn sai).
-    Bị lẹm: bỏ lệnh vát của OpenCascade ở các nét gần đó, cắt bằng khối riêng. Còn thừa: cắt thêm lần nữa ở đúng các nét gần
-    đó (khối cắt nằm trọn trong phần đáng lẽ phải mất nên cắt lại không bao giờ lẹm), đổi dung sai nếu vẫn sót."""
+    Bị lẹm: bỏ lệnh vát của OpenCascade ở các nét gần đó, cắt bằng khối riêng.
+    Còn thừa: cắt thêm lần nữa ở đúng các nét gần đó (khối cắt nằm trọn trong phần đáng lẽ phải mất nên cắt lại không bao giờ
+    lẹm). Vẫn sót thì làm lại, trừ trọn cả nét trong 1 lượt: trừ lần lượt quanh 1 vòng, OpenCascade hay bỏ sót khối khép vòng.
+    Cuối cùng mới đổi dung sai."""
     at = np.asarray(o["at"], float)
     over = {i for i, sp in enumerate(specs) if _near_spots(sp, [s for s in spots if not s.extra], at)}
     if over:
@@ -584,15 +591,18 @@ def _mend_chamfers(o, model: JigModel, milled, shape, specs, spots, ref):
         left = ref.compare(again)
         if left is not None and score(left) < score(spots):
             shape, spots = again, left
-    for fuzzy in (0.0, 1e-3, 1e-4):
+    for fuzzy in (0.0, None, 1e-3, 1e-4):                    # None: trừ trọn cả nét trong 1 lượt
         extra = [s for s in spots if s.extra]
         if not extra:
             break
-        again = shape
-        for sp in specs:
-            if _near_spots(sp, extra, at):
+        redo = {i for i, sp in enumerate(specs) if _near_spots(sp, extra, at)}
+        if fuzzy is None:
+            again, _, _ = _apply_chamfers(o, model, milled, specs, ref, plain=over | redo, at_once=redo)
+        else:
+            again = shape
+            for i in sorted(redo):
                 try:
-                    again = _cut_each(o, again, _path_tools(o, model, sp[0], sp[3]), fuzzy)
+                    again = _cut_each(o, again, _path_tools(o, model, specs[i][0], specs[i][3]), fuzzy)
                 except Exception:
                     logging.getLogger("jig2d3d").warning("Cắt lại mặt vát lỗi.", exc_info=True)
         left = ref.compare(again) if _valid(again) else None
@@ -629,9 +639,9 @@ def _chamfer_specs(model: JigModel) -> list[tuple]:
     return specs
 
 
-def _apply_chamfers(o, model: JigModel, shape, specs, ref, plain=()):
+def _apply_chamfers(o, model: JigModel, shape, specs, ref, plain=(), at_once=()):
     """Vát mọi nét `specs`. -> (khối, số cạnh đã vát, số nhóm cạnh hỏng). plain: số thứ tự các nét không dùng lệnh vát của
-    OpenCascade mà cắt bằng khối riêng. Người gọi soi lại kết quả (step_check) rồi sửa chỗ sai (_mend_chamfers)."""
+    OpenCascade mà cắt bằng khối riêng; at_once: trong đó, các nét trừ trọn cả nét trong 1 lượt. Người gọi soi lại kết quả (step_check) rồi sửa chỗ sai (_mend_chamfers)."""
     whole = shape_volume(shape)
     most = 1.3 * ref.chamfered + 1.0 if ref else 0.5 * whole
     # nét chạy qua cả mép thấp hơn (bậc nông): lệnh vát của OpenCascade chỉ làm được phần mép đúng độ sâu
@@ -663,6 +673,14 @@ def _apply_chamfers(o, model: JigModel, shape, specs, ref, plain=()):
             own = []
         n_fail += not own
         n_ok += len(own)
+        if own and idx in at_once:
+            try:
+                cut = _bool(o, "BRepAlgoAPI_Cut", [shape], own)
+            except RuntimeError:
+                cut = None
+            if _valid(cut):
+                shape = cut
+                continue
         tools += own
     if tools:
         cut = shape

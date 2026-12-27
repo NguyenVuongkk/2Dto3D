@@ -7,7 +7,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.polygon import orient
 
 from .materials import DENSITY_MAP
-from .model import ENGRAVE_DEPTH, JigModel, _polys, chain_segs, chamfer_sides, path_rule
+from .model import ENGRAVE_DEPTH, JigModel, _polys, chain_segs, chamfer_path, path_rule
 from .rules import LayerRule
 from .step_surfaces import _circumcenter
 
@@ -151,16 +151,18 @@ def _prism(geom, z0, z1, coarse: float = 0.0, circles=(), grid=None) -> Manifold
     return Manifold.extrude(cs, z1 - z0).translate((0, 0, z0))
 
 
-def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float, circles=(), tol: float = 0.02):
+def _chamfer_solids(model: JigModel, pts: np.ndarray, rule: LayerRule, T: float, circles=(), tol: float = 0.02,
+                    resample=None):
     c = rule.chamfer or 0
     if c <= 0:
         return []
     rule = path_rule(model, pts, rule)
     if rule is None:
         return []
-    normals = chamfer_sides(model, pts, rule)
-    if normals is None:
+    run = chamfer_path(model, pts, rule, resample)
+    if run is None:
         return []
+    pts, normals = run
     if rule.side == "F":
         z0, dz = T - rule.offset, -1.0
     else:
@@ -533,14 +535,14 @@ def _chamfer_cuts(model: JigModel, path, arcs, tol: float) -> list[Manifold]:
     chams = []
     for n, r in model.chamfer_rules():
         for pts in model.open_paths.get(n, []):
-            chams += _chamfer_solids(model, path(pts), r, T, arcs, tol)
+            chams += _chamfer_solids(model, pts, r, T, arcs, tol, path)
     for n in model.layers_of("DAO"):
         r = model.rule(n)
         if not r.chamfer:
             continue
         rr = LayerRule("VAT", chamfer=r.chamfer, side=r.side)
         for p in model.polys.get(n, []):
-            chams += _chamfer_solids(model, path(np.array(p.exterior.coords)), rr, T, arcs, tol)
+            chams += _chamfer_solids(model, np.array(p.exterior.coords), rr, T, arcs, tol, path)
     return chams
 
 
