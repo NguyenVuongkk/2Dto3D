@@ -151,10 +151,14 @@ tròn, trọn góc bo); nét vát bị lỗ cắt đứt được nối liền 1
 đổi. Góc vẽ thêm lấy bán kính bo của chính hốc đó cho đều; hốc không có góc bo nào dùng được thì R1 cho **dao Ø2**, không đủ chỗ
 mới xuống **Ø1.5** (R0.75), hết cách mới để nhọn.
 
-Ở chỗ hốc giao với lỗ, file 3D thường lượn góc R0.5–R1.5: bản vẽ **đi thẳng qua lỗ**, bỏ góc lượn đó (để lại mỗi chỗ dưới 0.6 mm²
+Ở chỗ hốc giao với lỗ, file 3D thường lượn góc R0.5–R2: bản vẽ **đi thẳng qua lỗ**, bỏ góc lượn đó (để lại mỗi chỗ dưới 0.6 mm²
 vật liệu). Nét vát quanh hốc đi trùng đúng nét hốc. **Hai lỗ thủng chồng góc lên nhau** (chỗ giáp gãy khúc) vẽ thành 2 nét riêng; nối
-nhau bằng góc lượn đơn như tay cầm + cửa sổ thì vẫn là 1 nét. Chỗ hốc mặt trước gặp hốc mặt sau tự thủng không vẽ vào `THR`; mở lại
-phần mềm sẽ nhắc "Thủng xuyên do mặt trước… + mặt sau…".
+nhau bằng góc lượn đơn như tay cầm + cửa sổ thì vẫn là 1 nét. Lưỡi vật liệu mỏng giữa 2 ô bị lỗ cắt mất đầu thì giữ góc lượn, vẽ lại đầu
+lưỡi như file 3D (không kéo dài thành mũi nhọn). Góc bo có thật trong file 3D luôn giữ nguyên bán kính.
+
+Chỗ hốc mặt trước gặp hốc mặt sau **tự thủng** (vd `F2.2` + `B3` trên phôi 5) không vẽ vào `THR`: ô thủng bên cạnh vẫn là 1 ô vuông trọn.
+Hốc còn thông sang cửa sổ qua khe hẹp thì nét hốc **thò qua khe vào hẳn trong cửa sổ**. Mở lại phần mềm sẽ nhắc "Thủng xuyên do mặt
+trước… + mặt sau…" – đúng ý thiết kế thì bỏ qua.
 
 Sau khi xuất, phần mềm báo mỗi layer có bao nhiêu góc / khe **có sẵn trong file 3D** mà dao Ø2 và Ø1.5 không vào hết (không tự sửa).
 

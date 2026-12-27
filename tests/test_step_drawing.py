@@ -2,9 +2,10 @@
 import math
 
 import ezdxf
+import ezdxf.path
 import numpy as np
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 from jig2d3d.core.model import JigModel
@@ -448,3 +449,101 @@ def test_pocket_does_not_run_along_the_hole_when_a_flare_cannot_be_dropped(tmp_p
     x0, y0 = b.plate.bounds[:2]
     on_hole = [p for p in one.get_points("xy") if hole.exterior.distance(Point(p[0] - x0, p[1] - y0)) < 0.03]
     assert len(on_hole) <= 2
+
+
+def outline(model, entity):
+    """Nét vẽ (toạ độ bản vẽ gốc) dưới dạng vùng của shapely."""
+    x0, y0 = model.plate.bounds[:2]
+    pts = [(p.x - x0, p.y - y0) for p in ezdxf.path.make_path(entity).flattening(0.01)]
+    return Polygon(pts)
+
+
+def radii(entity):
+    """Bán kính các cung của nét, làm tròn 0.01."""
+    rows = list(entity.get_points("xyb"))
+    return [round(math.dist(p[:2], q[:2]) * (1 + p[2] ** 2) / (4 * abs(p[2])), 2)
+            for p, q in zip(rows, rows[1:] + rows[:1]) if abs(p[2]) > 1e-6]
+
+
+def bent(msp, layer, corners):
+    """Nét kín theo các đỉnh (x, y, bán kính bo), bo bằng cung thật."""
+    rows = []
+    for k, (x, y, r) in enumerate(corners):
+        p, x0, q = (np.array(corners[i][:2], float) for i in (k - 1, k, (k + 1) % len(corners)))
+        u, v = (x0 - p) / np.linalg.norm(x0 - p), (q - x0) / np.linalg.norm(q - x0)
+        turn = math.atan2(u[0] * v[1] - u[1] * v[0], u @ v)
+        back = r * math.tan(abs(turn) / 2)
+        rows += [(*(x0 - u * back), math.tan(turn / 4)), (*(x0 + v * back), 0)]
+    msp.add_lwpolyline(rows, format="xyb", close=True, dxfattribs={"layer": layer})
+
+
+def square(x0, y0, x1, y1, r):
+    return [(x0, y0, r), (x1, y0, r), (x1, y1, r), (x0, y1, r)]
+
+
+def test_thin_tongue_cut_by_a_hole_keeps_its_round_tip(tmp_path):
+    """Lưỡi vật liệu mỏng giữa 2 ô bị lỗ cắt mất đầu: vẽ lại đầu lưỡi như file 3D, không kéo thành mũi nhọn dài."""
+    # phía trên lưỡi, góc bo R0.6 của ô nối thẳng vào góc lượn R0.2 của đầu lưỡi (chưa quay đủ 90°)
+    cy = 15.65 - math.sqrt(0.8 ** 2 - 0.13 ** 2)                       # tâm góc lượn (10.8, cy), tâm góc bo (10.93, 15.65)
+    t = math.acos(0.13 / 0.8)
+    part, q = math.tan(t / 4), math.tan(math.pi / 8)
+    cell = [(10.62, 9.53, 0), (15.23, 9.53, q), (15.83, 10.13, 0), (15.83, 18.15, q), (15.23, 18.75, 0), (10.93, 18.75, q),
+            (10.33, 18.15, 0), (10.33, 15.65, part), (10.93 - 0.6 * math.cos(t), 15.65 - 0.6 * math.sin(t), -part),
+            (11, cy, 0), (11, 14.77, -q), (10.8, 14.57, 0), (10.62, 14.57, q), (10.02, 13.97, 0), (10.02, 10.13, q)]
+
+    def draw(msp):
+        rect(msp, 0, 0, 40, 30, "PHOI 5")
+        msp.add_lwpolyline(cell, format="xyb", close=True, dxfattribs={"layer": "F2.2"})
+        bent(msp, "THR", square(10.89, 14.36, 14.99, 18.46, 0.8))
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=0.3)
+    [one] = entities(b, "F2.2")
+    assert not outline(b, one).exterior.intersects(box(11.1, 14, 15.5, 16.5))
+    assert set(radii(one)) == {0.2, 0.6}                               # góc thật giữ nguyên, không tự nới
+
+
+def test_hole_joined_to_a_front_and_back_pocket_crossing_stays_plain(tmp_path):
+    """Hốc F2.2 gặp hốc B3 (tự thủng) ngay cạnh ô thủng: THR chỉ là ô vuông, không ôm theo chỗ tự thủng."""
+    def draw(msp):
+        rect(msp, 0, 0, 50, 40, "PHOI 5")
+        bent(msp, "F2.2", square(20, 10, 26, 19, .6))
+        bent(msp, "B3", [(11, 16.9, 2), (20.6, 16.9, 1), (20.6, 14.6, .8), (24.7, 14.6, .8), (24.7, 18.7, .8),
+                         (21.6, 18.7, 1), (21.6, 30, 2), (11, 30, 2)])     # góc lượn R1 ở chỗ giáp ô thủng
+        bent(msp, "THR", square(20.6, 14.6, 24.7, 18.7, 0.8))
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=3)                              # để lại vài mẩu góc lượn
+    [one] = entities(b, "THR")
+    assert len(one) == 8 and outline(b, one).symmetric_difference(soft(20.6, 14.6, 24.7, 18.7, 0.8)).area < 0.05
+
+
+def test_pocket_reaches_into_the_window_it_opens_to(tmp_path):
+    """Góc hốc F2.2 thông sang cửa sổ qua 1 khe hẹp (mặt sau đã phay B3): F2.2 thò qua khe, THR là 2 nét trọn."""
+    def draw(msp):
+        rect(msp, 0, 0, 50, 40, "PHOI 5")
+        bent(msp, "F2.2", [(20, 10, .6), (26, 10, .6), (26, 18.9, 1), (34, 18.9, 1), (34, 28, 1), (25.5, 28, 1),
+                           (25.5, 19, 1), (20, 19, .6)])
+        bent(msp, "B3", [(20.6, 14.6, .8), (24.7, 14.6, .8), (24.7, 16.9, 1), (36, 16.9, 2), (36, 30, 2), (23.5, 30, 2),
+                         (23.5, 18.7, 1), (20.6, 18.7, .8)])
+        bent(msp, "THR", square(20.6, 14.6, 24.7, 18.7, 0.8))
+        bent(msp, "THR", square(25.5, 18.9, 34, 28, 1))
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=4)
+    [pocket] = entities(b, "F2.2")
+    assert sorted(len(e) for e in entities(b, "THR")) == [8, 8]
+    inside = outline(b, pocket).intersection(box(25.5, 18.9, 34, 28))
+    assert inside.area > 3 and max(radii(pocket)) == 1.0               # thò hẳn vào cửa sổ, dao Ø2 quay đầu được
+    assert not [i for i in b.issues if "tự cắt" in i.message]
+
+
+def test_pocket_corner_lost_in_a_window_is_not_a_triangle(tmp_path):
+    """2 mép hốc lượn R2 ra gặp cửa sổ: kéo thẳng 2 mép tới góc vuông, không nối chéo theo hướng góc lượn."""
+    def draw(msp):
+        rect(msp, 0, 0, 50, 40, "PHOI 6")
+        bent(msp, "B3", [(4, 5, 2), (23.5, 5, 2), (23.5, 20, 2), (30, 20, 1), (30, 30, 1), (20, 30, 1), (20, 25.5, 2),
+                         (4, 25.5, 2)])
+        bent(msp, "THR", square(4, 5, 24, 26, 2))
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=3)
+    [one] = entities(b, "B3")
+    assert len(one) == 8
+    assert outline(b, one).bounds == pytest.approx((20, 20, 30, 30), abs=0.02)

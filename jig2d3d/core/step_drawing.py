@@ -32,7 +32,7 @@ from .batch import safe_name, unique_names
 from .rules import fmt
 from .step import _bool, _fn, _occ
 from .step_loops import (FIT_TOL, Edge, Frame, Loop, _end, _heading, _mid, _reverse, _start, close_edges, close_loops,
-                         complete_loop, fit_loop, narrow_spots, simplify_loop, split_overlaps, TOOLS, _trace)
+                         complete_loop, fit_loop, narrow_spots, reach_out, simplify_loop, split_overlaps, TOOLS, _trace)
 from .step_part import THR_COLOR, _mesh, orient_shape, read_step_shape
 
 TEXT_H = 5.0
@@ -533,9 +533,21 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
         pockets[side, depth] = whole + [n for lp in kept for n in complete_loop(lp, deeper)]
     if not visible_only:
         # hốc mặt trước gặp hốc mặt sau thì tự thủng: chỗ đó không cần cắt thủng, vẽ dính vào nét THR thành gãy khúc
-        met = unary_union([a.intersection(b) for (s, d), a in milled.items() if s == "F"
-                           for (t, e), b in milled.items() if t == "B" and d + e > T - 0.005])
-        thr = close_loops(split_overlaps(thr, met), met)
+        def meeting(areas: dict):
+            return unary_union([a.intersection(b) for (s, d), a in areas.items() if s == "F"
+                                for (t, e), b in areas.items() if t == "B" and d + e > T - 0.005])
+
+        met, short = meeting(milled), []
+        holes = split_overlaps(thr, met, short)
+        if short:                               # hốc ăn thông sang lỗ bên cạnh: cho hốc thò vào lỗ rồi tách lại
+            longer = {key: reach_out(loops, thr, short) for key, loops in pockets.items()}
+            wider = {key: area.union(unary_union([n.polygon() for n, o in zip(longer[key], pockets[key]) if n is not o]))
+                     for key, area in milled.items()}
+            again, still = meeting(wider), []
+            parts = split_overlaps(thr, again, still)
+            if len(still) < len(short):
+                pockets, met, holes = longer, again, parts
+        thr = close_loops(holes, met)
     pts = np.vstack([lp.points() for lp in outline])
     chains = _chamfer_runs([c[:4] for c in chamfers],
                            lambda side, tip: unary_union(below(side, tip, equal=True) + [
