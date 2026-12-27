@@ -4,8 +4,11 @@ import math
 import ezdxf
 import numpy as np
 import pytest
+from shapely.geometry import Point, box
+from shapely.ops import unary_union
 
 from jig2d3d.core.model import JigModel
+from jig2d3d.core.solid import build_solid, mesh_volume
 from jig2d3d.core.step import build_step_shape, save_step, shape_volume
 from jig2d3d.core.step_drawing import fit_loop, simplify_loop, step_to_drawing
 from jig2d3d.core.step_loops import EDGE_OVER, _links
@@ -253,6 +256,7 @@ def test_pocket_open_at_the_plate_edge_runs_past_it(tmp_path):
     xs, ys = zip(*((p[0], p[1]) for p in band.get_points("xy")))
     assert (min(xs), max(xs)) == pytest.approx((-EDGE_OVER, 100 + EDGE_OVER))
     assert (min(ys), max(ys)) == pytest.approx((70, 80 + EDGE_OVER))
+    assert len(band) == 4                                              # góc ngoài phôi để vuông, không bo
 
 
 def test_chamfer_across_a_shallow_step_is_one_layer(tmp_path):
@@ -342,3 +346,103 @@ def test_spots_too_narrow_for_the_tools_are_reported(tmp_path):
     save_step(step, build_step_shape(JigModel(src)), "A")
     [part], _ = step_to_drawing([step], str(tmp_path / "ra.dxf"))
     assert part.tight == {"F2": [4, 0], "B1": [4, 4]}
+
+
+def blend(msp, shapes, r, layer):
+    """Hợp các hình, chỗ giáp nhau lượn tròn bán kính r (như file 3D của khách)."""
+    whole = unary_union(shapes).buffer(r, quad_segs=16).buffer(-r, quad_segs=16)
+    msp.add_lwpolyline(list(whole.exterior.coords)[:-1], close=True, dxfattribs={"layer": layer})
+
+
+def soft(x0, y0, x1, y1, r):
+    return box(x0 + r, y0 + r, x1 - r, y1 - r).buffer(r, quad_segs=16)
+
+
+def rounded_cut(msp, x0, y0, x1, y1, xa, xb, layer, r=2.0):
+    """Như rounded, thêm đỉnh ở chỗ rãnh cắt cạnh dưới (đoạn vát có điểm giữa rơi vào rãnh thì không được vát)."""
+    k = math.tan(math.pi / 8)
+    msp.add_lwpolyline([(x0 + r, y0, 0), (xa, y0, 0), (xb, y0, 0), (x1 - r, y0, k), (x1, y0 + r, 0), (x1, y1 - r, k),
+                        (x1 - r, y1, 0), (x0 + r, y1, k), (x0, y1 - r, 0), (x0, y0 + r, k)], format="xyb", close=True,
+                       dxfattribs={"layer": layer})
+
+
+def test_pocket_edge_goes_straight_across_a_blended_hole(tmp_path):
+    """Mép hốc lượn R0.5 ra gặp lỗ: vẽ thẳng qua lỗ, không gãy khúc theo góc lượn."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        blend(msp, [soft(20, 20, 80, 50, 2), Point(50, 18.8).buffer(1.35, 32)], 0.5, "B3")
+        msp.add_circle((50, 18.8), 1.35, dxfattribs={"layer": "THR"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=2)                              # chỉ để lại 2 mẩu góc lượn
+    [one] = entities(b, "B3")
+    assert len(one) == 8
+    assert min(p[1] for p in one.get_points("xy")) == pytest.approx(20, abs=0.02)
+
+
+def test_overlapping_through_holes_are_drawn_separately(tmp_path):
+    """2 lỗ thủng chồng góc lên nhau, chỗ giáp gãy khúc: mỗi lỗ là 1 nét trọn."""
+    def draw(msp):
+        rect(msp, 0, 0, 80, 60, "PHOI 5")
+        blend(msp, [soft(20, 20, 40, 40, 0.8), soft(39.5, 12, 48, 20.6, 0.8), box(39, 19.5, 40.5, 21)], 0.3, "THR")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=5)
+    holes = entities(b, "THR")
+    assert [len(h) for h in holes] == [8, 8]
+    xs = sorted((min(p[0] for p in h.get_points("xy")), max(p[0] for p in h.get_points("xy"))) for h in holes)
+    assert xs == [pytest.approx((20, 40), abs=0.03), pytest.approx((39.5, 48), abs=0.03)]
+
+
+def test_simple_joint_between_holes_stays_one_loop(tmp_path):
+    """2 lỗ nối nhau bằng góc lượn đơn (tay cầm + cửa sổ) vẫn là 1 nét như file 3D."""
+    def draw(msp):
+        rect(msp, 0, 0, 80, 60, "PHOI 5")
+        blend(msp, [soft(10, 10, 40, 30, 2), soft(30, 25, 40, 40, 1.5)], 1.0, "THR")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-4)
+    assert len(entities(b, "THR")) == 1
+
+
+def test_pocket_chamfer_follows_the_pocket_loop(tmp_path):
+    """Vát quanh hốc bị rãnh thủng cắt đứt: 1 nét kín trùng đúng nét hốc."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        rounded(msp, 20, 20, 60, 50, "B3")
+        rounded_cut(msp, 20, 20, 60, 50, 35, 45, "BOT VAT C0.5")
+        rounded(msp, 35, 10, 45, 30, "THR")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [pocket], [edge] = entities(b, "B3"), entities(b, "VAT C0.5 BOT")
+    corners = lambda e: {(round(p[0], 2), round(p[1], 2)) for p in e.get_points("xy")}  # noqa: E731
+    assert edge.closed and corners(pocket) <= corners(edge)
+
+
+def test_hole_chamfer_closes_while_a_partial_one_stays_open(tmp_path):
+    """Vát mép lỗ bị rãnh cắt đứt được nối kín; vát đúng 1 cạnh của lỗ khác vẫn để hở, không vát lan sang."""
+    def draw(msp):
+        rect(msp, 0, 0, 120, 80, "PHOI 8")
+        rounded(msp, 10, 30, 50, 60, "THR")
+        rounded(msp, 25, 10, 35, 40, "THR")
+        rounded_cut(msp, 10, 30, 50, 60, 25, 35, "VAT C0.5")
+        rounded(msp, 70, 30, 110, 60, "THR")
+        msp.add_line((75, 60), (105, 60), dxfattribs={"layer": "VAT C0.5"})
+    a, b, _, _ = round_trip(tmp_path, draw)
+    va, vb = (mesh_volume(*build_solid(m)[:2]) for m in (a, b))        # thể tích OpenCascade tính sai với khối này
+    assert vb == pytest.approx(va, abs=0.6)
+    assert not [i for i in b.issues if "tự cắt" in i.message]
+    assert sorted(e.closed for e in entities(b, "VAT C0.5")) == [False, True]
+
+
+def test_pocket_does_not_run_along_the_hole_when_a_flare_cannot_be_dropped(tmp_path):
+    """Hốc thắt eo có góc lõm nằm trong lỗ: vẽ góc đó ra, không men theo mép lỗ (2 nét trùng nhau làm STEP hở)."""
+    hole = soft(16, 24.2, 24.4, 36, 0.8)
+
+    def draw(msp):
+        rect(msp, 0, 0, 40, 50, "PHOI 6")
+        blend(msp, [soft(10, 10, 30, 24, 0.5), soft(11, 24.6, 29, 40, 0.5), box(14, 23, 24, 26)], 0.2, "F2")
+        msp.add_lwpolyline(list(hole.exterior.coords)[:-1], close=True, dxfattribs={"layer": "THR"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, abs=2)
+    [one] = entities(b, "F2")
+    x0, y0 = b.plate.bounds[:2]
+    on_hole = [p for p in one.get_points("xy") if hole.exterior.distance(Point(p[0] - x0, p[1] - y0)) < 0.03]
+    assert len(on_hole) <= 2

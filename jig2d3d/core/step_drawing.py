@@ -32,7 +32,7 @@ from .batch import safe_name, unique_names
 from .rules import fmt
 from .step import _bool, _fn, _occ
 from .step_loops import (FIT_TOL, Edge, Frame, Loop, _end, _heading, _mid, _reverse, _start, close_edges, close_loops,
-                         complete_loop, fit_loop, narrow_spots, simplify_loop, TOOLS, _trace)
+                         complete_loop, fit_loop, narrow_spots, simplify_loop, split_overlaps, TOOLS, _trace)
 from .step_part import _mesh, orient_shape, read_step_shape
 
 TEXT_H = 5.0
@@ -288,18 +288,19 @@ def _join(items: list) -> list[tuple[list, list, bool]]:
     return chains
 
 
-def _chamfer_runs(faces: list, void) -> dict[tuple, list]:
+def _chamfer_runs(faces: list, void, loops) -> dict[tuple, list]:
     """[(mặt, C, độ sâu mép, các đoạn)] của từng mặt vát -> {(mặt, C, độ sâu mép): [Edge]}.
 
     Mũi dao cùng độ sâu (mép + C) là cùng 1 lần chạy dao: 'vát C1' đi qua bậc 0.2 thành mặt C0.8 mép 0.2 trong file
-    3D, nối lại thì vẫn là 1 nét C1. void(mặt, độ sâu mũi): vùng trống dao chạy qua được."""
+    3D, nối lại thì vẫn là 1 nét C1. void(mặt, độ sâu mũi): vùng trống dao chạy qua được; loops(mặt, độ sâu mũi): các
+    nét hốc sâu hơn mũi dao."""
     runs: dict[tuple, list] = {}
     for side, c, offset, segs in faces:
         runs.setdefault((side, round(offset + c, 2)), []).extend((s, offset) for s in segs)
     out: dict[tuple, list] = {}
     for (side, tip), items in runs.items():
         edges = [Edge(segs, closed, round(tip - min(tags), 2), min(tags)) for segs, tags, closed in _join(items)]
-        for e in close_edges(edges, void(side, tip)):
+        for e in close_edges(edges, void(side, tip), loops(side, tip)):
             out.setdefault((side, e.c, e.offset), []).append(e)
     return out
 
@@ -506,6 +507,7 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
         least = depth - 0.005 if equal else depth + 0.005
         return through + [g for (s, d), gs in cut.items() if s == side and d > least for g in gs]
 
+    milled: dict[tuple, object] = {}        # vùng phay của từng (mặt, độ sâu) theo nét đã vẽ lại
     tight: dict = {}
     if through and not visible_only:
         tight["THR"] = [len(narrow_spots(unary_union(through), r)) for r in TOOLS]
@@ -525,10 +527,21 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
             tight[f"{side}{fmt(depth)}"] = [sum(g.difference(deeper).area > 0.02 for g in narrow_spots(here, r))
                                             for r in TOOLS]
         kept = rings.get((side, depth), [])
-        pockets[side, depth] = close_loops(loops, deeper, islands.get((side, depth), ()), frame) \
-            + [n for lp in kept for n in complete_loop(lp, deeper)]
+        whole = close_loops(loops, deeper, islands.get((side, depth), ()), frame)
+        milled[side, depth] = unary_union([lp.polygon() for lp in whole]).difference(
+            unary_union(islands.get((side, depth), [])))
+        pockets[side, depth] = whole + [n for lp in kept for n in complete_loop(lp, deeper)]
+    if not visible_only:
+        # hốc mặt trước gặp hốc mặt sau thì tự thủng: chỗ đó không cần cắt thủng, vẽ dính vào nét THR thành gãy khúc
+        met = unary_union([a.intersection(b) for (s, d), a in milled.items() if s == "F"
+                           for (t, e), b in milled.items() if t == "B" and d + e > T - 0.005])
+        thr = close_loops(split_overlaps(thr, met), met)
     pts = np.vstack([lp.points() for lp in outline])
-    chains = _chamfer_runs([c[:4] for c in chamfers], lambda side, tip: unary_union(below(side, tip, equal=True)))
+    chains = _chamfer_runs([c[:4] for c in chamfers],
+                           lambda side, tip: unary_union(below(side, tip, equal=True) + [
+                               strip for s, _, offset, _, strip in chamfers if s == side and offset > tip - 0.005]),
+                           lambda side, tip: [lp for (s, d), lps in pockets.items() if s == side and d > tip - 0.005
+                                              for lp in lps])
     return PartDrawing(name, T, outline, thr, pockets, chains, skipped,
                        (*pts.min(axis=0), *pts.max(axis=0)), engraved, {k: v for k, v in tight.items() if any(v)})
 
@@ -542,13 +555,16 @@ def _add_path(msp, segs, closed, layer, dx, dy):
         _, c, r = segs[0]
         msp.add_circle((R(c[0] + dx), R(c[1] + dy)), R(r), dxfattribs=attr)
         return
+    if closed:      # bắt đầu ở đầu 1 cung: bắt đầu ngay sau cung thì sai số làm tròn khiến nét bị coi là tự cắt
+        k = next((k for k in range(len(segs)) if segs[k][0] == "A" and segs[k - 1][0] == "L"), 0)
+        segs = segs[k:] + segs[:k]
     pts = []
     for s in segs:
         if s[0] == "L":
             pts.append((s[1][0] + dx, s[1][1] + dy, 0.0))
             continue
         _, c, r, a0, sweep = s
-        n = max(1, math.ceil(abs(sweep) / (math.pi / 2) - 1e-6))     # mỗi đoạn tối đa 90°
+        n = max(1, math.ceil(abs(sweep) / (math.pi / 2) - 0.12))     # mỗi đoạn 90°, góc bo hơi quá vẫn để 1 cung
         for k in range(n):
             a = a0 + sweep * k / n
             pts.append((c[0] + r * math.cos(a) + dx, c[1] + r * math.sin(a) + dy,

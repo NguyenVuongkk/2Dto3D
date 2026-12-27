@@ -148,8 +148,13 @@ khác độ sâu hoặc khác mặt thì luôn để layer riêng. Tên linh ki�
 **Nét dao chạy được**: hốc bị lỗ thủng, hốc sâu hơn, mặt vát cắt thành nhiều mảnh được vẽ lại thành **1 nét trọn** (trọn hình
 tròn, trọn góc bo); nét vát bị lỗ cắt đứt được nối liền 1 vòng khi không vát nhầm cạnh khác. Hốc hở ở mép phôi được kéo
 **vượt ra ngoài phôi 2 mm** để dao ăn hết mép. Phần vẽ thêm chỉ nằm ở chỗ đằng nào cũng bị cắt nên khối sau gia công không
-đổi. Góc vẽ thêm của hốc lấy bán kính bo của chính hốc đó, tối thiểu R1 và rộng từ 2 mm cho **dao Ø2**; không đủ chỗ mới xuống
-**Ø1.5** (R0.75), hết cách mới để nhọn.
+đổi. Góc vẽ thêm lấy bán kính bo của chính hốc đó cho đều; hốc không có góc bo nào dùng được thì R1 cho **dao Ø2**, không đủ chỗ
+mới xuống **Ø1.5** (R0.75), hết cách mới để nhọn.
+
+Ở chỗ hốc giao với lỗ, file 3D thường lượn góc R0.5–R1.5: bản vẽ **đi thẳng qua lỗ**, bỏ góc lượn đó (để lại mỗi chỗ dưới 0.6 mm²
+vật liệu). Nét vát quanh hốc đi trùng đúng nét hốc. **Hai lỗ thủng chồng góc lên nhau** (chỗ giáp gãy khúc) vẽ thành 2 nét riêng; nối
+nhau bằng góc lượn đơn như tay cầm + cửa sổ thì vẫn là 1 nét. Chỗ hốc mặt trước gặp hốc mặt sau tự thủng không vẽ vào `THR`; mở lại
+phần mềm sẽ nhắc "Thủng xuyên do mặt trước… + mặt sau…".
 
 Sau khi xuất, phần mềm báo mỗi layer có bao nhiêu góc / khe **có sẵn trong file 3D** mà dao Ø2 và Ø1.5 không vào hết (không tự sửa).
 

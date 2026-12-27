@@ -22,6 +22,10 @@ SAG = 0.005                 # cung đổi thành đa giác lệch tối đa bấ
 EDGE_OVER = 2.0             # nét hốc hở ở mép phôi vẽ vượt ra ngoài phôi bấy nhiêu để dao ăn hết mép (mm)
 SLACK = 0.03                # nới vùng cho phép bấy nhiêu khi kiểm nét nối (mm)
 TOOLS = (1.0, 0.75)         # nét vẽ thêm phải cho dao đi vào được: ưu tiên dao phi 2, không được mới tới phi 1.5
+FLARE_R = 1.5               # góc lượn chuyển tiếp ở chỗ hốc giao với lỗ: bán kính tối đa (mm) …
+FLARE_LEN = 3.0             # … cách chỗ giao tối đa (mm) …
+FLARE_AREA = 0.6            # … và phần vật liệu để lại khi vẽ thẳng qua, mỗi chỗ (mm²)
+JOG = 0.8                   # 2 góc lượn cách nhau dưới mức này là chỗ 2 lỗ chồng lên nhau (mm)
 MIN_CHAIN = 0.15            # cạnh thật ngắn hơn thế là vụn do phép khối, không dùng để dựng nét (mm)
 
 
@@ -334,6 +338,33 @@ def _on_ray(p, u, q) -> float | None:
     return s if s > -FIT_TOL and abs(w[0] * u[1] - w[1] * u[0]) < FIT_TOL else None
 
 
+def _sizes(r: float) -> list[float]:
+    """Các bán kính bo để thử, từ góc bo của chính hốc xuống dao nhỏ nhất."""
+    return sorted({t for t in (r, *TOOLS, *(k / 2 for k in range(2, int(2 * r) + 1))) if t <= r}, reverse=True)
+
+
+def _trim(chain: list) -> tuple[list, list, list]:
+    """Bỏ góc lượn chuyển tiếp ở 2 đầu chuỗi cạnh thật (chỗ mép hốc lượn ra để gặp lỗ).
+
+    Trả về (chuỗi còn lại, phần bỏ ở đầu, phần bỏ ở cuối). Góc lượn này là góc lồi của vật liệu (cung quay phải khi
+    hốc nằm bên trái nét); góc bo của chính hốc quay trái nên không bị đụng tới."""
+    def flare(segs) -> int:                     # số đoạn phải bỏ tính từ đầu danh sách
+        far, count = 0.0, 0
+        for k, q in enumerate(segs[:-1]):
+            if far > FLARE_LEN:
+                break
+            if q[0] == "A" and q[4] < 0 and q[2] <= FLARE_R:
+                count = k + 1
+            far += _length(q)
+        return count
+
+    head = flare(chain)
+    rest = chain[head:]
+    tail = flare(rest[::-1])
+    cut = len(rest) - tail
+    return rest[:cut], chain[:head], rest[cut:]
+
+
 def _links(a, b, r: float):
     """Các cách nối cuối đoạn a với đầu đoạn b: [(giá, các đoạn nối)], giá thấp = giống nét người vẽ hơn."""
     p, q, u, v = _end(a), _start(b), _heading(a, True), _heading(b, False)
@@ -373,15 +404,15 @@ def _links(a, b, r: float):
         ahead = (q[0] - x[0]) * v[0] + (q[1] - x[1]) * v[1]
         if s > -FIT_TOL and ahead > -FIT_TOL:
             cost = 1.0 + (s + ahead) / 50 + (2.0 if "A" in (a[0], b[0]) else 0.0)
-            for k, size in enumerate(sorted({r, *TOOLS}, reverse=True) if cross > 0 else ()):
+            for k, size in enumerate(_sizes(r) if cross > 0 else ()):
                 rounded = _corner(p, x, q, size)    # góc của hốc: dao tròn nên phải bo
                 if rounded:
-                    yield cost + (0.0 if size == r else 0.05 * (k + 1)), rounded
-            yield cost + 0.4, _corner(p, x, q, 0.0)
+                    yield cost + 0.02 * k, rounded
+            yield cost + (0.4 if cross > 0 else 1.4), _corner(p, x, q, 0.0)      # góc lõm: hay là 2 hốc khác nhau
     high = u[0] * (q[1] - p[1]) - u[1] * (q[0] - p[0])
     if dot < -0.99999 and high > 2 * TOOLS[-1] - FIT_TOL:                     # 2 cạnh song song: quay đầu ở chỗ trống
         ahead = max(0.0, (q[0] - p[0]) * u[0] + (q[1] - p[1]) * u[1])
-        for k, size in enumerate(sorted({min(r, high / 2), *(min(t, high / 2) for t in TOOLS)}, reverse=True)):
+        for k, size in enumerate(sorted({min(t, high / 2) for t in _sizes(r)}, reverse=True)):
             far = ahead + size
             a1 = (p[0] + far * u[0], p[1] + far * u[1])
             b1 = (a1[0] - u[1] * high, a1[1] + u[0] * high)
@@ -503,13 +534,15 @@ def _pieces(segs, cut) -> list[tuple[list, list]]:
     return merged
 
 
-def _solve(chains: list, tails: list, free, r: float, frame: Frame | None, owner: list | None = None) -> list[list]:
-    """Nối các chuỗi cạnh thật thành nét kín, đường nối chỉ đi trong vùng `free`.
+def _solve(chains: list, tails: list, room, r: float, frame: Frame | None, owner: list | None = None,
+           most: float = math.inf) -> tuple[list[list], list[int]]:
+    """Nối các chuỗi cạnh thật thành nét kín, đường nối chỉ đi trong vùng `room`.
 
-    owner: mảnh hốc của từng chuỗi – có thì chỉ nối trong cùng 1 mảnh."""
+    Trả về (các nét, số thứ tự những chuỗi phải đi tiếp bằng đường cũ men theo chỗ bị cắt – `tails`).
+
+    owner: mảnh hốc của từng chuỗi – có thì chỉ nối trong cùng 1 mảnh. most: góc vẽ thêm bo tối đa bấy nhiêu."""
     n = len(chains)
     cost, how = np.full((n, n), 1e4), {}
-    room = free.buffer(SLACK)
     shapely.prepare(room)
     ring = None if frame is None else frame.ring.buffer(SLACK)
     for i in range(n):
@@ -518,7 +551,7 @@ def _solve(chains: list, tails: list, free, r: float, frame: Frame | None, owner
             if owner and owner[i] != owner[j]:
                 continue
             b = chains[j][0]
-            options = list(_links(a, b, r))
+            options = list(_links(a, b, min(most, _fillet([chains[i], chains[j]] if i != j else [chains[i]], r))))
             if ring is not None and shapely.dwithin(ring, Point(_end(a)), FIT_TOL) \
                     and shapely.dwithin(ring, Point(_start(b)), FIT_TOL):
                 options.append((3.0, frame.link(a, b)))
@@ -528,12 +561,14 @@ def _solve(chains: list, tails: list, free, r: float, frame: Frame | None, owner
                 if not segs or room.covers(LineString(_trace(segs))):
                     cost[i, j], how[i, j] = c, segs
                     break
+    along = set()
     for i, (tail, j) in enumerate(tails):       # đường cũ men theo chỗ bị cắt: luôn dùng được, nhưng xấu
         if j is not None and cost[i, j] > 12:
             cost[i, j], how[i, j] = 12, tail
+            along.add((i, j))
     nxt = _assign(cost)
     if any((i, j) not in how for i, j in enumerate(nxt)):
-        return []
+        return [], []
     left, out = set(range(n)), []
     while left:
         i = start = min(left)
@@ -545,14 +580,15 @@ def _solve(chains: list, tails: list, free, r: float, frame: Frame | None, owner
             if i == start:
                 break
         out.append(segs)
-    return out
+    return out, [i for i, j in enumerate(nxt) if (i, j) in along]
 
 
-def _fillet(chains) -> float:
-    """Bán kính góc bo hay gặp nhất của các hốc, tối thiểu bằng dao ưu tiên."""
+def _fillet(chains, default: float = TOOLS[0]) -> float:
+    """Bán kính góc bo hay gặp nhất của các hốc. Nhỏ tới mức dao phi 1.5 cũng không vào thì không theo."""
     found = Counter(round(s[2], 2) for ch in chains for s in ch
                     if s[0] == "A" and math.radians(20) < s[4] < math.radians(120))
-    return max(TOOLS[0], found.most_common(1)[0][0]) if found else TOOLS[0]
+    r = found.most_common(1)[0][0] if found else 0.0
+    return r if r >= TOOLS[-1] else default
 
 
 def narrow_spots(region, r: float) -> list[Polygon]:
@@ -561,17 +597,59 @@ def narrow_spots(region, r: float) -> list[Polygon]:
     return [g for g in shapely.get_parts(region.difference(reach)) if g.area > 0.02]
 
 
+def _even_corners(segs: list, old, room, plate=None) -> list:
+    """Bo lại các góc vẽ thêm cho đều với góc bo của chính hốc.
+
+    Lúc nối chỉ bo được trong khoảng từ đầu cạnh thật tới góc nên góc có khi nhỏ hơn hoặc còn nhọn; ở đây cho cung lẹm
+    vào cạnh thật một chút. Phần vật liệu để lại tính ngoài `room` (chỗ đằng nào cũng bị cắt): góc đã bo thì không
+    đáng kể, góc nhọn thì tối đa bằng 1 góc bo R1 vì để nhọn dao không vào được. Góc nhọn có sẵn (nằm trên biên `old`)
+    giữ nguyên, góc nằm ngoài phôi (`plate`) cũng vậy: dao không cắt gì ở đó."""
+    r, rim = _fillet([segs]), old.boundary
+    k = 0
+    while k < len(segs) and len(segs) > 3:
+        n = len(segs)
+        a, b, c = segs[k - 1], segs[k], segs[(k + 1) % n]
+        k += 1
+        if a[0] != "L":
+            continue
+        if b[0] == "A" and c[0] == "L" and 0 < b[4] < math.radians(170) and b[2] < r - 0.01:
+            x, now, limit, last = _line_cross(a, c), b[2], 0.05, c
+        elif b[0] == "L":
+            u, v = _heading(a, True), _heading(b, False)
+            x, now, limit, last = b[1], 0.0, 0.25, b
+            if u[0] * v[1] - u[1] * v[0] < 0.3 or Point(x).distance(rim) < 0.05 \
+                    or plate is not None and not plate.covers(Point(x)):
+                continue
+        else:
+            continue
+        for size in (t for t in _sizes(r) if x is not None and t > now + 0.01):
+            new = _corner(a[1], x, last[2], size)
+            if len(new) != 3:
+                continue
+            gone = make_valid(Polygon([*_trace([new[1]]), *(_trace([b])[::-1] if now else [x])]))
+            if gone.difference(room).area < limit:
+                i, j = (k - 2) % n, (k if now else k - 1) % n
+                drop = {i, (k - 1) % n, j}
+                rest = [segs[(j + 1 + m) % n] for m in range(n - len(drop))]
+                segs, k = [*new, *rest], 0      # góc vừa bo không còn nhọn, cũng không nới tiếp được nữa
+                break
+    return segs
+
+
 def _close_group(loops: list[Loop], cuts: list, free, frame: Frame | None) -> list[Loop] | None:
     """Dựng lại nét cho 1 nhóm mảnh hốc nằm quanh cùng 1 chỗ bị cắt; None nếu không dựng được."""
     old = unary_union([lp.polygon() for lp in loops])
     room = free.buffer(SLACK)
     allowed = unary_union([old, room])
 
-    def good(new: list[Loop]) -> bool:
+    def good(new: list[Loop], spots: int) -> bool:
+        """spots: số góc lượn đã bỏ – mỗi chỗ được để lại 1 mẩu vật liệu nhỏ."""
         if not new or not all(lp.valid() for lp in new):
             return False
         got = unary_union([lp.polygon() for lp in new])
-        return got.difference(allowed).area < 0.05 and old.difference(got.buffer(0.01)).area < 0.05
+        lost = [g.area for g in shapely.get_parts(old.difference(got.buffer(0.01)).difference(room)) if g.area > 1e-4]
+        return got.difference(allowed).area < 0.05 and max(lost, default=0.0) < (FLARE_AREA if spots else 0.05) \
+            and sum(lost) < 0.05 + FLARE_AREA * spots
 
     chains, tails, counts = [], [], []
     for lp, cut in zip(loops, cuts):
@@ -584,40 +662,71 @@ def _close_group(loops: list[Loop], cuts: list, free, frame: Frame | None) -> li
             tails.append((tail, first + (k + 1) % len(found)))
     r = _fillet(chains)
     owner = [k for k, cut in enumerate(counts) for _ in range(cut)]
+    trimmed = [_trim(ch) for ch in chains]
 
     circles: list = []                          # phần còn lại của 1 đường tròn -> vẽ đủ đường tròn
     for ch in chains:
         if len(ch) == 1 and ch[0][0] == "A" and not any(_same_circle(ch[0], c) for c in circles) \
                 and Point(ch[0][1]).buffer(ch[0][2], 64).difference(allowed).area < 0.05:
             circles.append(ch[0])
+
+    def link(keep: list, mine, trim: bool) -> tuple[list, int, bool]:
+        """Nối các chuỗi `keep`: (các nét, số góc lượn đã bỏ, còn đoạn men theo chỗ cắt không).
+
+        trim: bỏ góc lượn ở mọi đầu chuỗi; đầu nào bỏ xong mà không nối được thì trả góc lượn lại cho đầu đó."""
+        back = {i: k for k, i in enumerate(keep)}
+        cut = {(i, end) for i in keep for end in (0, 1) if trim and trimmed[i][1 + end]}
+        while True:
+            part, t = [], []
+            for i in keep:
+                body, head, tail = trimmed[i]
+                part.append(([] if (i, 0) in cut else head) + body + ([] if (i, 1) in cut else tail))
+                seg, j = tails[i]
+                # chuỗi đứng sau trong nét cũ có thể đã thành đường tròn: khi đó không còn đường cũ để đi
+                t.append(((tail if (i, 1) in cut else []) + seg + (trimmed[j][1] if (j, 0) in cut else []), back.get(j)))
+            # đã bỏ góc lượn thì đường nối đi qua cả chỗ góc lượn đó
+            found, along = _solve(part, t, allowed if cut else room, r, frame, mine and [mine[i] for i in keep])
+            undo = {(keep[k], 1) for k in along} | {(tails[keep[k]][1], 0) for k in along}
+            if not cut & undo:
+                return found, len(cut), bool(along)
+            cut -= undo
+
     def tries():
-        for rounds, mine in [(c, m) for m in ((None, owner) if len(loops) > 1 else (None,))
-                             for c in ((circles, []) if circles else ([],))]:
+        some = any(t[1] or t[2] for t in trimmed)
+        for rounds, mine, trim in [(c, m, t) for m in ((None, owner) if len(loops) > 1 else (None,))
+                                   for t in ((True, False) if some else (False,))
+                                   for c in ((circles, []) if circles else ([],))]:
             keep = [i for i, ch in enumerate(chains)
                     if not (len(ch) == 1 and any(ch[0][0] == "A" and _same_circle(ch[0], c) for c in rounds))]
-            new = []
-            if keep:
-                back = {i: k for k, i in enumerate(keep)}
-                # chuỗi đứng sau trong nét cũ có thể đã thành đường tròn: khi đó không còn đường cũ để đi
-                t = [(tails[i][0], back.get(tails[i][1])) for i in keep]
-                found = _solve([chains[i] for i in keep], t, free, r, frame, mine and [mine[i] for i in keep])
-                if not found:
-                    continue
-                new = [Loop(simplify_loop(segs)) for segs in found]
-            new += [Loop([("C", c[1], c[2])]) for c in rounds]
-            if good(new):
-                yield new
+            found, spots, along = link(keep, mine, trim) if keep else ([], 0, False)
+            if keep and not found:
+                continue
+            new = [Loop(simplify_loop(segs)) for segs in found]
+            circ = [Loop([("C", c[1], c[2])]) for c in rounds]
+            plate = None if frame is None else frame.plate
+            even = [Loop(_even_corners(lp.segs, old, room, plate)) if lp.segs[0][0] != "C" else lp for lp in new]
+            for made in (even + circ, new + circ):
+                if good(made, spots):
+                    yield made, along
+                    break
 
     def fits(new, tool) -> bool:                # dao có lọt hết các chỗ vẽ thêm không
         added = unary_union([lp.polygon() for lp in new]).difference(old.buffer(SLACK))
         return not any(g.intersection(added).area > 0.05 for lp in new for g in narrow_spots(lp.polygon(), tool))
 
-    seen = []
-    for new in tries():
-        if fits(new, TOOLS[0]):
+    seen: tuple = ([], [])                      # cách nối trọn vẹn / còn đoạn men theo chỗ cắt
+    for new, along in tries():
+        if not along and fits(new, TOOLS[0]):
             return new
-        seen.append(new)
-    return next((new for tool in TOOLS[1:] for new in seen if fits(new, tool)), seen[0] if seen else None)
+        seen[along].append(new)
+    for group in seen:
+        for tool in TOOLS:
+            for new in group:
+                if fits(new, tool):
+                    return new
+        if group:
+            return group[0]
+    return None
 
 
 def close_loops(loops: list[Loop], deeper, islands=(), frame: Frame | None = None) -> list[Loop]:
@@ -683,6 +792,47 @@ def close_loops(loops: list[Loop], deeper, islands=(), frame: Frame | None = Non
     return out
 
 
+def split_overlaps(loops: list[Loop], met) -> list[Loop]:
+    """Lỗ thủng gồm 2 lỗ chồng lên nhau -> vẽ thành 2 nét trọn thay vì 1 nét gãy khúc.
+
+    Chỗ 2 lỗ giáp nhau lộ ra bằng các góc lượn lồi dính liền nhau (cách dưới JOG); 1 góc lượn đơn giữa 2 cạnh dài là
+    chỗ nối bình thường, giữ nguyên. Góc vẽ thêm bo không quá R1: bo to hơn thì để lại mẩu vật liệu mỏng giữa 2 lỗ.
+    met: chỗ hốc 2 mặt gặp nhau, đã tự thủng nên không cần cắt."""
+    out = []
+    for lp in loops:
+        segs = _ccw(Loop(lp.segs)) if lp.segs[0][0] != "C" else lp.segs
+        bend = [q[0] == "A" and q[4] < 0 and q[2] <= FLARE_R for q in segs]
+        if sum(bend) < 2 or all(bend):
+            out.append(lp)
+            continue
+        k = next(i for i in range(len(segs)) if not bend[i] and _length(segs[i]) > JOG)
+        segs, bend = segs[k:] + segs[:k], bend[k:] + bend[:k]
+        marks = [i for i, x in enumerate(bend) if x]
+        jogs = [(i, j) for i, j in zip(marks, marks[1:]) if sum(map(_length, segs[i + 1:j])) < JOG]
+        runs: list = []                         # các cụm góc lượn dính liền: (đoạn đầu, đoạn cuối)
+        for i, j in jogs:
+            if runs and runs[-1][1] == i:
+                runs[-1] = (runs[-1][0], j)
+            else:
+                runs.append((i, j))
+        chains, tails = [], []
+        for n, (i, j) in enumerate(runs):
+            stop = runs[n + 1][0] if n + 1 < len(runs) else len(segs) + runs[0][0]
+            chains.append([segs[m % len(segs)] for m in range(j + 1, stop)])
+            i2, j2 = runs[(n + 1) % len(runs)]
+            tails.append((segs[i2:j2 + 1], (n + 1) % len(runs)))
+        old = lp.polygon()
+        room = met.buffer(SLACK)
+        allowed = unary_union([old.buffer(SLACK), room])
+        new = [Loop(_even_corners(simplify_loop(c), old, room)) for c in
+               _solve(chains, tails, allowed, TOOLS[0], None, most=TOOLS[0])[0]] if chains and all(chains) else []
+        got = unary_union([n.polygon() for n in new]) if new and all(n.valid() for n in new) else Polygon()
+        lost = [g.area for g in shapely.get_parts(old.difference(got.buffer(0.01)).difference(room)) if g.area > 1e-4]
+        good = got.difference(allowed).area < 0.05 and max(lost, default=0.0) < FLARE_AREA
+        out += new if new and good else [lp]
+    return out
+
+
 @dataclass
 class Edge:
     """1 đường vát: các đoạn (cạnh phía thành đứng), kín hay hở, cỡ C, độ sâu mép.
@@ -695,56 +845,99 @@ class Edge:
     whole: bool = True
 
 
-def close_edges(edges: list[Edge], void) -> list[Edge]:
+def _split(segs: list, points) -> list:
+    """Chèn đỉnh vào các đoạn thẳng của nét tại những điểm nằm trên nó."""
+    out = []
+    for q in segs:
+        if q[0] == "L":
+            u, size = _heading(q, True), _length(q)
+            at = sorted(t for t in (_on_ray(q[1], u, p) for p in points) if t is not None and 0.05 < t < size - 0.05)
+            marks = [q[1], *((q[1][0] + t * u[0], q[1][1] + t * u[1]) for t in at), q[2]]
+            out += [("L", i, j) for i, j in zip(marks, marks[1:]) if math.dist(i, j) > 0.01]
+        else:
+            out.append(q)
+    return out
+
+
+def close_edges(edges: list[Edge], void, loops: list[Loop] = ()) -> list[Edge]:
     """Nét vát bị lỗ / hốc cắt đứt -> vẽ liền 1 vòng (dao chạy qua khoảng trống `void`).
 
-    Đoạn vẽ thêm phải nằm trong khoảng trống và cách mọi mép hơn tầm nhận mép vẽ lệch của layer VAT, nếu không phần
-    mềm sẽ vát nhầm cạnh ở gần đó. Không nối được thì để hở như cũ."""
+    loops: các nét hốc cùng mặt – vát mép hốc thì đi đúng theo nét hốc đó. Đoạn vẽ thêm phải nằm trong khoảng trống và
+    hầu như không chạm vật liệu trong tầm vát, nếu không sẽ vát nhầm cạnh ở gần. Không nối được thì để hở như cũ."""
     loose = [e for e in edges if not e.closed]
     if not loose or void.is_empty:
         return list(edges)
+    out = [e for e in edges if e.closed]
     room = void.buffer(SLACK)
     shapely.prepare(room)
-    rim = void.boundary
-    shapely.prepare(rim)
-    n = len(loose)
-    cost, how = np.full((n, n), 1e4), {}
-    r = _fillet([e.segs for e in loose])
+    paths = [LineString(_trace(e.segs)) for e in loose]
 
-    def clear(segs, reach) -> bool:             # nhìn vuông góc sang 2 bên như model.near_edge
-        pts, look = _trace(segs), []
-        for a, b in zip(pts, pts[1:]):
-            d = math.dist(a, b)
-            if d > 1e-6:
-                m, k = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), (reach + FIT_TOL) / d
-                nx, ny = (a[1] - b[1]) * k, (b[0] - a[0]) * k
-                look.append([(m[0] - nx, m[1] - ny), (m[0] + nx, m[1] + ny)])
-        return not look or not shapely.intersects(rim, shapely.linestrings(look)).any()
+    def clear(segs, c: float, ends) -> bool:
+        """Dao vát cỡ c chạy theo `segs` có cắt thêm vào vật liệu không (không kể chỗ sát đầu nét vát thật)."""
+        near = LineString(_trace(segs)).buffer(c, quad_segs=4).difference(room)
+        return max((g.area for g in shapely.get_parts(near.difference(ends))), default=0.0) < FLARE_AREA
 
-    for i, a in enumerate(loose):
-        for j, b in enumerate(loose):
-            reach = min(1.0, a.c, b.c)
-            for c, segs in sorted(_links(a.segs[-1], b.segs[0], r), key=lambda o: o[0]):
-                if c >= 5.0 or c >= cost[i, j]:
-                    break
-                if not segs or (room.covers(LineString(_trace(segs))) and clear(segs, reach)):
-                    cost[i, j], how[i, j] = c, segs
-                    break
-    nxt = _assign(cost)
-    left, out = set(range(n)), [e for e in edges if e.closed]
-    while left:
-        ring, i = [], min(left)
-        while i in left:
-            left.discard(i)
-            ring.append(i)
-            i = nxt[i]
-        parts = [loose[k] for k in ring]
-        if all((k, nxt[k]) in how for k in ring):
-            segs = [s for k in ring for s in loose[k].segs + how[k, nxt[k]]]
-            if Loop(segs).valid():
-                offset = min(e.offset for e in parts)
-                tip = max(e.offset + e.c for e in parts)
-                out.append(Edge(segs, True, round(tip - offset, 2), offset, whole=False))
-                continue
-        out += parts
-    return out
+    def merged(parts, segs) -> Edge:
+        offset, tip = min(e.offset for e in parts), max(e.offset + e.c for e in parts)
+        return Edge(segs, True, round(tip - offset, 2), offset, whole=False)
+
+    left = set(range(len(loose)))
+    for lp in loops:
+        ring = lp.polygon().boundary
+        band = ring.buffer(0.3)
+        # nét vát đi theo nét hốc đã vẽ lại: 2 đầu có thể lượn ra gặp lỗ, góc bo có thể đã nới (_even_corners)
+        mine = [i for i in sorted(left) if (short := _trim(loose[i].segs)[0])
+                and band.covers(LineString(_trace(short)))]
+        if not mine or sum(paths[i].length for i in mine) < 0.4 * ring.length:
+            continue
+        real = unary_union([paths[i] for i in mine])
+        rest = ring.difference(real.buffer(2 * SLACK))
+        c = max(loose[i].c for i in mine)
+        if not room.covers(rest) or rest.buffer(c, quad_segs=4).difference(room).difference(real.buffer(c + 0.1)).area \
+                >= FLARE_AREA * max(1, len(shapely.get_parts(rest))):
+            continue
+        marks = [f(_trim(loose[i].segs)[0][k]) for i in mine for f, k in ((_start, 0), (_end, -1))]
+        out.append(merged([loose[i] for i in mine], _split(lp.segs, marks)))
+        left.difference_update(mine)
+    loose = [loose[i] for i in sorted(left)]
+    if not loose:
+        return out
+
+    def solve(chains) -> list:
+        """[([số thứ tự nét], các đoạn của vòng kín)] nối được."""
+        n = len(chains)
+        cost, how = np.full((n, n), 1e4), {}
+        r = _fillet(chains)
+        for i, a in enumerate(chains):
+            for j, b in enumerate(chains):
+                c = max(loose[i].c, loose[j].c)
+                ends = unary_union([Point(_end(a[-1])).buffer(c + 0.5), Point(_start(b[0])).buffer(c + 0.5)])
+                for price, segs in sorted(_links(a[-1], b[0], r), key=lambda o: o[0]):
+                    if price >= 5.0 or price >= cost[i, j]:
+                        break
+                    if not segs or (room.covers(LineString(_trace(segs))) and clear(segs, c, ends)):
+                        cost[i, j], how[i, j] = price, segs
+                        break
+        nxt = _assign(cost)
+        todo, found = set(range(n)), []
+        while todo:
+            ring, i = [], min(todo)
+            while i in todo:
+                todo.discard(i)
+                ring.append(i)
+                i = nxt[i]
+            if all((k, nxt[k]) in how for k in ring):
+                segs = [q for k in ring for q in chains[k] + how[k, nxt[k]]]
+                if Loop(segs).valid():
+                    found.append((ring, segs))
+        return found
+
+    # bỏ góc lượn ở 2 đầu cho gọn trước, không được thì nối nguyên nét
+    for trim in (True, False):
+        found = solve([trim and _trim(e.segs)[0] or e.segs for e in loose])
+        out += [merged([loose[k] for k in ring], segs) for ring, segs in found]
+        used = {k for ring, _ in found for k in ring}
+        loose = [e for k, e in enumerate(loose) if k not in used]
+        if not loose:
+            break
+    return out + loose
