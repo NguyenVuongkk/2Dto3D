@@ -8,6 +8,7 @@ import pytest
 from jig2d3d.core.model import JigModel
 from jig2d3d.core.step import build_step_shape, save_step, shape_volume
 from jig2d3d.core.step_drawing import fit_loop, simplify_loop, step_to_drawing
+from jig2d3d.core.step_loops import EDGE_OVER, _links
 
 
 def rect(msp, x0, y0, x1, y1, layer):
@@ -183,8 +184,8 @@ def test_shallow_rectangle_corner_is_restored(tmp_path):
     _, b, va, vb = round_trip(tmp_path, draw)
     assert vb == pytest.approx(va, rel=1e-5)
     [r] = entities(b, "F2")
-    pts = r.get_points("xyb")
-    assert len(pts) == 4 and all(abs(p[2]) < 1e-9 for p in pts)
+    bulges = [p[2] for p in r.get_points("xyb") if abs(p[2]) > 1e-9]
+    assert len(r) == 5 and bulges == pytest.approx([math.tan(math.pi / 8)])     # góc vẽ thêm bo R1 cho dao phi 2
 
 
 def test_fitted_arc_must_not_cross_its_neighbour():
@@ -204,3 +205,140 @@ def test_long_straight_edge_is_not_bent_into_the_corner_arc():
     loop = fit_loop([("L", p, q) for p, q in zip(pts, pts[1:] + pts[:1])])
     assert loop.points()[:, 1].min() == pytest.approx(0, abs=0.01)
     assert any(s[0] == "A" and s[2] == pytest.approx(2, abs=0.02) for s in loop.segs)
+
+
+def used(model):
+    return {n for n, info in model.layers.items() if info.count}
+
+
+def rounded(msp, x0, y0, x1, y1, layer, r=2.0):
+    k = math.tan(math.pi / 8)
+    msp.add_lwpolyline([(x0 + r, y0, 0), (x1 - r, y0, k), (x1, y0 + r, 0), (x1, y1 - r, k), (x1 - r, y1, 0),
+                        (x0 + r, y1, k), (x0, y1 - r, 0), (x0, y0 + r, k)], format="xyb", close=True,
+                       dxfattribs={"layer": layer})
+
+
+def test_pocket_split_by_a_slot_is_drawn_as_one_loop(tmp_path):
+    """Hốc bị rãnh thủng cắt đôi -> vẽ lại đúng 1 nét chữ nhật bo góc, không phải 2 mảnh."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        rounded(msp, 20, 20, 80, 50, "F2")
+        rounded(msp, 40, 10, 55, 70, "THR")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [one] = entities(b, "F2")
+    assert len(one) == 8
+
+
+def test_pocket_corner_eaten_by_a_hole_gets_the_same_radius(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 8")
+        rounded(msp, 20, 20, 60, 50, "F2")
+        msp.add_circle((60, 50), 8, dxfattribs={"layer": "THR"})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [one] = entities(b, "F2")
+    bulges = [p[2] for p in one.get_points("xyb") if abs(p[2]) > 1e-9]
+    assert len(one) == 8 and bulges == pytest.approx([math.tan(math.pi / 8)] * 4, abs=1e-4)
+
+
+def test_pocket_open_at_the_plate_edge_runs_past_it(tmp_path):
+    """Hạ bậc sát mép phôi: nét phải vượt ra ngoài phôi để dao ăn hết mép."""
+    def draw(msp):
+        rounded(msp, 0, 0, 100, 80, "PHOI 8", 5)
+        rect(msp, -3, 70, 103, 83, "B3")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    [band] = entities(b, "B3")
+    xs, ys = zip(*((p[0], p[1]) for p in band.get_points("xy")))
+    assert (min(xs), max(xs)) == pytest.approx((-EDGE_OVER, 100 + EDGE_OVER))
+    assert (min(ys), max(ys)) == pytest.approx((70, 80 + EDGE_OVER))
+
+
+def test_chamfer_across_a_shallow_step_is_one_layer(tmp_path):
+    """Vát C1 quanh lỗ, 1 cạnh nằm trên bậc 0.2: 1 đường dao, không đẻ thêm layer 'VAT 0.2+C0.8'."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 80, "PHOI 6")
+        rounded(msp, 40, 10, 90, 70, "F0.2")
+        rounded(msp, 20, 25, 60, 55, "THR")
+        rounded(msp, 20, 25, 60, 55, "VAT C1")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert used(b) == {"PHOI 6", "F0.2", "THR vat C1"}
+    assert len(entities(b, "F0.2")) == 1
+
+
+def test_plate_edge_chamfer_goes_into_the_plate_layer(tmp_path):
+    def draw(msp):
+        rounded(msp, 0, 0, 80, 60, "PHOI 6 vat C0.5", 5)
+        rounded(msp, 20, 20, 50, 40, "F2")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert used(b) == {"PHOI 6 vat C0.5", "F2"}
+
+
+def test_only_some_holes_chamfered_share_one_thr_layer(tmp_path):
+    """Lỗ vát 2 mặt nằm lẫn lỗ thường: mọi lỗ ở 1 layer THR, mỗi cỡ vát 1 layer VAT."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 60, "PHOI 6")
+        for x, kinds in ((20, ("THR", "VAT C1", "VAT C1 BOT")), (50, ("THR",)), (80, ("THR", "VAT C1"))):
+            for name in kinds:
+                msp.add_circle((x, 30), 6, dxfattribs={"layer": name})
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert used(b) == {"PHOI 6", "THR", "VAT C1", "VAT C1 BOT"}
+    assert len(entities(b, "THR")) == 3
+
+
+def letters(msp, layer, x=20.0, y=10.0):
+    """Chữ 'L', 'I' nét 0.4 mm và 1 hình đặc bo tròn (chữ 'O' bị khoét cả ruột) cùng hàng."""
+    msp.add_lwpolyline([(x, y), (x + 2, y), (x + 2, y + .4), (x + .4, y + .4), (x + .4, y + 4), (x, y + 4)], close=True,
+                       dxfattribs={"layer": layer})
+    rect(msp, x + 3, y, x + 3.4, y + 4, layer)
+    msp.add_lwpolyline([(x + 5, y + 1, 1), (x + 7, y + 1, 0), (x + 7, y + 3, 1), (x + 5, y + 3, 0)], format="xyb",
+                       close=True, dxfattribs={"layer": layer})
+
+
+def test_engraved_text_and_arrow_go_to_the_laser_layer(tmp_path):
+    def draw(msp):
+        rect(msp, 0, 0, 100, 60, "PHOI 6")
+        letters(msp, "F0.3")
+        rounded(msp, 40, 30, 80, 50, "F0.3")                           # hốc nông thật cùng độ sâu
+        msp.add_lwpolyline([(40, 9), (55, 9), (55, 7), (65, 10.5), (55, 14), (55, 12), (40, 12)], close=True,
+                           dxfattribs={"layer": "F0.08"})
+    _, b, _, _ = round_trip(tmp_path, draw)
+    assert used(b) == {"PHOI 6", "F0.3", "LASER"}
+    assert len(entities(b, "F0.3")) == 1 and len(entities(b, "LASER")) == 4
+
+
+def test_narrow_real_pocket_is_not_text(tmp_path):
+    """Rãnh sâu hoặc rãnh hẹp 2 đầu tròn vẫn là phay, không phải chữ."""
+    def draw(msp):
+        rect(msp, 0, 0, 100, 60, "PHOI 6")
+        rounded(msp, 20, 20, 60, 20.8, "F0.3", 0.4)
+        rect(msp, 20, 40, 60, 40.8, "F2")
+    _, b, va, vb = round_trip(tmp_path, draw)
+    assert vb == pytest.approx(va, rel=1e-5)
+    assert used(b) == {"PHOI 6", "F0.3", "F2"}
+
+
+@pytest.mark.parametrize("room, radius", [(3.0, 1.0), (0.8, 0.75), (0.5, None)])
+def test_new_corner_prefers_the_2mm_tool(room, radius):
+    """Góc vẽ thêm: bo R1 (dao phi 2), không đủ chỗ thì R0.75 (phi 1.5), vẫn không đủ mới để nhọn."""
+    a, b = ("L", (0.0, 0.0), (10 - room, 0.0)), ("L", (10.0, room), (10.0, 10.0))
+    best = min((o for o in _links(a, b, 1.0) if o[0] < 5), key=lambda o: o[0])[1]
+    assert [s[2] for s in best if s[0] == "A"] == ([radius] if radius else [])
+
+
+def test_spots_too_narrow_for_the_tools_are_reported(tmp_path):
+    doc = ezdxf.new("R2018", units=4)
+    msp = doc.modelspace()
+    rect(msp, 0, 0, 100, 60, "PHOI 6")
+    rounded(msp, 10, 10, 30, 30, "F2", 0.8)                            # Ø1.5 vào được, Ø2 thì không
+    rounded(msp, 40, 10, 60, 30, "THR", 2)
+    rect(msp, 70, 10, 90, 30, "B1")
+    src, step = str(tmp_path / "goc.dxf"), str(tmp_path / "A.step")
+    doc.saveas(src)
+    save_step(step, build_step_shape(JigModel(src)), "A")
+    [part], _ = step_to_drawing([step], str(tmp_path / "ra.dxf"))
+    assert part.tight == {"F2": [4, 0], "B1": [4, 4]}

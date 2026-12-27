@@ -137,15 +137,29 @@ File này mở lại bằng phần mềm là dựng được 3D.
 | Biên ngoài, chiều dày | layer `PHOI <dày>` |
 | Hốc mặt trước / mặt sau | `F<sâu>` / `B<sâu>`; mọi vị trí cùng độ sâu chung 1 layer |
 | Lỗ thủng | `THR` |
-| Vát 45° | ghi chung layer phay: `B2 vat C1`, `F1.2 vat C0.5`. Vát mép lỗ thủng: `THR vat C1`, `THR vat 1+C1 BOT`. Cụm nét (hốc + đảo) chỉ vát một phần, hoặc mặt thứ hai của lỗ vát 2 mặt: layer `VAT C…` riêng (mặt sau thêm `BOT`) |
+| Vát 45° | layer `VAT C1`, `VAT 3+C0.5 BOT`… Ghi chung tên layer phay (`B2 vat C1`, `THR vat C1`) khi nhờ vậy khỏi cần layer `VAT` riêng |
+| Vát quanh mép phôi | ghi vào layer phôi: `PHOI 5 vat C0.2` (mặt sau `BOT`, hai mặt `TOPBOT`) |
+| Chữ khắc, mũi tên chỉ hướng ở mặt trước | layer `LASER` (viền chữ) |
 
-Hốc nông bị hốc sâu hơn cắt ngang (vd hình tròn vắt qua mép hốc sâu) được vẽ lại **trọn hình tròn / trọn góc chữ
-nhật** cho dễ phay; phần vẽ thêm nằm trong hốc sâu nên khối sau gia công không đổi.
+**Ít layer nhất có thể**: cách ghi vát được chọn cho cả file sao cho tổng số layer nhỏ nhất. Vát C1 chạy qua bậc nông 0.2
+(file 3D tách thành mặt C1 và mặt C0.8) vẫn là 1 đường dao `VAT C1`. Độ sâu chỉ lệch 0.01 mm do làm tròn được gộp chung;
+khác độ sâu hoặc khác mặt thì luôn để layer riêng. Tên linh kiện nằm ở layer `0`.
+
+**Nét dao chạy được**: hốc bị lỗ thủng, hốc sâu hơn, mặt vát cắt thành nhiều mảnh được vẽ lại thành **1 nét trọn** (trọn hình
+tròn, trọn góc bo); nét vát bị lỗ cắt đứt được nối liền 1 vòng khi không vát nhầm cạnh khác. Hốc hở ở mép phôi được kéo
+**vượt ra ngoài phôi 2 mm** để dao ăn hết mép. Phần vẽ thêm chỉ nằm ở chỗ đằng nào cũng bị cắt nên khối sau gia công không
+đổi. Góc vẽ thêm của hốc lấy bán kính bo của chính hốc đó, tối thiểu R1 và rộng từ 2 mm cho **dao Ø2**; không đủ chỗ mới xuống
+**Ø1.5** (R0.75), hết cách mới để nhọn.
+
+Sau khi xuất, phần mềm báo mỗi layer có bao nhiêu góc / khe **có sẵn trong file 3D** mà dao Ø2 và Ø1.5 không vào hết (không tự sửa).
+
+**Chữ khắc**: hốc nông (≤ 0.5) có nét mảnh hơn 1 mm và góc nhọn, cùng các chữ cùng hàng với nó. Layer `LASER` luôn khắc sâu
+0.1 mm nên 3D dựng lại sẽ khác file gốc ở độ sâu chữ. Muốn sửa nội dung thì xoá viền chữ và gõ lại bằng MTEXT.
 
 Mỗi biên dạng là 1 nét kín. Cung và đường tròn là cung/tròn thật, kể cả khi file 3D chia chúng thành nhiều đoạn
 thẳng. Hốc lớn sát mép phôi vẫn là phay bên trong nét (không tự hiểu là phay viền ngoài).
 
-**Không khôi phục được** (file 3D không lưu): tên layer gốc, chữ, kích thước, ghi chú, nét laser, đường dao V. Mặt cong
+**Không khôi phục được** (file 3D không lưu): tên layer gốc, nội dung chữ, kích thước, ghi chú, đường dao V. Mặt cong
 3D và mặt nghiêng khác 45° bị bỏ qua, phần mềm báo số mặt đó sau khi xuất.
 
 ## Lắp ghép các linh kiện (khung `lapghep`)

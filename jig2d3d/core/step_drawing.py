@@ -1,16 +1,19 @@
 """File 3D (STEP) -> bản vẽ 2D gia công theo đúng quy ước layer của phần mềm.
 
 Mỗi khối thành 1 linh kiện: viền phôi (layer 'PHOI <dày>'), hốc mặt trước 'F<sâu>', hốc mặt sau 'B<sâu>',
-lỗ thủng 'THR', vát 45° ghi chung layer phay ('B2 vat C1', 'THR vat C1 BOT';
-vát không gộp được thì ở layer 'VAT C…' – xem _merge_chamfers). Các vị trí cùng độ sâu nằm chung 1 layer, mỗi biên dạng là 1 nét kín,
+lỗ thủng 'THR', vát 45° ('VAT C1 BOT', hoặc ghi chung tên layer phay / phôi khi như vậy ít layer hơn – xem
+_plan_layers), chữ và mũi tên khắc 'LASER'. Các vị trí cùng độ sâu nằm chung 1 layer, mỗi biên dạng là 1 nét kín,
 cung/tròn là cung/tròn thật (kể cả khi file 3D chia chúng thành nhiều đoạn thẳng).
 
 Cách lấy hình:
   - viền phôi + lỗ thủng: chỗ trống ở mọi lát cắt ngang (giữa từng cặp cao độ);
   - hốc: các mặt phẳng ngang nằm giữa 2 mặt phôi. Lỗ nằm trong đáy hốc được lấp kín, trừ khi bên trong còn
-    phần cao bằng mặt phôi (đảo). Biên bị hốc sâu hơn cắt ngang được vẽ lại trọn vẹn (complete_loop);
-  - vát: mặt nghiêng 45°, nét vẽ là cạnh phía thành đứng.
-Chữ, đường dao V và mặt cong 3D không có trong bản vẽ xuất ra.
+    phần cao bằng mặt phôi (đảo). Hốc bị lỗ thủng, hốc sâu hơn, mặt vát hoặc mép phôi cắt thành nhiều mảnh thì
+    được vẽ lại trọn vẹn (step_loops.close_loops);
+  - vát: mặt nghiêng 45°, nét vẽ là cạnh phía thành đứng. Các mặt vát cùng mặt, cùng độ sâu mũi dao là 1 đường
+    dao (vát C1 chạy qua bậc 0.2 thành C0.8) nên ghi chung 1 nét;
+  - chữ khắc: hốc nông mặt trước có nét mảnh hơn dao phay nhỏ nhất, và mũi tên chỉ hướng.
+Chữ chỉ còn là viền chữ; đường dao V và mặt cong 3D không có trong bản vẽ xuất ra.
 """
 from __future__ import annotations
 
@@ -22,54 +25,23 @@ import ezdxf
 import numpy as np
 from ezdxf.enums import TextEntityAlignment
 from shapely import make_valid
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .batch import safe_name, unique_names
 from .rules import fmt
 from .step import _bool, _fn, _occ
+from .step_loops import (FIT_TOL, Edge, Frame, Loop, _end, _heading, _mid, _reverse, _start, close_edges, close_loops,
+                         complete_loop, fit_loop, narrow_spots, simplify_loop, TOOLS, _trace)
 from .step_part import _mesh, orient_shape, read_step_shape
 
-FIT_TOL = 0.02              # sai lệch cho phép khi gộp đoạn thẳng vụn thành cung (mm)
-MAX_STEP = math.radians(31)  # 1 đoạn thẳng chắn góc lớn hơn thế này thì là cạnh thật, không phải cung
-MAX_SAG = 0.05              # cung được phình xa đoạn thẳng nó thay thế tối đa bấy nhiêu (mm)
 TEXT_H = 5.0
+SLIVER = 0.08               # mặt hẹp hơn thế này là vụn của phép khối, không phải hốc (mm)
+SAME_DEPTH = 0.011          # độ sâu lệch nhau dưới mức này là do làm tròn trong file 3D -> chung 1 layer (mm)
+ENGRAVE_W = 1.0             # nét khắc mảnh hơn thế này: không có dao phay vừa (mm)
+ENGRAVE_DEEP = 0.5          # chữ khắc không sâu hơn thế này (mm)
+ENGRAVE_NEAR = 5.0          # chữ cùng dòng cách nhau tối đa bấy nhiêu (mm)
 MAX_SLICES = 40             # nhiều cao độ hơn thế thì cắt lát quá chậm (hàng giờ) -> chiếu lưới tam giác
-
-
-@dataclass
-class Loop:
-    """Một nét kín: danh sách ('L', p0, p1) / ('A', tâm, r, góc đầu, góc quét) hoặc [('C', tâm, r)]."""
-    segs: list
-
-    def points(self, deg: float = 3.0) -> np.ndarray:
-        out = []
-        for s in self.segs:
-            if s[0] == "L":
-                out.append(s[1])
-            elif s[0] == "A":
-                _, c, r, a0, sweep = s
-                n = max(2, int(abs(sweep) / math.radians(deg)) + 1)
-                out += [(c[0] + r * math.cos(a), c[1] + r * math.sin(a))
-                        for a in a0 + sweep * np.arange(n) / n]
-            else:
-                _, c, r = s
-                out += [(c[0] + r * math.cos(a), c[1] + r * math.sin(a))
-                        for a in np.linspace(0, 2 * math.pi, 120, endpoint=False)]
-        return np.array(out, float)
-
-    def valid(self) -> bool:
-        pts = self.points(0.25)         # chia mịn: cung lấn qua đoạn bên cạnh vài phần trăm mm cũng phải thấy
-        return len(pts) >= 3 and Polygon(pts).is_valid
-
-    def polygon(self) -> Polygon:
-        """Luôn trả về đa giác hợp lệ (nét tự chạm rất nhỏ làm phép gộp hình của shapely báo lỗi)."""
-        p = Polygon(self.points())
-        if p.is_valid:
-            return p
-        parts = [g for g in getattr(make_valid(p), "geoms", [make_valid(p)]) if g.geom_type.endswith("Polygon")]
-        parts = [q for g in parts for q in getattr(g, "geoms", [g])]
-        return max(parts, key=lambda q: q.area) if parts else Polygon()
 
 
 @dataclass
@@ -79,221 +51,11 @@ class PartDrawing:
     outline: list                 # [Loop]
     thr: list                     # [Loop]
     pockets: dict                 # (mặt 'F'/'B', độ sâu) -> [Loop]
-    chamfers: dict                # (mặt, cạnh C, độ sâu mép) -> [(Loop hoặc đường hở, kín?)]
+    chamfers: dict                # (mặt, cạnh C, độ sâu mép) -> [Edge]
     skipped: int = 0              # số mặt cong/nghiêng không thể hiện được
     bounds: tuple = field(default=(0.0, 0.0, 0.0, 0.0))
-
-
-# ------------------------------------------------------------------ đoạn hình học
-def _end(s):
-    if s[0] == "L":
-        return s[2]
-    _, c, r, a0, sweep = s
-    return (c[0] + r * math.cos(a0 + sweep), c[1] + r * math.sin(a0 + sweep))
-
-
-def _start(s):
-    if s[0] == "L":
-        return s[1]
-    _, c, r, a0, _ = s
-    return (c[0] + r * math.cos(a0), c[1] + r * math.sin(a0))
-
-
-def _reverse(s):
-    if s[0] == "L":
-        return ("L", s[2], s[1])
-    if s[0] == "A":
-        return ("A", s[1], s[2], s[3] + s[4], -s[4])
-    return s
-
-
-def _circle3(p, q, r):
-    """Đường tròn qua 3 điểm -> (tâm, bán kính) hoặc None nếu thẳng hàng."""
-    ax, ay = q[0] - p[0], q[1] - p[1]
-    bx, by = r[0] - p[0], r[1] - p[1]
-    d = 2 * (ax * by - ay * bx)
-    if abs(d) < 1e-9:
-        return None
-    ux = (by * (ax * ax + ay * ay) - ay * (bx * bx + by * by)) / d
-    uy = (ax * (bx * bx + by * by) - bx * (ax * ax + ay * ay)) / d
-    return (p[0] + ux, p[1] + uy), math.hypot(ux, uy)
-
-
-def _fit(pts, tol):
-    """Các điểm liên tiếp có nằm trên 1 cung không -> ('A', tâm, r, góc đầu, góc quét) hoặc None."""
-    got = _circle3(pts[0], pts[len(pts) // 2], pts[-1] if math.dist(pts[0], pts[-1]) > FIT_TOL
-                   else pts[2 * len(pts) // 3])
-    if got is None:
-        return None
-    c, r = got
-    if r > 1e4 or any(abs(math.dist(c, p) - r) > tol for p in pts):
-        return None
-    angles = [math.atan2(p[1] - c[1], p[0] - c[0]) for p in pts]
-    steps = [(b - a + math.pi) % (2 * math.pi) - math.pi for a, b in zip(angles, angles[1:])]
-    if not (all(s > 0 for s in steps) or all(s < 0 for s in steps)):
-        return None
-    if max(abs(s) for s in steps) > MAX_STEP or abs(sum(steps)) > 2 * math.pi + 1e-6:
-        return None
-    # đầu mút nằm trên cung chưa đủ: cạnh thẳng dài cạnh góc bo sẽ bị uốn cong theo cung rất lớn
-    if r * (1 - math.cos(max(abs(s) for s in steps) / 2)) > MAX_SAG:
-        return None
-    return ("A", c, r, angles[0], sum(steps))
-
-
-def _same_circle(a, b) -> bool:
-    return math.dist(a[1], b[1]) < FIT_TOL and abs(a[2] - b[2]) < FIT_TOL
-
-
-def simplify_loop(segs: list, closed: bool = True, tol: float = FIT_TOL) -> list:
-    """Gộp đoạn thẳng vụn thành cung, nối các cung cùng tâm, nối đoạn thẳng hàng; đủ 360° -> đường tròn."""
-    if len(segs) == 1 and segs[0][0] == "C":
-        return segs
-    segs = list(segs)
-    # xoay danh sách để điểm bắt đầu không nằm giữa 1 cung
-    if closed:
-        for k in range(len(segs)):
-            a, b = segs[k - 1], segs[k]
-            if a[0] == "L" and b[0] == "L":
-                u, v = np.subtract(a[2], a[1]), np.subtract(b[2], b[1])
-                turn = abs(math.atan2(u[0] * v[1] - u[1] * v[0], u @ v))
-                if turn > MAX_STEP:
-                    segs = segs[k:] + segs[:k]
-                    break
-            elif a[0] != b[0]:
-                segs = segs[k:] + segs[:k]
-                break
-    out, i = [], 0
-    while i < len(segs):
-        if segs[i][0] != "L":
-            out.append(segs[i])
-            i += 1
-            continue
-        best, j = None, i + 3                       # cần ít nhất 3 đoạn liên tiếp mới coi là cung
-        while j <= len(segs) and all(s[0] == "L" for s in segs[i:j]):
-            arc = _fit([segs[i][1]] + [s[2] for s in segs[i:j]], tol)
-            if arc is None:
-                break
-            best, j = (arc, j), j + 1
-        if best:
-            out.append(best[0])
-            i = best[1]
-        else:
-            out.append(segs[i])
-            i += 1
-    merged: list = []
-    for s in out:
-        if merged:
-            m = _merge(merged[-1], s)
-            if m:
-                merged[-1] = m
-                continue
-        merged.append(s)
-    if closed and len(merged) > 1:
-        m = _merge(merged[-1], merged[0])
-        if m:
-            merged = [m] + merged[1:-1]
-    if closed and len(merged) == 1 and merged[0][0] == "A" and abs(abs(merged[0][4]) - 2 * math.pi) < 0.01:
-        return [("C", merged[0][1], merged[0][2])]
-    return merged
-
-
-def fit_loop(segs: list) -> Loop:
-    """Gộp cung nhưng không để nét tự cắt: cung nội suy phình qua đoạn bên cạnh thì nội suy chặt hơn,
-    vẫn không được thì giữ nguyên các đoạn gốc."""
-    for tol in (FIT_TOL, FIT_TOL / 4):
-        loop = Loop(simplify_loop(segs, tol=tol))
-        if loop.valid():
-            return loop
-    return Loop(list(segs))
-
-
-def _merge(a, b):
-    if a[0] == "A" and b[0] == "A" and _same_circle(a, b) and a[4] * b[4] > 0 \
-            and math.dist(_end(a), _start(b)) < FIT_TOL and abs(a[4] + b[4]) <= 2 * math.pi + 0.01:
-        return ("A", a[1], a[2], a[3], a[4] + b[4])
-    if a[0] == "L" and b[0] == "L":
-        u, v = np.subtract(a[2], a[1]), np.subtract(b[2], b[1])
-        if u @ v > 0 and abs(u[0] * v[1] - u[1] * v[0]) < 1e-6 * np.linalg.norm(u) * np.linalg.norm(v):
-            return ("L", a[1], b[2])
-    return None
-
-
-# ------------------------------------------------------------------ dựng lại biên phay được
-def _mid(s):
-    if s[0] == "L":
-        return ((s[1][0] + s[2][0]) / 2, (s[1][1] + s[2][1]) / 2)
-    _, c, r, a0, sweep = s
-    return (c[0] + r * math.cos(a0 + sweep / 2), c[1] + r * math.sin(a0 + sweep / 2))
-
-
-def _line_cross(a, b):
-    """Giao điểm 2 đường thẳng kéo dài của 2 đoạn ('L', p0, p1); song song -> None."""
-    u, v = np.subtract(a[2], a[1]), np.subtract(b[2], b[1])
-    d = u[0] * v[1] - u[1] * v[0]
-    if abs(d) < 1e-6 * np.linalg.norm(u) * np.linalg.norm(v):
-        return None
-    w = np.subtract(b[1], a[1])
-    t = (w[0] * v[1] - w[1] * v[0]) / d
-    return (a[1][0] + t * u[0], a[1][1] + t * u[1])
-
-
-def complete_loop(loop: Loop, deeper) -> list:
-    """Biên hốc nông bị hốc sâu hơn cắt ngang -> vẽ lại trọn vẹn để dao phay được.
-
-    deeper: vùng (shapely) đằng nào cũng bị phay sâu hơn. Biên mới chỉ được khác biên cũ ở trong vùng đó,
-    nên khối sau phay không đổi. Trả về danh sách nét (1 hốc có thể tách thành nhiều đường tròn).
-    """
-    if deeper.is_empty or loop.segs[0][0] == "C":
-        return [loop]
-    old = loop.polygon()
-    allowed = deeper.buffer(0.03)
-    edge = deeper.boundary
-    # đoạn "thật" là đoạn không chạy dọc theo mép hốc sâu
-    real = [edge.distance(Point(_mid(s))) > FIT_TOL for s in loop.segs]
-    if all(real) or not any(real):
-        return [loop]
-
-    def same_cut(new) -> bool:
-        return new.is_valid and new.symmetric_difference(old).difference(allowed).area < 0.05
-
-    # 1) các cung thật đều là 1 phần của đường tròn trọn vẹn
-    circles: list = []
-    for s, keep in zip(loop.segs, real):
-        if keep and s[0] == "A" and not any(_same_circle(s, c) for c in circles):
-            if Point(s[1]).buffer(s[2], 64).difference(old).difference(allowed).area < 0.05:
-                circles.append(s)
-    if circles:
-        loops = [Loop([("C", s[1], s[2])]) for s in circles]
-        if same_cut(unary_union([lp.polygon() for lp in loops])):
-            return loops
-
-    # 2) thay từng đoạn chạy dọc hốc sâu bằng góc kéo dài (khôi phục góc vuông) hoặc 1 đoạn thẳng
-    k = real.index(True)
-    segs, flags = loop.segs[k:] + loop.segs[:k], real[k:] + real[:k]
-    i = 0
-    while i < len(segs):
-        if flags[i]:
-            i += 1
-            continue
-        j = i
-        while j < len(segs) and not flags[j]:
-            j += 1
-        a, b = segs[i - 1], segs[j % len(segs)]
-        p, q = _end(a), _start(b)
-        options = []
-        if a[0] == "L" and b[0] == "L":
-            x = _line_cross(a, b)
-            if x is not None:
-                options.append([("L", p, x), ("L", x, q)])
-        options.append([("L", p, q)])
-        for new in options:
-            trial = Loop(segs[:i] + new + segs[j:])
-            if len(trial.points()) >= 3 and same_cut(trial.polygon()):
-                segs, flags = trial.segs, flags[:i] + [True] * len(new) + flags[j:]
-                j = i + len(new)
-                break
-        i = j
-    return [fit_loop(segs)]
+    engraved: list = field(default_factory=list)    # [Loop] chữ / mũi tên khắc mặt trước
+    tight: dict = field(default_factory=dict)       # layer -> số chỗ có sẵn mà từng dao TOOLS không vào hết được
 
 
 # ------------------------------------------------------------------ đọc khối OCC
@@ -349,6 +111,7 @@ def _wire_loop(wire, face) -> Loop | None:
     if not segs:
         return None
     loop = fit_loop(segs)
+    loop.raw = segs
     return loop if len(loop.points()) >= 3 else None
 
 
@@ -475,8 +238,9 @@ def _silhouette(solid, levels, bbox) -> tuple[list, list]:
     return outline, holes
 
 
-def _chamfer_edges(face, z) -> list:
-    """Các cạnh nằm ngang ở cao độ z của mặt vát."""
+def _chamfer_edges(face, z, strip) -> list:
+    """Các cạnh nằm ngang ở cao độ z của mặt vát, xếp chiều sao cho dải vát (`strip`, hình chiếu của mặt) nằm bên
+    phải, khoảng trống bên trái – cùng chiều với nét hốc."""
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopoDS import TopoDS
     out = []
@@ -484,35 +248,128 @@ def _chamfer_edges(face, z) -> list:
         e = _fn(TopoDS, "Edge")(s)
         lo, hi = _z_range(e)
         if abs(lo - z) < 0.005 and abs(hi - z) < 0.005:
-            out += _edge_segs(e)
+            segs = _edge_segs(e)
+            m = segs[len(segs) // 2]
+            (x, y), u = _mid(m), _heading(("L", _start(m), _end(m)), True)
+            left, right = (Point(x - k * u[1], y + k * u[0]) for k in (0.05, -0.05))
+            if strip.distance(left) < strip.distance(right):
+                segs = [_reverse(q) for q in reversed(segs)]
+            out += segs
     return out
 
 
-def _join(segs: list) -> list:
-    """Nối các đoạn rời thành chuỗi -> [(segs, kín?)]."""
-    pool, chains = list(segs), []
+def _join(items: list) -> list[tuple[list, list, bool]]:
+    """Nối các đoạn rời (đoạn, nhãn) thành chuỗi -> [(các đoạn, các nhãn, kín?)]."""
+    pool, chains = list(items), []
     while pool:
         chain = [pool.pop(0)]
         grown = True
         while grown:
             grown = False
-            for k, s in enumerate(pool):
-                head, tail = _start(chain[0]), _end(chain[-1])
+            for k, (s, tag) in enumerate(pool):
+                head, tail = _start(chain[0][0]), _end(chain[-1][0])
                 if math.dist(tail, _start(s)) < FIT_TOL:
                     chain.append(pool.pop(k))
-                elif math.dist(tail, _end(s)) < FIT_TOL:
-                    chain.append(_reverse(pool.pop(k)))
                 elif math.dist(head, _end(s)) < FIT_TOL:
                     chain.insert(0, pool.pop(k))
+                elif math.dist(tail, _end(s)) < FIT_TOL:
+                    pool.pop(k)
+                    chain.append((_reverse(s), tag))
                 elif math.dist(head, _start(s)) < FIT_TOL:
-                    chain.insert(0, _reverse(pool.pop(k)))
+                    pool.pop(k)
+                    chain.insert(0, (_reverse(s), tag))
                 else:
                     continue
                 grown = True
                 break
-        closed = math.dist(_start(chain[0]), _end(chain[-1])) < FIT_TOL
-        chains.append((simplify_loop(chain, closed), closed))
+        segs = [s for s, _ in chain]
+        closed = math.dist(_start(segs[0]), _end(segs[-1])) < FIT_TOL
+        chains.append((simplify_loop(segs, closed), [t for _, t in chain], closed))
     return chains
+
+
+def _chamfer_runs(faces: list, void) -> dict[tuple, list]:
+    """[(mặt, C, độ sâu mép, các đoạn)] của từng mặt vát -> {(mặt, C, độ sâu mép): [Edge]}.
+
+    Mũi dao cùng độ sâu (mép + C) là cùng 1 lần chạy dao: 'vát C1' đi qua bậc 0.2 thành mặt C0.8 mép 0.2 trong file
+    3D, nối lại thì vẫn là 1 nét C1. void(mặt, độ sâu mũi): vùng trống dao chạy qua được."""
+    runs: dict[tuple, list] = {}
+    for side, c, offset, segs in faces:
+        runs.setdefault((side, round(offset + c, 2)), []).extend((s, offset) for s in segs)
+    out: dict[tuple, list] = {}
+    for (side, tip), items in runs.items():
+        edges = [Edge(segs, closed, round(tip - min(tags), 2), min(tags)) for segs, tags, closed in _join(items)]
+        for e in close_edges(edges, void(side, tip)):
+            out.setdefault((side, e.c, e.offset), []).append(e)
+    return out
+
+
+def _sharp(loop: Loop, least: float = 35.0) -> list[float]:
+    """Các góc gãy (độ, dương = lồi) giữa những đoạn liền nhau của nét kín ngược chiều kim đồng hồ."""
+    if loop.segs[0][0] == "C":
+        return []
+    out = []
+    for a, b in zip(loop.segs, loop.segs[1:] + loop.segs[:1]):
+        u, v = _heading(a, True), _heading(b, False)
+        turn = math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))
+        if abs(turn) > least:
+            out.append(turn)
+    pts = loop.points()
+    x, y = pts.T
+    return out if x @ np.roll(y, -1) > y @ np.roll(x, -1) else [-t for t in out]
+
+
+def _is_arrow(loop: Loop) -> bool:
+    """Mũi tên chỉ hướng: 7 cạnh thẳng, 2 góc lõm, đối xứng qua trục đi qua mũi."""
+    if len(loop.segs) != 7 or any(s[0] != "L" for s in loop.segs):
+        return False
+    if sum(t < 0 for t in _sharp(loop, 5.0)) != 2:
+        return False
+    d = [math.dist(s[1], s[2]) for s in loop.segs]
+    return any(all(abs(d[(k + i) % 7] - d[(k - 1 - i) % 7]) < 0.05 for i in range(3)) for k in range(7))
+
+
+def _engraved(items: list, deeper) -> set[int]:
+    """Số thứ tự các hốc thật ra là chữ / mũi tên khắc: items = [(độ sâu, nét ngoài, vùng)] của mặt trước.
+
+    Chữ: nét mảnh hơn ENGRAVE_W, có góc nhọn, không dính vào hốc sâu hơn hay lỗ nào (mảnh vụn của hốc thật cũng
+    mảnh, nhưng luôn dính). Từ các chữ đó lan sang những hình cùng hàng, cùng cỡ: chữ 'O' không có góc nhọn, chữ
+    'p', 'e' bị file 3D khoét đặc cả ruột thì không mảnh."""
+    found, alone = set(), []
+    for i, (depth, outer, region) in enumerate(items):
+        if depth > ENGRAVE_DEEP + 1e-6 or region.distance(deeper) < FIT_TOL:
+            continue
+        alone.append(i)
+        if _is_arrow(outer) or (_sharp(outer) and region.buffer(-ENGRAVE_W / 2).is_empty):
+            found.add(i)
+
+    def size(i) -> float:
+        x0, y0, x1, y1 = items[i][2].bounds
+        return max(x1 - x0, y1 - y0)
+
+    def same_row(i, j) -> bool:
+        p, q = items[i][2].bounds, items[j][2].bounds
+        return any(min(p[k + 2], q[k + 2]) - max(p[k], q[k]) > 0.5 * min(p[k + 2] - p[k], q[k + 2] - q[k])
+                   for k in (0, 1))
+
+    todo = [i for i in found if not _is_arrow(items[i][1])]
+    while todo:
+        i = todo.pop()
+        near = [j for j in alone if j not in found and abs(items[i][0] - items[j][0]) < 0.12
+                and items[i][2].distance(items[j][2]) < ENGRAVE_NEAR and size(j) < 1.6 * size(i) and same_row(i, j)]
+        found.update(near)
+        todo += near
+    return found
+
+
+def _same_depths(floors: dict) -> dict:
+    """Gộp các độ sâu chỉ lệch nhau do làm tròn: lấy độ sâu của phần có diện tích lớn nhất."""
+    size = {k: sum(o.polygon().area for o, _ in v) for k, v in floors.items()}
+    out: dict[tuple, list] = {}
+    for side, depth in sorted(floors, key=lambda k: -size[k]):
+        key = next((k for k in out if k[0] == side and abs(k[1] - depth) <= SAME_DEPTH), (side, depth))
+        out.setdefault(key, []).extend(floors[side, depth])
+    return out
 
 
 def _covered(solid, face, up: bool, height: float) -> bool:
@@ -541,7 +398,7 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
 
     floors: dict[tuple, list] = {}      # ('F'|'B', độ sâu) -> [(nét ngoài, [nét trong])]
     skins = {"F": [], "B": []}          # phần còn nguyên mặt phôi
-    chamfers: dict[tuple, list] = {}
+    chamfers: list[tuple] = []          # (mặt, C, độ sâu mép, các đoạn, hình chiếu mặt vát)
     skipped = 0
     levels = {z_low, z_high}
     mesh = _manifold(solid) if visible_only else None
@@ -572,9 +429,11 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
             side = "F" if nz > 0 else "B"
             wall_z = lo if side == "F" else hi
             offset = round(z_high - hi if side == "F" else lo - z_low, 2)
-            segs = _chamfer_edges(face, wall_z)
+            strip = _face_loops(face)[0]
+            strip = strip.polygon() if strip else Polygon()
+            segs = _chamfer_edges(face, wall_z, strip)
             if segs:
-                chamfers.setdefault((side, round(hi - lo, 2), offset), []).extend(segs)
+                chamfers.append((side, round(hi - lo, 2), offset, segs, strip))
             else:
                 skipped += 1
         elif abs(nz) < 1e-3:
@@ -599,34 +458,79 @@ def read_drawing(solid, name: str, visible_only: bool = False) -> PartDrawing:
     if not outline:
         raise ValueError("File 3D không có khối nào.")
 
+    through = [lp.polygon() for lp in thr]
+    # hình chiếu ghép (visible_only) dựng khối từ từng hình chiếu: giữ nét sát khối, không thêm gì
+    plate = unary_union([lp.polygon() for lp in outline])
+    frame = None if visible_only else Frame(plate)
+    if not visible_only:
+        floors = _same_depths(floors)
     pockets: dict[tuple, list] = {}
     cut: dict[tuple, list] = {}         # vùng bị phay của từng (mặt, độ sâu)
+    islands: dict[tuple, list] = {}
+    rings: dict[tuple, list] = {}       # nét của đảo
+    shallow: list = []                  # hốc nông mặt trước có thể là chữ khắc: (độ sâu, nét ngoài, vùng, nét đảo)
     for (side, depth), items in floors.items():
-        loops = pockets.setdefault((side, depth), [])
+        key = (side, depth)
         for outer, inner in items:
-            loops.append(outer)
-            islands = []
+            keep = []
             for hole in inner:
                 area = hole.polygon().buffer(0.01)
                 # bên trong còn phần cao bằng mặt phôi -> đảo, giữ nét; không thì là hốc sâu hơn/bậc -> lấp
                 if any(area.contains(s.representative_point()) for s in skins[side]):
-                    loops.append(hole)
-                    islands.append(hole.polygon())
-            cut.setdefault((side, depth), []).append(outer.polygon().difference(unary_union(islands)))
-    through = [lp.polygon() for lp in thr]
+                    keep.append(hole)
+            full = outer.polygon()
+            region = full.difference(unary_union([h.polygon() for h in keep]))
+            if not visible_only and region.buffer(-SLIVER / 2).is_empty:
+                continue
+            if not visible_only and side == "F" and depth <= ENGRAVE_DEEP + 1e-6:
+                shallow.append((depth, outer, region, keep))
+                continue
+            pockets.setdefault(key, []).append(outer)
+            rings.setdefault(key, []).extend(keep)
+            islands.setdefault(key, []).extend(h.polygon() for h in keep)
+            cut.setdefault(key, []).append(region)
+    solid_cut = unary_union(through + [g for (s, _), gs in cut.items() if s == "F" for g in gs])
+    engraved: list = []
+    letters = _engraved([t[:3] for t in shallow], solid_cut)
+    for i, (depth, outer, region, keep) in enumerate(shallow):
+        if i in letters:
+            engraved += [outer, *keep]
+            continue
+        key = ("F", depth)
+        pockets.setdefault(key, []).append(outer)
+        rings.setdefault(key, []).extend(keep)
+        islands.setdefault(key, []).extend(h.polygon() for h in keep)
+        cut.setdefault(key, []).append(region)
+
+    def below(side: str, depth: float, equal: bool = False) -> list:
+        least = depth - 0.005 if equal else depth + 0.005
+        return through + [g for (s, d), gs in cut.items() if s == side and d > least for g in gs]
+
+    tight: dict = {}
+    if through and not visible_only:
+        tight["THR"] = [len(narrow_spots(unary_union(through), r)) for r in TOOLS]
     for (side, depth), loops in pockets.items():
-        deeper = unary_union(through + [g for (s, d), gs in cut.items() if s == side and d > depth for g in gs])
-        done: list = []
-        for lp in loops:
-            for new in complete_loop(lp, deeper):
-                if not any(new.segs[0][0] == "C" == o.segs[0][0] and _same_circle(new.segs[0], o.segs[0])
-                           for o in done):
-                    done.append(new)
-        pockets[(side, depth)] = done
+        deeper = below(side, depth)
+        if not visible_only:                    # đáy hốc kề mặt vát: phần vát cũng bị cắt sâu hơn đáy
+            for s, c, offset, segs, strip in chamfers:
+                if s != side or offset + c < depth + 0.005:
+                    continue
+                if offset < depth - 0.005:      # chỉ phần thấp hơn đáy: cách thành đứng không quá (mũi dao - đáy)
+                    near = [LineString(_trace([q])).buffer(offset + c - depth + 0.005, quad_segs=32) for q in segs]
+                    strip = strip.intersection(unary_union(near))
+                deeper.append(strip)
+        deeper = unary_union(deeper)
+        if not visible_only:
+            here = unary_union(cut[side, depth])
+            tight[f"{side}{fmt(depth)}"] = [sum(g.difference(deeper).area > 0.02 for g in narrow_spots(here, r))
+                                            for r in TOOLS]
+        kept = rings.get((side, depth), [])
+        pockets[side, depth] = close_loops(loops, deeper, islands.get((side, depth), ()), frame) \
+            + [n for lp in kept for n in complete_loop(lp, deeper)]
     pts = np.vstack([lp.points() for lp in outline])
-    chains = {k: _join(v) for k, v in chamfers.items()}
+    chains = _chamfer_runs([c[:4] for c in chamfers], lambda side, tip: unary_union(below(side, tip, equal=True)))
     return PartDrawing(name, T, outline, thr, pockets, chains, skipped,
-                       (*pts.min(axis=0), *pts.max(axis=0)))
+                       (*pts.min(axis=0), *pts.max(axis=0)), engraved, {k: v for k, v in tight.items() if any(v)})
 
 
 # ------------------------------------------------------------------ ghi DXF
@@ -655,60 +559,95 @@ def _add_path(msp, segs, closed, layer, dx, dy):
     msp.add_lwpolyline([(R(x), R(y), b) for x, y, b in pts], format="xyb", close=closed, dxfattribs=attr)
 
 
-def _merge_chamfers(part: PartDrawing):
-    """Gộp vát vào layer phay ('B2 vat C1', 'THR vat 1+C1 BOT').
+def _match(part: PartDrawing) -> tuple[list, list, dict]:
+    """Nét vát nào trùng nét nào: (cụm hốc, vát của từng lỗ thủng, vát quanh mép phôi).
 
-    Trả về ({(mặt, độ sâu, C hoặc None): [Loop]}, khoá vát của từng lỗ thủng hoặc None, vát còn lại).
+    Cụm hốc: [((mặt, độ sâu), [số thứ tự nét], khoá vát hoặc None, [vát])]. Layer phay ghi 'vat' thì vát MỌI nét của
+    nó, còn quy tắc lồng nhau (đảo) tính trong từng layer, nên xét cả cụm nét chạm / lồng nhau: nét nào trong cụm cũng
+    phải có đúng 1 cỡ vát đó. Vát ở đây là (khoá, số thứ tự). Chỉ xét vát kín không có đoạn vẽ thêm (Edge.whole)."""
+    rings = [((key, i), Loop(e.segs).polygon().boundary) for key, edges in sorted(part.chamfers.items())
+             for i, e in enumerate(edges) if e.closed and e.whole]
 
-    Layer phay ghi 'vat' thì vát MỌI nét của nó, còn quy tắc lồng nhau (đảo) tính trong từng layer. Vì vậy
-    chỉ chuyển cả cụm nét chạm / lồng nhau khi nét nào trong cụm cũng có đúng 1 cỡ vát đó; còn lại vẫn ghi ở
-    layer VAT riêng. Lỗ thủng vát cả 2 mặt: 1 mặt ghi vào tên, mặt kia ở layer VAT."""
-    hit: dict[tuple, tuple] = {}        # (khoá hốc, số thứ tự nét) -> (C, khoá vát, số thứ tự nét vát)
-    for key, chains in sorted(part.chamfers.items()):
-        side, c, offset = key
-        for i, (segs, closed) in enumerate(chains):
-            if not closed:
-                continue
-            ring = Loop(segs).polygon().boundary
-            for pk in sorted(k for k in part.pockets if k[0] == side and k[1] > offset + 0.004):
-                j = next((j for j, lp in enumerate(part.pockets[pk]) if (pk, j) not in hit
-                          and ring.hausdorff_distance(lp.polygon().boundary) <= 0.02), None)
-                if j is not None:
-                    hit[pk, j] = (c, key, i)
-                    break
-    layers: dict[tuple, list] = {}
-    moved = set()
+    def same(a, b) -> bool:
+        return all(abs(p - q) <= 0.02 for p, q in zip(a.bounds, b.bounds)) and a.hausdorff_distance(b) <= 0.02
+
+    used: set = set()
+    phoi: dict = {}
+    if len(part.outline) == 1:
+        edge = part.outline[0].polygon().boundary
+        for at, ring in rings:
+            if at[0][2] < 0.005 and at[0][0] not in phoi and same(ring, edge):
+                phoi[at[0][0]] = at
+                used.add(at)
+    hit: dict[tuple, tuple] = {}                # (khoá hốc, số thứ tự nét) -> vát
+    lines = {pk: [lp.polygon().boundary for lp in loops] for pk, loops in part.pockets.items()}
+    for at, ring in rings:
+        side, _, offset = at[0]
+        for pk in sorted(k for k in lines if k[0] == side and k[1] > offset + 0.004):
+            j = next((j for j, g in enumerate(lines[pk]) if (pk, j) not in hit and same(ring, g)), None)
+            if at not in used and j is not None:
+                hit[pk, j] = at
+                used.add(at)
+                break
+    clusters = []
     for pk, loops in part.pockets.items():
         polys = [lp.polygon() for lp in loops]
         left = set(range(len(loops)))
         while left:
             group = [left.pop()]
-            for a in group:                 # danh sách dài thêm trong lúc duyệt -> gom cả cụm
+            for a in group:                     # danh sách dài thêm trong lúc duyệt -> gom cả cụm
                 near = [b for b in left if polys[a].intersects(polys[b])]
                 left.difference_update(near)
                 group += near
-            sizes = {hit[pk, j][0] if (pk, j) in hit else None for j in group}
-            c = sizes.pop() if len(sizes) == 1 else None
-            if c is not None:
-                moved.update(hit[pk, j][1:] for j in group)
-            layers.setdefault((*pk, c), []).extend(loops[j] for j in sorted(group))
-    holes = [lp.polygon().boundary for lp in part.thr]
-    thr: list = [None] * len(part.thr)          # khoá vát gộp vào tên 'THR vat …' của từng lỗ (tối đa 1)
-    for key, chains in sorted(part.chamfers.items()):
-        for i, (segs, closed) in enumerate(chains):
-            if not closed or (key, i) in moved:
-                continue
-            ring = Loop(segs).polygon().boundary
-            j = next((j for j, h in enumerate(holes) if thr[j] is None and ring.hausdorff_distance(h) <= 0.02), None)
-            if j is not None:
-                thr[j] = key
-                moved.add((key, i))
-    rest = {k: [ch for i, ch in enumerate(v) if (k, i) not in moved] for k, v in part.chamfers.items()}
-    return layers, thr, {k: v for k, v in rest.items() if v}
+            found = [hit.get((pk, j)) for j in group]
+            keys = {at and at[0] for at in found}
+            key = keys.pop() if len(keys) == 1 else None
+            clusters.append((pk, sorted(group), key, found if key else []))
+    thr: list = []
+    for lp in part.thr:
+        edge = lp.polygon().boundary
+        mine = {at[0]: at for at, ring in rings if at not in used and same(ring, edge)}
+        used.update(mine.values())
+        thr.append(mine)
+    return clusters, thr, phoi
+
+
+def _plan_layers(parts: list[PartDrawing]) -> tuple[list, tuple | None, list]:
+    """Chọn cách ghi vát ra ÍT LAYER nhất cho cả file. Trả về (_match của từng linh kiện, khoá vát ghi vào tên layer
+    THR hoặc None, các khoá phải có layer VAT riêng).
+
+    Vát quanh mép phôi luôn ghi vào tên layer phôi. Vát mép hốc ghi vào tên layer phay ('B2 vat C1') và vát mép lỗ
+    ghi vào 'THR vat …' chỉ khi nhờ vậy khỏi cần layer VAT; đã phải có layer VAT cỡ đó, hoặc chỉ vài lỗ được vát, thì
+    mọi lỗ nằm chung layer THR và nét vát nằm ở layer VAT."""
+    plans = [_match(p) for p in parts]
+    kinds: dict[tuple, set] = {}                # hốc -> các khoá vát (None = không vát) có ở độ sâu đó
+    free: dict[tuple, int] = {}                 # khoá vát -> số nét không trùng hốc / lỗ / phôi nào
+    for part, (clusters, thr, phoi) in zip(parts, plans):
+        taken = {at for *_, ats in clusters for at in ats} | set(phoi.values()) | {a for m in thr for a in m.values()}
+        for key, edges in part.chamfers.items():
+            free[key] = free.get(key, 0) + sum((key, i) not in taken for i in range(len(edges)))
+        for pk, _, key, _ in clusters:
+            kinds.setdefault(pk, set()).add(key)
+    holes = [m for _, thr, _ in plans for m in thr]
+    thr_key, alone = None, []
+    for key in sorted(free):
+        extra = sum(key in ks and len(ks) > 1 for ks in kinds.values())     # layer phay bị tách làm 2 vì vát này
+        some = any(key in m for m in holes)
+        every = some and thr_key is None and all(key in m for m in holes)
+        if free[key] or extra > 1 or (some and not every):
+            alone.append(key)
+        elif every:
+            thr_key = key
+    return plans, thr_key, alone
+
+
+def _chamfer_name(key: tuple) -> str:
+    side, c, offset = key
+    return "VAT " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
 
 
 def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None = None) -> list[str]:
-    """Ghi các linh kiện thành 1 file DXF, tên ghi dưới từng cái. Trả về tên layer đã tạo.
+    """Ghi các linh kiện thành 1 file DXF, tên ghi dưới từng cái (layer 0). Trả về tên layer đã tạo.
 
     places: góc trái-dưới (x, y) của từng linh kiện; không có thì xếp thành 1 hàng."""
     doc = ezdxf.new("R2018", units=4)
@@ -721,34 +660,43 @@ def write_drawing(parts: list[PartDrawing], out_path: str, places: list | None =
             doc.layers.new(name, dxfattribs={"color": color})
         return name
 
-    palette = (1, 3, 5, 6, 4, 30, 94, 150, 200, 40)
+    palette = (1, 4, 5, 32, 30, 94, 150, 200, 40, 52)
     depths = sorted({k for p in parts for k in p.pockets})
     colors = {k: palette[i % len(palette)] for i, k in enumerate(depths)}
+    plans, thr_key, alone = _plan_layers(parts)
     x = 0.0
-    for n, part in enumerate(parts):
+    for n, (part, (clusters, _, phoi)) in enumerate(zip(parts, plans)):
         x0, y0, x1, _ = part.bounds
         left, bottom = places[n] if places else (x, 0.0)
         dx, dy = left - x0, bottom - y0
+        done = set()                            # vát đã ghi vào tên layer phôi / phay / lỗ
+        name = f"PHOI {fmt(part.T)}"
+        if phoi:
+            at = phoi.get("F") or phoi["B"]
+            both = len(phoi) == 2 and phoi["F"][0][1] == phoi["B"][0][1]
+            name += f" vat C{fmt(at[0][1])}" + (" TOPBOT" if both else " BOT" if at[0][0] == "B" else "")
+            done.update(phoi.values() if both else [at])
         for lp in part.outline:
-            _add_path(msp, lp.segs, True, layer(f"PHOI {fmt(part.T)}", 7), dx, dy)
-        pockets, thr_cham, chamfers = _merge_chamfers(part)
-        for key in sorted(pockets, key=lambda k: (k[0], k[1], k[2] or 0.0)):
-            side, depth, c = key
-            name = f"{side}{fmt(depth)}" \
-                + (f" vat C{fmt(c)}" if c else "")
-            for lp in pockets[key]:
-                _add_path(msp, lp.segs, True, layer(name, colors[side, depth]), dx, dy)
-        for lp, key in zip(part.thr, thr_cham):
-            name = "THR"
-            if key:
-                side, c, offset = key
-                name += " vat " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
-            _add_path(msp, lp.segs, True, layer(name, 2), dx, dy)
-        for (side, c, offset), chains in sorted(chamfers.items()):
-            name = "VAT " + (f"{fmt(offset)}+" if offset else "") + f"C{fmt(c)}" + (" BOT" if side == "B" else "")
-            for segs, closed in chains:
-                _add_path(msp, segs, closed, layer(name, 8), dx, dy)
-        label = msp.add_text(part.name, height=TEXT_H, dxfattribs={"layer": layer("TEN", 9)})
+            _add_path(msp, lp.segs, True, layer(name, 7), dx, dy)
+        for (side, depth), group, key, ats in sorted(clusters, key=lambda k: (k[0], k[2] or ())):
+            name = f"{side}{fmt(depth)}"
+            if key and key not in alone:
+                name += f" vat C{fmt(key[1])}"
+                done.update(ats)
+            for j in group:
+                _add_path(msp, part.pockets[side, depth][j].segs, True, layer(name, colors[side, depth]), dx, dy)
+        for lp, mine in zip(part.thr, plans[n][1]):
+            if thr_key:
+                done.add(mine[thr_key])
+            name = "THR" + (" vat" + _chamfer_name(thr_key)[3:] if thr_key else "")
+            _add_path(msp, lp.segs, True, layer(name, 6), dx, dy)
+        for key, edges in sorted(part.chamfers.items()):
+            for i, e in enumerate(edges):
+                if (key, i) not in done:
+                    _add_path(msp, e.segs, e.closed, layer(_chamfer_name(key), 2 if key[0] == "B" else 3), dx, dy)
+        for lp in part.engraved:
+            _add_path(msp, lp.segs, True, layer("LASER", 11), dx, dy)
+        label = msp.add_text(part.name, height=TEXT_H, dxfattribs={"layer": "0"})
         if places:      # canh giữa: hình chiếu hẹp hơn chữ vẫn nhận đúng tên
             label.set_placement((left + (x1 - x0) / 2, bottom - TEXT_H), align=TextEntityAlignment.TOP_CENTER)
         else:

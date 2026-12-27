@@ -437,6 +437,10 @@ ZH = {
         "将 STEP 文件导出为加工 DXF 图纸：相同深度同一图层，轮廓闭合，真实圆弧",
     "Lưu bản vẽ 2D": "保存 2D 图纸",
     "Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}": "已导出 {n} 个零件到：\n{fn}\n\n图层：{layers}",
+    "Chữ / mũi tên khắc ({n} nét) nằm ở layer LASER: khắc sâu 0.1 mm, không theo độ sâu trong file 3D.":
+        "刻字 / 箭头（{n} 条线）放在 LASER 图层：雕刻深 0.1 mm，不按 3D 文件中的深度。",
+    "Góc / khe có sẵn trong file 3D hẹp hơn dao (số chỗ dao Ø2 không vào hết | dao Ø1.5 không vào hết):\n{list}":
+        "3D 文件中原有的圆角 / 窄缝小于刀具（Ø2 刀进不去的处数 | Ø1.5 刀进不去的处数）：\n{list}",
     "⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên bản vẽ. Hãy kiểm tra lại các vị trí đó.":
         "⚠ 有 {n} 个曲面或斜面（非 45° 倒角）无法在图纸上表达，请检查这些位置。",
     "Chọn hướng linh kiện ({i}/{n}) – {name}": "选择零件方向（{i}/{n}）– {name}",

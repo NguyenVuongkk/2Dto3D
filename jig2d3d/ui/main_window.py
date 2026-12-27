@@ -1221,7 +1221,19 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         parts, layers = val
         text = tr("Đã xuất {n} linh kiện vào:\n{fn}\n\nCác layer: {layers}", n=len(parts), fn=out,
-                  layers=", ".join(n for n in layers if n != "TEN"))
+                  layers=", ".join(layers))
+        letters = sum(len(p.engraved) for p in parts)
+        if letters:
+            text += "\n\n" + tr("Chữ / mũi tên khắc ({n} nét) nằm ở layer LASER: khắc sâu 0.1 mm, không theo độ sâu "
+                               "trong file 3D.", n=letters)
+        tight: dict = {}
+        for p in parts:
+            for name, counts in p.tight.items():
+                tight[name] = [a + b for a, b in zip(tight.get(name, (0, 0)), counts)]
+        if tight:
+            text += "\n\n" + tr("Góc / khe có sẵn trong file 3D hẹp hơn dao (số chỗ dao Ø2 không vào hết | dao Ø1.5 "
+                               "không vào hết):\n{list}",
+                               list="\n".join(f"{n}: {a} | {b}" for n, (a, b) in sorted(tight.items())))
         skipped = sum(p.skipped for p in parts)
         if skipped:
             text += "\n\n" + tr("⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên "
