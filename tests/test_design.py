@@ -454,3 +454,54 @@ def test_enter_trong_moi_lenh(eng):
             eng.cancel()
             assert not eng.busy, name
     assert ENTER is not None
+
+
+# ------------------------------------------------------------------ đổi hệ trục
+def test_quarter_xoay_theo_ban_tay_phai():
+    assert near(ds.quarter("Z") @ (1, 0, 0), (0, 1, 0)) and near(ds.quarter("X") @ (0, 1, 0), (0, 0, 1))
+    assert near(ds.quarter("Y") @ (0, 0, 1), (1, 0, 0)) and near(ds.quarter("Y", -1) @ ds.quarter("Y"), np.eye(3))
+
+
+def test_doi_truc_ca_khoi_lan_net_dang_ve(eng):
+    cmd(eng, "rec", (0, 0), (100, 60), "ext")
+    choose(eng, 0)
+    cmd(eng, "", "10")
+    cmd(eng, "c", (30, 20), "5")
+    d, before = eng.design, eng.design.state
+    cmd(eng, "hetruc", "", "x")                                    # tấm nằm -> tấm đứng: Y thành Z
+    assert near(ds.solid(d.parts[0]).box, ((0, -10, 0), (100, 0, 60)))
+    c = d.ents[0]
+    assert c.view in ("TREN", "DUOI") and near(ds.to_world(*c.cur[1], c.view), (30, 0, 20))
+    cmd(eng, "n", "")
+    assert not eng.busy and near(ds.solid(d.parts[0]).box, ((0, 0, 0), (100, 10, 60)))
+    assert d.parts[0].features[0].view and abs(ds.solid(d.parts[0]).volume - 60000) < 1e-3
+    d.undo()                                                       # cả lệnh là 1 bước quay lại
+    assert d.state == before
+    cmd(eng, "ht", "", "x", "-x", "")                              # xoay đi xoay lại: đúng chỗ cũ
+    assert near(ds.solid(d.parts[0]).box, ((0, 0, 0), (100, 60, 10))) and near(
+        ds.to_world(*d.ents[0].cur[1], d.ents[0].view), (30, 20, 0))
+
+
+def test_doi_goc_toa_do_va_chi_1_linh_kien(eng):
+    for x in (0, 50):
+        cmd(eng, "rec", (x, 0), (x + 20, 10), "ext")
+        choose(eng, 0)
+        cmd(eng, *(("", "5") if x == 0 else ("", "m", "5")))
+    d = eng.design
+    assert len(d.parts) == 2
+    cmd(eng, "ht", "", "g", (20, 10), "x", "")
+    assert near(ds.solid(d.parts[0]).box, ((-20, -10, -5), (0, 0, 0)))
+    assert near(ds.solid(d.parts[1]).box, ((30, -10, -5), (50, 0, 0)))
+    first = d.parts[0]
+    eng.selection = {d.parts[1].id}
+    cmd(eng, "ht", "z", "n", "")
+    assert d.parts[0] == first and near(ds.solid(d.parts[1]).box, ((0, 0, 0), (10, 20, 5)))
+
+
+def test_doi_truc_khi_chua_co_gi(eng):
+    cmd(eng, "ht", "")
+    assert not eng.busy and any("Chưa có gì" in s for s in eng.errors)
+    cmd(eng, "l", (0, 0), (10, 5), "")
+    cmd(eng, "ht", "", "z", "")                                    # mới có nét, chưa có khối
+    e = eng.design.ents[0]
+    assert e.view == "BANG" and near(e.cur[2], (-5, 10))

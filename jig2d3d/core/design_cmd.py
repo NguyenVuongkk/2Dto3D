@@ -26,7 +26,7 @@ O = (0.0, 0.0)
 
 @dataclass
 class Ask:
-    """1 câu hỏi của lệnh. kind: 'point' | 'number' | 'select' | 'pick' | 'text' | 'corner'."""
+    """1 câu hỏi của lệnh. kind: 'point' | 'number' | 'select' | 'pick' | 'text' | 'corner' | 'key' (chỉ nhận từ khoá)."""
     kind: str
     text: str
     base: tuple | None = None                   # điểm tính toạ độ tương đối, gốc dây kéo
@@ -37,6 +37,7 @@ class Ask:
     parts: bool = True                          # 'select' / 'pick' có nhận linh kiện không
     ents: bool = True
     ortho: bool = True
+    choices: tuple = ()                         # nút bấm cạnh dòng lệnh: (chữ gõ vào, chữ trên nút)
 
 
 @dataclass
@@ -61,6 +62,7 @@ class Engine:
         self.relative = True                     # DYN bật: toạ độ gõ từ điểm thứ 2 là tương đối
         self.log: Callable = lambda text: None
         self.changed: Callable = lambda: None    # bản thiết kế đổi
+        self.refit: Callable = lambda: None      # hình đổi chỗ nhiều: canh lại các khung
         self.last_command = ""
         self.memory = {"fillet": 0.0, "chamfer": (0.0, 0.0), "offset": 1.0, "polygon": 4, "height": 10.0,
                        "circle": 5.0, "last": O}
@@ -940,6 +942,55 @@ def _origin(e: Engine):
         e.design.update_part(ds.transform_part(e.design.part(i), np.eye(3), t))
 
 
+TURNS = {s + a: (a, -1 if s else 1) for a in "XYZ" for s in ("", "-")}
+
+
+def _axes(e: Engine):
+    """Đổi hướng trục X / Y / Z và gốc toạ độ khi vẽ giữa chừng mới thấy sai: xoay từng 90°, thấy ngay trên 5 hình."""
+    d = e.design
+    ids = yield from _select(e, "Chọn linh kiện cần đổi trục <tất cả, kể cả nét đang vẽ>:", ents=False)
+    everything = not ids or len(set(ids)) == len(d.parts)       # đổi cả bản vẽ thì nét chưa thành khối cũng đi theo
+    ids = [p.id for p in d.parts] if everything else ids
+    if not ids and not d.ents:
+        raise SketchError("Chưa có gì để đổi trục.")
+
+    def apply(q, t):
+        d.set_parts(ds.transform_part(p, q, t) if p.id in ids else p for p in d.parts)
+        if everything:
+            d.set_ents(ds.transform_ent(x, q, t) for x in d.ents)
+        e.refit()
+
+    def box():
+        pts = [c for i in ids for c in ds.solid(d.part(i)).box or ()]
+        for x in d.ents if everything else ():
+            pts += [ds.to_world(*q, x.view) for q in sk.bbox([x.cur])]
+        return np.min(pts, axis=0), np.max(pts, axis=0)
+
+    while True:
+        got = yield Ask("key", "Xoay quanh trục (Enter = xong):", keys=(*TURNS, "N", "G"),
+                        choices=(*((k, f"{a} {'+' if s > 0 else '−'}90°") for k, (a, s) in TURNS.items()),
+                                 ("N", "Góc về 0"), ("G", "Chọn gốc mới"), ("", "Xong")))
+        if got is ENTER:
+            return
+        if got in TURNS:
+            apply(ds.quarter(*TURNS[got]), np.zeros(3))
+        elif got == "N":
+            apply(np.eye(3), -box()[0])
+        else:
+            p = yield Ask("point", "Bấm điểm làm gốc toạ độ mới:")
+            if p is ENTER:
+                continue
+            name, _ = ds.axis_of(e.view)
+            k = "XYZ".index(name)
+            how = yield Ask("key", tr("Theo trục {k}: đưa về 0 mặt nhỏ nhất [N], mặt lớn nhất [X], hay giữ nguyên [G] <N>:",
+                                      k=name), keys=("N", "X", "G"), default="N",
+                            choices=(("N", "Mặt nhỏ nhất"), ("X", "Mặt lớn nhất"), ("G", "Giữ nguyên")))
+            t = -np.array(ds.to_world(*p, e.view))
+            lo, hi = box()
+            t[k] = {"N": -lo[k], "X": -hi[k]}.get(how, 0.0)
+            apply(np.eye(3), t)
+
+
 def _new_part(e: Engine):
     name = yield Ask("text", "Tên linh kiện mới (Enter = tự đặt):")
     p = e.design.new_part("" if name is ENTER else name)
@@ -998,14 +1049,15 @@ COMMANDS = {
     "ERASE": _erase, "MOVE": _move, "COPY": _copy, "ROTATE": _rotate, "SCALE": _scale, "MIRROR": _mirror,
     "OFFSET": _offset, "TRIM": _trim, "EXTEND": _extend, "FILLET": _fillet, "CHAMFER": _chamfer, "EXPLODE": _explode,
     "JOIN": _join, "STRETCH": _stretch, "ARRAY": _array, "DIST": _dist,
-    "EXTRUDE": _extrude, "CUT": _cut, "GOC": _origin, "LKMOI": _new_part,
+    "EXTRUDE": _extrude, "CUT": _cut, "GOC": _origin, "HETRUC": _axes, "LKMOI": _new_part,
     "COPYCLIP": _copy_clip, "PASTECLIP": _paste_clip, "UNDO": _undo, "REDO": _redo,
 }
 SHORT = {
     "LINE": "L", "PLINE": "PL", "RECTANG": "REC RECTANGLE", "CIRCLE": "C", "ARC": "A", "ELLIPSE": "EL", "POLYGON": "POL",
     "ERASE": "E DELETE", "MOVE": "M", "COPY": "CO CP", "ROTATE": "RO", "SCALE": "SC", "MIRROR": "MI", "OFFSET": "O",
     "TRIM": "TR", "EXTEND": "EX", "FILLET": "F", "CHAMFER": "CHA", "EXPLODE": "X", "JOIN": "J", "STRETCH": "S",
-    "ARRAY": "AR", "DIST": "DI", "EXTRUDE": "EXT DUN", "CUT": "CAT", "GOC": "G", "LKMOI": "LK", "UNDO": "U",
+    "ARRAY": "AR", "DIST": "DI", "EXTRUDE": "EXT DUN", "CUT": "CAT", "GOC": "G", "HETRUC": "HT TRUC",
+    "LKMOI": "LK", "UNDO": "U",
 }
 ALIASES = {a: k for k in COMMANDS for a in (k, *SHORT.get(k, "").split())}
 KEEP_SELECTION = {"COPYCLIP", "GRIP"}

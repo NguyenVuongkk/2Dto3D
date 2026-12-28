@@ -106,8 +106,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
 Dùng cho linh kiện chỉ có file 3D (mua ngoài, có mặt cong…).
 
 1. Bấm **Nhập 3D → block 2D**, chọn một hoặc nhiều file `.step`/`.stp`.
-   Với từng file, cửa sổ **chọn hướng** hiện ra: bấm vào mặt quay sang phải (hướng **X**), rồi mặt quay ra sau (hướng
-   **Y**); mặt trên (Z) tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều X/Y, **Xoay 90°** và **Giữ hướng gốc**.
+   Với từng file, cửa sổ **chọn hướng** hiện ra: bấm vào mặt quay lên (hướng **Z**), rồi mặt quay sang phải (hướng
+   **X**); hướng Y tự tính, hình 2D xem trước ngay. Kéo chuột để xoay, có nút đảo chiều Z/X, **Xoay 90°** và **Giữ hướng gốc**.
    Linh kiện tròn (ốc, chốt, bạc…) không có hai mặt bên vuông góc: bấm một mặt phẳng ở đầu (vd mặt trên đầu ốc) rồi bấm
    **⬆ Mặt đó hướng LÊN** hoặc **⬇ Mặt đó hướng XUỐNG** – X, Y tự tính, muốn xoay hình chiếu thì dùng **Xoay 90°**.
    Nhấn `Enter` sang file tiếp theo. Phần mềm nhớ hướng của từng file, lần sau chỉ cần `Enter`. Sau cùng lưu file
@@ -213,7 +213,7 @@ F3 bắt điểm, F7 lưới, F8 ORTHO, F9 bước 1 mm, F10 POLAR, F12 DYN (b�
 |---|---|
 | Vẽ | LINE (L), PLINE (PL), RECTANG (REC), CIRCLE (C), ARC (A), ELLIPSE (EL), POLYGON (POL) |
 | Sửa | ERASE (E), MOVE (M), COPY (CO), ROTATE (RO), MIRROR (MI), SCALE (SC), OFFSET (O), TRIM (TR), EXTEND (EX), FILLET (F), CHAMFER (CHA), STRETCH (S), ARRAY (AR), JOIN (J), EXPLODE (X), DIST (DI), UNDO (U) |
-| Khối | EXTRUDE (EXT / DUN), CUT (CAT), GOC (G), LKMOI (LK) |
+| Khối | EXTRUDE (EXT / DUN), CUT (CAT), GOC (G), LKMOI (LK), HETRUC (HT) |
 
 **Tạo khối**
 1. Vẽ biên dạng kín; vòng nằm trong vòng khác là lỗ.
@@ -222,6 +222,10 @@ F3 bắt điểm, F7 lưới, F8 ORTHO, F9 bước 1 mm, F10 POLAR, F12 DYN (b�
 3. `CUT`: chọn biên dạng, mặt bắt đầu (mặc định là mặt gần người nhìn), chiều sâu; Enter = cắt xuyên suốt.
 4. `GOC`: chọn linh kiện, bấm điểm gốc của nó, Enter để đưa điểm đó về gốc toạ độ (hoặc bấm điểm của linh kiện khác để bắt vào
    nhau), rồi chọn mặt đưa về 0 theo trục còn lại.
+5. `HETRUC` (nút **ĐỔI TRỤC**): vẽ giữa chừng mới thấy sai hướng trục. Chọn linh kiện, hoặc Enter = đổi cả bản vẽ kể cả nét chưa
+   đùn; bấm các nút **X / Y / Z ±90°** để xoay quanh trục đó tới khi đúng (5 hình cập nhật ngay), **Góc về 0** đưa góc thấp nhất
+   về gốc, **Chọn gốc mới** rồi bấm 1 điểm để lấy làm gốc, **Xong**. Khối và biên dạng sau đó vẫn sửa tiếp được; `Ctrl+Z` 1 lần là
+   về như trước khi đổi.
 
 MOVE, COPY, ROTATE, MIRROR, ERASE dùng được cho cả linh kiện. Bảng bên phải: nhấp đúp vào bước đùn / cắt để sửa số, chuột phải để
 **Sửa biên dạng** (vẽ lại nét rồi bấm **Xong biên dạng**), bỏ dấu tích để ẩn linh kiện. Linh kiện xoay góc lẻ thì bước nào nằm

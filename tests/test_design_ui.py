@@ -195,6 +195,32 @@ def test_thu_gon_cot_lenh_va_bang_linh_kien(win):
     assert win.tree.isVisible()
 
 
+def test_doi_truc_bang_nut_bam(win):
+    plate(win)
+
+    def press(text):
+        row = win.choice_row
+        next(b for b in (row.itemAt(i).widget() for i in range(row.count())) if b.text() == text).click()
+    assert not win.choices
+    win.run("HETRUC")
+    keys(win, "")
+    QtWidgets.QApplication.processEvents()
+    assert win.minimumSizeHint().width() < 1300                    # hàng nút không làm cửa sổ giãn ra
+    press("X +90°")
+    press("Góc về 0")
+    while win._timer.isActive():
+        QtWidgets.QApplication.processEvents()
+    assert np.allclose(box(win), ((0, 0, 0), (100, 10, 60)))
+    for v in ds.PLANES:                                            # các khung tự canh lại, thấy trọn khối
+        c = win.panes[v].canvas
+        lo, hi = win.extent(v, bare=True)
+        assert c.rect().contains(c.to_px(lo).toPoint()) and c.rect().contains(c.to_px(hi).toPoint()), v
+    press("Xong")
+    assert not win.engine.busy and not win.choice_row.count()
+    win.run("U")
+    assert np.allclose(box(win), ((0, 0, 0), (100, 60, 10)))
+
+
 def test_dang_do_lenh_khong_nhay_sang_hinh_khac(win):
     keys(win, "l", "0,0")
     click(win, "PHAI", (0, 0))

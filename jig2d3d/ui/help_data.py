@@ -383,13 +383,13 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "Hình chiếu: chọn hướng Z rồi X, bật / tắt từng hình, xem trước rồi xuất DXF (hình chiếu bằng ở giữa, 4 hình "
       "bên, 4 hình trục đo ở góc). "
       "Thiết kế 3D: vẽ như AutoCAD ở hình chiếu bằng và 4 hình chiếu phụ (nhấp đúp tên hình để phóng to), EXT đùn, CUT cắt, "
-      "GOC bắt điểm gốc linh kiện vào gốc toạ độ; Ctrl+V dán hình vừa chép trong AutoCAD; Shift + kéo chuột giữa ở hình "
+      "GOC bắt điểm gốc linh kiện vào gốc toạ độ, HETRUC đổi hướng trục X / Y / Z; Ctrl+V dán hình vừa chép trong AutoCAD; Shift + kéo chuột giữa ở hình "
       "chiếu bằng để xoay xem 3D.",
       "导入 3D → 2D 块：把 STEP 文件变成 2D 块，复制到装配图中（生成 3D 时仍使用原始实体）。"
       "3D → 2D 图纸：把 STEP 导出为加工用 DXF（同深度同图层、封闭线、真圆弧）。"
       "投影视图：先选 Z 再选 X，逐个开关视图，预览后导出 DXF（俯视图居中、四侧视图、四角轴测图）。"
       "3D 设计：像 AutoCAD 一样在俯视图和 4 个辅助视图中绘图（双击视图名称放大），EXT 拉伸，CUT 切除，"
-      "GOC 将零件基准点对齐到坐标原点；Ctrl+V 粘贴 AutoCAD 中复制的图形；在俯视图中按住 Shift + 拖动中键旋转查看 3D。")),
+      "GOC 将零件基准点对齐到坐标原点，HETRUC 更改 X / Y / Z 轴方向；Ctrl+V 粘贴 AutoCAD 中复制的图形；在俯视图中按住 Shift + 拖动中键旋转查看 3D。")),
     (("8. Khung lapghep / xuatbanve", "8. lapghep / xuatbanve 框"),
      ("lapghep: khung chữ nhật chứa các block lắp ghép. xuatbanve: khung chữ nhật chọn phần cần xuất, phần "
       "ngoài khung bị bỏ qua. Cả hai không phân biệt hoa thường, có dấu hay không. Khi xuất báo lỗi, hộp thoại "

@@ -109,6 +109,22 @@ def transform_part(p: Part, q, t) -> Part:
     return replace(p, features=tuple(transform_feature(f, q, t) for f in p.features))
 
 
+def transform_ent(e: Ent, q, t) -> Ent:
+    """Dời / xoay nét vẽ trong không gian; xoay góc vuông thì nét nằm sang đúng 1 hình chiếu khác. Độ sâu bỏ qua."""
+    f = transform_feature(Feature(ADD, frame(e.view), (e.cur,), 0.0, 0.0), q, t)
+    return replace(e, view=f.view, cur=f.curves[0])
+
+
+def quarter(axis: str, sign: int = 1) -> np.ndarray:
+    """Ma trận xoay 90° quanh trục X / Y / Z (dương = theo quy tắc bàn tay phải), toàn số nguyên nên không lệch."""
+    a = "XYZ".index(axis)
+    b, c = (a + 1) % 3, (a + 2) % 3
+    q = np.zeros((3, 3))
+    q[a, a] = 1.0
+    q[c, b], q[b, c] = float(sign), -float(sign)
+    return q
+
+
 def lift(view: str, m, t) -> tuple[np.ndarray, np.ndarray]:
     """Phép biến đổi 2D (m, t) trong 1 hình chiếu -> (q, t) trong không gian, giữ nguyên chiều sâu."""
     f = np.array(frame(view))

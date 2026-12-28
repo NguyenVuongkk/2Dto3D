@@ -33,10 +33,11 @@ GROUPS = (
              ("FILLET", "Bo góc"), ("CHAMFER", "Vát góc"), ("STRETCH", "Kéo giãn"), ("ARRAY", "Mảng"),
              ("JOIN", "Nối nét"), ("EXPLODE", "Tách đa tuyến"), ("DIST", "Đo khoảng cách"))),
     ("Khối 3D", (("EXTRUDE", "Đùn biên dạng kín thành khối"), ("CUT", "Cắt khối theo biên dạng kín"),
-                 ("GOC", "Bắt điểm gốc của linh kiện vào gốc toạ độ"), ("LKMOI", "Thêm linh kiện mới"))),
+                 ("GOC", "Bắt điểm gốc của linh kiện vào gốc toạ độ"), ("LKMOI", "Thêm linh kiện mới"),
+                 ("HETRUC", "Đổi hướng trục X / Y / Z và gốc toạ độ khi lỡ vẽ sai hệ trục"))),
 )
-CAPTIONS = {"RECTANG": "RECTANG", "GOC": "BẮT GỐC", "LKMOI": "LK MỚI", "EXTRUDE": "ĐÙN", "CUT": "CẮT"}
-SOLID = {"EXTRUDE", "CUT", "GOC", "LKMOI"}
+CAPTIONS = {"RECTANG": "RECTANG", "GOC": "BẮT GỐC", "LKMOI": "LK MỚI", "HETRUC": "ĐỔI TRỤC", "EXTRUDE": "ĐÙN", "CUT": "CẮT"}
+SOLID = {"EXTRUDE", "CUT", "GOC", "LKMOI", "HETRUC"}
 MODES = (("snap", "BẮT ĐIỂM", "F3", "Bắt điểm: đầu mút, trung điểm, tâm, giao điểm…"),
          ("ortho", "ORTHO", "F8", "Chỉ vẽ ngang / dọc (giữ Shift để đổi tạm)"),
          ("polar", "POLAR", "F10", "Tự dóng theo góc 45°"),
@@ -257,6 +258,8 @@ class DesignWindow(QtWidgets.QMainWindow):
         self.engine.log = self.say
         self.engine.changed = self.design_changed
         self.engine.refs = self.refs
+        self.engine.refit = lambda: setattr(self, "_want_fit", True)
+        self._want_fit = False                   # tính xong hình chiếu thì canh lại các khung
         saved = str(self.settings.value("design_modes", ",".join(sorted(ON_FIRST)))).split(",")
         self.modes = {key: key in saved for key, *_ in MODES}
         self.engine.relative = self.modes["dyn"]
@@ -373,6 +376,9 @@ class DesignWindow(QtWidgets.QMainWindow):
         self.line = CommandLine(self)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.lb_prompt)
+        self.choice_row, self.choices = QtWidgets.QHBoxLayout(), ()      # nút của câu hỏi, vd xoay trục X / Y / Z
+        self.choice_row.setSpacing(3)
+        row.addLayout(self.choice_row)
         row.addWidget(self.line, 1)
 
         # ---- thanh báo đang sửa biên dạng
@@ -495,7 +501,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         """Khung đang vẽ. Lệnh đang dở thì vẫn ở khung cũ, trừ khi chưa chấm điểm nào."""
         e = self.engine
         if view != e.view and e.busy:
-            started = e.ask.base is not None or e._picked or e.design.state is not e._before
+            started = e.ask.kind != "key" and (e.ask.base is not None or e._picked or e.design.state is not e._before)
             if started:
                 self.say(tr("Lệnh đang dở ở {v}. Bấm Esc để huỷ rồi mới sang hình khác.", v=tr(TITLES[e.view]).lower()))
                 return
@@ -699,6 +705,8 @@ class DesignWindow(QtWidgets.QMainWindow):
             self._proj = {v: {i: c for i, c in g.items() if i in alive} for v, g in self._proj.items()}
             self._project(self.engine.view)
             self._timer.start()
+        if self._want_fit:
+            self._timer.start()
         for p in self.panes.values():
             p.canvas.forget()
         self._tree()
@@ -722,6 +730,9 @@ class DesignWindow(QtWidgets.QMainWindow):
         """Mỗi vòng sự kiện tính 1 hình để giao diện không đứng lâu."""
         if not self._stale:
             self._timer.stop()
+            if self._want_fit:
+                self._want_fit = False
+                self.fit_all()
             return
         self._project(next(v for v in ds.PLANES if v in self._stale))
 
@@ -793,9 +804,25 @@ class DesignWindow(QtWidgets.QMainWindow):
             text = tr("Gõ lệnh:")
         else:
             keys = [k for k in a.keys if f"[{k}" not in a.text and f" {k} =" not in a.text]
-            text = tr(a.text) + (f" [{'/'.join(keys)}]" if keys else "")
+            text = tr(a.text) + (f" [{'/'.join(keys)}]" if keys and not a.choices else "")
         self.lb_prompt.setText(text)
+        self._show_choices(a.choices if a else ())
         self.redraw()
+
+    def _show_choices(self, choices: tuple):
+        if choices == self.choices:
+            return
+        self.choices = choices
+        while self.choice_row.count():
+            b = self.choice_row.takeAt(0).widget()
+            b.hide()
+            b.deleteLater()
+        for key, text in choices:
+            b = QtWidgets.QPushButton(tr(text), self.centralWidget())
+            b.setFocusPolicy(Q.NoFocus)
+            b.setToolTip(tr("Gõ {k}", k=key or "Enter"))
+            b.clicked.connect(lambda _=False, k=key: self.typed_line(k))
+            self.choice_row.addWidget(b)
 
     def _moved(self, view: str, u: float, v: float):
         p = ds.to_world(u, v, view)
@@ -915,6 +942,8 @@ class DesignWindow(QtWidgets.QMainWindow):
                 m.addAction(tr("Đổi tên"), lambda: self.rename_part(p))
                 m.addAction(tr("Đổi màu"), lambda: self.recolor_part(p))
                 m.addAction(tr("Bắt điểm gốc của linh kiện vào gốc toạ độ"), lambda: self._run_on(p, "GOC"))
+                m.addAction(tr("Đổi hướng trục X / Y / Z và gốc toạ độ khi lỡ vẽ sai hệ trục"),
+                            lambda: self._run_on(p, "HETRUC"))
                 m.addAction(tr("Xoá linh kiện"), lambda: self._edit(lambda: self.design.remove([p.id])))
             else:
                 m.addAction(tr("Sửa số"), lambda: self.edit_feature(p, k))
