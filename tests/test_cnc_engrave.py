@@ -1,4 +1,4 @@
-"""Layer 'CNC khac chu': nét và chữ khắc bằng dao vát 90° sâu 0.15 mm."""
+"""Layer 'CNC khac chu' / 'CNC 刻字': nét và chữ khắc bằng dao vát 90° sâu 0.15 mm."""
 import ezdxf
 import pytest
 
@@ -14,6 +14,12 @@ from jig2d3d.core.solid import build_solid, mesh_volume
     ("CNC khac chu BOT", 90, 0.15, "B"),
     ("BOT_CNC_KHAC_CHU", 90, 0.15, "B"),
     ("CNC khac chu V60 sau 0.2", 60, 0.2, "F"),
+    ("CNC 刻字", 90, 0.15, "F"),
+    ("cnc刻字", 90, 0.15, "F"),
+    ("CNC_刻字", 90, 0.15, "F"),
+    ("CNC 刻字 BOT", 90, 0.15, "B"),
+    ("BOT CNC 刻字", 90, 0.15, "B"),
+    ("CNC 刻字 V60 sau 0.2", 60, 0.2, "F"),
 ])
 def test_parse(name, angle, depth, side):
     r = parse_layer(name)
@@ -23,6 +29,7 @@ def test_parse(name, angle, depth, side):
 def test_other_names_unchanged():
     assert parse_layer("CNC").kind == "IGNORE"
     assert parse_layer("CNC khac chung").kind == "IGNORE"
+    assert parse_layer("刻字").kind == "LASER"
 
 
 def _model(tmp_path, fill):
@@ -35,7 +42,7 @@ def _model(tmp_path, fill):
     return JigModel(str(path))
 
 
-@pytest.mark.parametrize("layer", ["CNC khac chu", "CNC khac chu BOT"])
+@pytest.mark.parametrize("layer", ["CNC khac chu", "CNC khac chu BOT", "CNC 刻字", "CNC 刻字 BOT"])
 def test_line_groove(tmp_path, layer):
     m = _model(tmp_path, lambda s: s.add_line((10, 30), (60, 30), dxfattribs={"layer": layer}))
     assert not m.issues
