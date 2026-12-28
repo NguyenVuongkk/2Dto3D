@@ -174,6 +174,77 @@ def test_chosen_view_is_used_saved_and_previewed(tmp_path):
         drawing.close()
 
 
+def test_labels_can_be_hidden_and_undone(tmp_path):
+    from PySide6 import QtCore, QtTest
+
+    from jig2d3d.ui.asm_pdf import AsmDrawing, bom_sections
+    from jig2d3d.ui.pdf_view_dialog import PdfViewDialog
+    _device()
+    asm = build_asm(tmp_path, 5)
+    rows = [s.rows for s in bom_sections(asm)]
+    drawing = AsmDrawing(asm, "x", ["#888888"] * 5)
+    try:
+        dlg = PdfViewDialog(None, drawing, (42.0, 32.0))
+        dlg.redraw()
+
+        def ink(i):
+            """Trong khung chữ của chú thích i có nét mực không."""
+            r = boxes[i].toRect()
+            img = dlg.page.pixmap().toImage()
+            k = img.devicePixelRatio()
+            return any(img.pixelColor(int(x * k), int(y * k)).lightness() < 128
+                       for x in range(r.left(), r.right()) for y in range(r.top(), r.bottom()))
+        boxes = dict(dlg.page.boxes)
+        full = dlg.page.pixmap().toImage()
+        assert len(boxes) == dlg.labels.count() == 5 and all(map(ink, boxes)) and not dlg.btn_undo.isEnabled()
+
+        QtTest.QTest.mouseClick(dlg.page, QtCore.Qt.LeftButton, pos=boxes[2].center().toPoint())      # bấm trên hình
+        assert drawing.muted == {2} and dlg.labels.item(2).checkState() == QtCore.Qt.Unchecked
+        assert [ink(i) for i in range(5)] == [True, True, False, True, True]                          # cái khác giữ nguyên chỗ
+        QtTest.QTest.mouseClick(dlg.page, QtCore.Qt.LeftButton, pos=boxes[2].center().toPoint())      # chỗ trống: không có gì
+        assert drawing.muted == {2}
+        dlg.labels.item(0).setCheckState(QtCore.Qt.Unchecked)                                          # bỏ tích trong danh sách
+        assert drawing.muted == {0, 2} and not ink(0)
+        dlg.redraw()                                                                                  # đổi góc vẫn giữ
+        assert drawing.muted == {0, 2} and set(dlg.page.boxes) == {1, 3, 4}
+
+        dlg.btn_all.click()
+        assert not drawing.muted and dlg.page.pixmap().toImage() == full
+        assert dlg.btn_undo.shortcut().toString() == "Ctrl+Z"
+        dlg.btn_undo.click()                                                                          # lùi từng bước
+        assert drawing.muted == {0, 2}
+        dlg.btn_undo.click()
+        assert drawing.muted == {2}
+        dlg.btn_undo.click()
+        assert not drawing.muted and not dlg.btn_undo.isEnabled() and dlg.page.pixmap().toImage() == full
+        assert [s.rows for s in bom_sections(asm)] == rows
+    finally:
+        drawing.close()
+
+
+def test_hidden_label_is_missing_in_the_pdf_for_this_export_only(tmp_path, monkeypatch):
+    from jig2d3d.ui import asm_panel, asm_pdf
+    _device()
+    asm = build_asm(tmp_path, 3)
+    out = tmp_path / "ra.pdf"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *a, **k: None)
+    heads, arrow = [], asm_pdf._arrow_head
+    monkeypatch.setattr(asm_pdf, "_arrow_head", lambda *a, **k: (heads.append(1), arrow(*a, **k)))
+    counts = []
+    for hide in ({1}, set()):
+        def choose(dlg, hide=hide):
+            assert not dlg.drawing.muted                          # mở lại là hiện đủ
+            dlg.set_muted(hide)
+            heads.clear()
+            return QtWidgets.QDialog.Accepted
+        monkeypatch.setattr(asm_panel, "run_dialog", choose)
+        asm_panel.ask_export_pdf(None, asm, "ra", 0.0)
+        assert out.read_bytes().startswith(b"%PDF")
+        counts.append(len(heads))
+    assert counts == [2, 3]
+
+
 def test_export_flow_remembers_view(tmp_path, monkeypatch):
     from jig2d3d.ui import asm_panel, pdf_view_dialog
     _device()

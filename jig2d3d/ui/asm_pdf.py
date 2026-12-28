@@ -272,9 +272,14 @@ def order_info(asm: Assembly) -> list[str]:
     return out
 
 
+def label_text(p, qty: int) -> str:
+    """Chữ chú thích 1 linh kiện: chỉ tên thay thế, chưa đặt thì mã bản vẽ; kèm số lượng."""
+    return part_code(p) + (f" (×{qty})" if qty > 1 else "")
+
+
 def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> list[str]:
-    """Các dòng chú thích 1 linh kiện, nằm trên đường dẫn: chỉ tên thay thế, chưa đặt thì mã bản vẽ; kèm số lượng."""
-    return wrap_text(fm, part_code(p) + (f" (×{qty})" if qty > 1 else ""), LABEL_W)
+    """Các dòng chú thích 1 linh kiện, nằm trên đường dẫn."""
+    return wrap_text(fm, label_text(p, qty), LABEL_W)
 
 
 def table_order(asm: Assembly, parts: list) -> list:
@@ -677,6 +682,7 @@ class AsmDrawing:
         self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), [] if asm.overview else order_info(asm),
                                                                      "" if asm.overview else asm.qr))
         self.groups, self.areas = label_groups(asm)
+        self.muted: frozenset[int] = frozenset()    # chú thích người dùng tắt ở hộp xem trước (số thứ tự trong groups), không lưu lại
         self._labels: dict[int, Labels] = {}
         self.scene = Scene(asm, explode)
         self.pins = pin_axes(asm, self.scene.offsets)
@@ -690,6 +696,16 @@ class AsmDrawing:
         if px not in self._labels:
             self._labels[px] = make_labels(self.device, px, [(self.asm.parts[g[0]], len(g)) for g in self.groups])
         return self._labels[px]
+
+    def label_names(self) -> list[str]:
+        """Chữ của từng chú thích, theo thứ tự groups."""
+        return [label_text(self.asm.parts[g[0]], len(g)) for g in self.groups]
+
+    def label_boxes(self, d: Drawing) -> list[QtCore.QRectF]:
+        """Khung chữ của từng chú thích trên giấy (kể cả cái đang tắt)."""
+        area = d.page.area
+        return [QtCore.QRectF(area.left() if s.left else area.right() - w, s.top, w, d.labels.height)
+                for w, s in zip(d.labels.widths, d.layout.spots)]
 
     def _ends(self) -> list:
         return [p for a in self.pins for p in a]
@@ -768,7 +784,7 @@ class AsmDrawing:
         return out.convertToFormat(QtGui.QImage.Format_Grayscale8) if self.mono else out      # đen trắng: file nhẹ hơn
 
     def paint(self, pt: QtGui.QPainter, d: Drawing, image: QtGui.QImage):
-        """Vẽ cả trang, đơn vị 0,1 mm."""
+        """Vẽ cả trang, đơn vị 0,1 mm. Chú thích trong `muted` bỏ cả chữ lẫn mũi tên, các chú thích khác giữ nguyên chỗ."""
         page, labels, lay = d.page, d.labels, d.layout
         W, H = page.size
         black = QtGui.QColor("#111111")
@@ -795,7 +811,8 @@ class AsmDrawing:
         fm = QtGui.QFontMetricsF(f, self.device)
         pt.setFont(f)
         paths = []
-        for tw, tip, slot in zip(labels.widths, d.anchors, lay.spots):
+        shown = [v for i, v in enumerate(zip(labels.texts, labels.widths, d.anchors, lay.spots)) if i not in self.muted]
+        for _, _, tip, slot in shown:
             ly = slot.top + labels.line
             paths.append([QtCore.QPointF(page.area.left() if slot.left else page.area.right(), ly), QtCore.QPointF(slot.elbow, ly),
                           QtCore.QPointF(*tip)])
@@ -803,7 +820,7 @@ class AsmDrawing:
             pt.setPen(QtGui.QPen(QtGui.QColor(color), thick, QtCore.Qt.SolidLine, QtCore.Qt.FlatCap, QtCore.Qt.RoundJoin))
             for path in paths:
                 pt.drawPolyline(path)
-        for lines, tw, tip, slot in zip(labels.texts, labels.widths, d.anchors, lay.spots):
+        for lines, tw, tip, slot in shown:
             tx = page.area.left() if slot.left else page.area.right() - tw
             ly = slot.top + labels.line
             pt.setPen(QtGui.QPen(black, 3))
