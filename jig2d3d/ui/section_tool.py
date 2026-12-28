@@ -1,6 +1,6 @@
 """Mặt cắt X / Y / Z của khung xem trước bộ lắp ghép: cắt bỏ nửa bộ ở 1 vị trí và tô kín chỗ bị cắt.
 
-Khối 3D không bị sửa: card màn hình chỉ thôi vẽ nửa bị bỏ (mặt phẳng cắt gắn vào từng mapper) nên kéo thanh trượt vẫn
+Khối 3D không bị sửa: card màn hình chỉ thôi vẽ nửa bị bỏ (mặt phẳng cắt gắn vào từng mapper) nên kéo mặt cắt vẫn
 mượt. Phần tô kín (`cut_faces`) tính riêng cho những linh kiện mặt cắt đi qua, gộp thành 1 vật thể."""
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..i18n import tr
+from . import theme
+from .drag_arrow import DragArrow
 
 AXES = ("X", "Y", "Z")
 TIPS = {"X": "Cắt bộ jig bằng mặt phẳng vuông góc trục X (nhìn từ Trái / Phải). Bấm lại để tắt.",
@@ -119,9 +121,6 @@ class SectionTool(QtCore.QObject):
         h.setContentsMargins(0, 0, 0, 0)
         self.label = QtWidgets.QLabel()
         h.addWidget(self.label)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.slider.setMinimumWidth(120)
-        h.addWidget(self.slider, 1)
         self.spin = QtWidgets.QDoubleSpinBox()
         self.spin.setDecimals(1)
         self.spin.setSuffix(" mm")
@@ -133,8 +132,13 @@ class SectionTool(QtCore.QObject):
         self.btn_flip.setAutoDefault(False)
         self.btn_flip.clicked.connect(self.flip)
         h.addWidget(self.btn_flip)
+        hint = QtWidgets.QLabel(tr("Kéo mũi tên đỏ trên hình để dời mặt cắt."))
+        theme.set_prop(hint, role="muted")
+        h.addWidget(hint)
+        h.addStretch(1)
         self.row.hide()
-        self.slider.valueChanged.connect(lambda v: self.move_to(self._range[0] + v / 10))
+        self.arrow = DragArrow(plotter)        # mũi tên kéo mặt cắt ngay trên hình
+        self.arrow.moved.connect(self.move_to)
         self.spin.valueChanged.connect(lambda v: self.move_to(self._range[0] + v))
 
     # ------------------------------------------------------------------ thao tác
@@ -161,7 +165,8 @@ class SectionTool(QtCore.QObject):
     def move_to(self, at: float):
         if self.axis is None:
             return
-        self.at = self._at[self.axis] = at
+        lo, hi = self._range
+        self.at = self._at[self.axis] = min(max(at, lo), hi)
         self.changed.emit()
 
     def flip(self):
@@ -175,19 +180,21 @@ class SectionTool(QtCore.QObject):
             actor.GetMapper().AddClippingPlane(self._plane)
 
     def _measure_range(self):
-        """Bộ dài / rộng / cao tới đâu trên trục đang cắt, theo vị trí đang vẽ (kể cả mức tách)."""
-        k = self.axis
-        b = [(m.bounds[2 * k] + a.GetPosition()[k], m.bounds[2 * k + 1] + a.GetPosition()[k])
-             for m, a, *_ in self.items()]
-        self._range = (min(x[0] for x in b), max(x[1] for x in b)) if b else (0.0, 0.0)
+        """Bộ dài / rộng / cao tới đâu trên trục đang cắt, theo vị trí đang vẽ (kể cả mức tách); tâm bộ để đặt mũi tên."""
+        b = np.array([np.reshape(m.bounds, (3, 2)) + np.reshape(a.GetPosition(), (3, 1)) for m, a, *_ in self.items()])
+        lo, hi = (b[:, :, 0].min(axis=0), b[:, :, 1].max(axis=0)) if len(b) else (np.zeros(3), np.zeros(3))
+        self._range = float(lo[self.axis]), float(hi[self.axis])
+        self._middle = (lo + hi) / 2
 
     def _show_position(self):
         lo, hi = self._range
-        for w, scale in ((self.slider, 10), (self.spin, 1)):
-            w.blockSignals(True)
-            w.setRange(0, round((hi - lo) * 10) if scale == 10 else hi - lo)
-            w.setValue(round((self.at - lo) * 10) if scale == 10 else self.at - lo)
-            w.blockSignals(False)
+        self.spin.blockSignals(True)
+        self.spin.setRange(0, hi - lo)
+        self.spin.setValue(self.at - lo)
+        self.spin.blockSignals(False)
+        at = self._middle.copy()
+        at[self.axis] = self.at
+        self.arrow.show_at(self.axis, at)
 
     def refresh(self):
         """Áp mặt cắt theo vị trí, màu, trạng thái ẩn / hiện hiện tại của các khối. Không tự render."""
@@ -204,6 +211,7 @@ class SectionTool(QtCore.QObject):
             self._clipped = on
         if not on:
             self._cuts = {}
+            self.arrow.hide()
             return
         k = self.axis
         self._measure_range()

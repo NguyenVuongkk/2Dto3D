@@ -1096,6 +1096,7 @@ class AssemblyView(QtWidgets.QWidget):
         self._press = None
         self.faces.action.toggled.connect(lambda on: self.hide_bar.hide())
         self.plotter.interactor.installEventFilter(self)
+        self.section.arrow.watch()             # sau cùng: bấm trúng mũi tên thì không chọn linh kiện / mặt đo
         self._active_hit: tuple[str, str] | None = None
         shapes: dict[int, tuple] = {}                    # ốc, chốt lặp lại dùng chung 1 lưới (toạ độ riêng)
         for p in asm.parts:

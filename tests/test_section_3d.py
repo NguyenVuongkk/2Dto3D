@@ -38,7 +38,6 @@ def test_buttons_cut_move_and_restore(ui):  # noqa: F811
     assert all(a.GetMapper().GetClippingPlanes().GetNumberOfItems() == 1 for a in (*view.actors, *view.edges))
     assert s.cap.GetBounds()[0] == pytest.approx(100, abs=0.01)
     s.spin.setValue(35)                                 # A_BASE, B_Z5 thứ nhất, C_Z4
-    assert s.slider.value() == 350
     assert len(set(s._cap_part)) == 3
     first = next(i for i in set(s._cap_part) if asm.parts[i].x0 == 20 and asm.parts[i].y0 == 20)
     asm.parts[first].shown = False
@@ -91,3 +90,55 @@ def test_buttons_fit_beside_table(ui):  # noqa: F811
     if view.fontMetrics().horizontalAdvance("Phối cảnh") > 70:
         pytest.skip("máy test không có font thật")
     assert all(view.bar.widgetForAction(a).isVisible() for a in view.section.actions)
+
+
+def _drag(view, start, move):
+    """Kéo chuột trái từ start, dời move (px, y hướng lên)."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+    E, Qt, w = QtCore.QEvent, QtCore.Qt, view.plotter.interactor
+    k = w.devicePixelRatioF()
+    a = QtCore.QPointF(start[0] / k, w.height() - start[1] / k)
+    b = a + QtCore.QPointF(move[0] / k, -move[1] / k)
+    for kind, pos, btn, held in ((E.MouseButtonPress, a, Qt.LeftButton, Qt.LeftButton), (E.MouseMove, b, Qt.NoButton, Qt.LeftButton),
+                                 (E.MouseButtonRelease, b, Qt.LeftButton, Qt.NoButton)):
+        QtWidgets.QApplication.sendEvent(w, QtGui.QMouseEvent(kind, pos, w.mapToGlobal(pos), btn, held, Qt.NoModifier))
+
+
+@pytest.mark.parametrize("axis", (0, 1, 2))
+def test_cut_follows_arrow_under_the_mouse(ui, axis):  # noqa: F811
+    _, view, _ = ui
+    s = view.section
+    set_view(view.plotter, "ISO", 1.2)
+    s.actions[axis].trigger()
+    for sign in (1, -1):
+        c, u, rate = s.arrow.layout()
+        before = s.at
+        _drag(view, c, u * rate * 4 * sign)              # kéo dọc mũi tên đoạn ứng với 4 mm
+        assert s.at - before == pytest.approx(4 * sign, abs=0.05)
+        assert np.allclose(s.arrow.layout()[0] - c, u * rate * 4 * sign, atol=1.0)      # mũi tên nằm đúng dưới chuột
+        assert view.selected is None                     # kéo mũi tên không phải bấm chọn linh kiện
+    _drag(view, s.arrow.layout()[0], u * rate * 5000)
+    assert s.at == pytest.approx(s._range[1])            # không chạy ra ngoài bộ
+
+
+def test_arrow_when_looking_straight_at_the_cut(ui):  # noqa: F811
+    _, view, _ = ui
+    s = view.section
+    for key, away in (("FRONT", 1), ("BACK", -1)):
+        set_view(view.plotter, key)
+        if s.axis is None:
+            s.actions[1].trigger()
+        before, (c, _, _) = s.at, s.arrow.layout()
+        _drag(view, c, (0, 20))                          # kéo lên: mặt cắt ra xa người xem
+        assert (s.at - before) * away > 0
+
+
+def test_arrow_off_leaves_mouse_alone(ui):  # noqa: F811
+    asm, view, _ = ui
+    s = view.section
+    s.actions[1].trigger()
+    s.actions[1].trigger()
+    assert not s.arrow.actor.GetVisibility()
+    set_view(view.plotter, "TOP")
+    _mouse(view, _at(view, 75, 35, 15))
+    assert view.selected is asm.parts[2]

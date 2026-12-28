@@ -575,7 +575,7 @@ ZH = {
     "Cắt bộ jig bằng mặt phẳng nằm ngang (nhìn từ Trên / Dưới). Bấm lại để tắt.": "用水平面剖切治具（从上 / 下看）。再次点击关闭。",
     "Khoảng cách từ mép trái / mép trước / đáy bộ jig tới mặt cắt": "从治具左边 / 前边 / 底面到剖面的距离",
     "Mặt cắt {axis}:": "剖面 {axis}：", "Giữ lại nửa bên kia của mặt cắt": "保留剖面的另一半",
-    "Đảo chiều": "反向",
+    "Đảo chiều": "反向", "Kéo mũi tên đỏ trên hình để dời mặt cắt.": "拖动图上的红色箭头可移动剖面。",
     "Đo mặt": "测量面距",
     "Đo khoảng cách giữa 2 mặt: bấm mặt thứ nhất rồi mặt thứ hai. Bấm tiếp mặt khác để đo lại, Esc để bỏ mặt đang chọn.":
         "测量两个面之间的距离：先点第一个面，再点第二个面。继续点其他面可重新测量，按 Esc 取消已选的面。",
