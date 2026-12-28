@@ -188,58 +188,6 @@ Bấm **Hình chiếu**. Đang mở bản vẽ thì chọn lấy khối từ **b
 thấy. Tỷ lệ 1:1. Mỗi hình là 1 block `XEM_…` để kéo đi cả hình; nét thấy ở layer `XEM_NET`, nét khuất ở `XEM_KHUAT` (nét đứt).
 Chép các block này vào bản vẽ gia công thì phần mềm bỏ qua khi đọc. Bản vẽ có dao vát V thì hình chiếu có đủ phần vát V.
 
-## Thiết kế 3D
-Bấm **Thiết kế 3D** để mở cửa sổ vẽ: hình chiếu bằng ở giữa, 4 hình chiếu phụ ở 4 phía (hình nằm phía nào thì nhìn từ phía đó,
-như bộ hình chiếu ở trên). Vẽ biên dạng kín ở hình nào rồi đùn / cắt thì 4 hình còn lại tự hiện hình chiếu tương ứng.
-
-**Khung hình**
-- Nhấp đúp vào tên hình (hoặc nút ⤢, `Ctrl+1`…`Ctrl+5`) để phóng to hình đó lên vẽ, làm lại lần nữa để thu về. `Ctrl+0`: thu vừa.
-- Hình chiếu bằng chiếm chỗ nhiều nhất, 4 hình phụ để nhỏ quanh nó. **Kéo ranh giới** giữa 2 khung để cho hình phụ to / nhỏ tuỳ ý;
-  nút **–** trên mỗi hình thu gọn hình đó thành 1 dải hẹp, các hình còn lại to ra lấp chỗ; nút **+** mở lại. Phần mềm nhớ cỡ cho lần sau; chuột phải →
-  **4 hình phụ về cỡ ban đầu** để đặt lại.
-- Cột **Lệnh** bên trái và bảng **Linh kiện** bên phải cũng có nút **–** / **+** để thu gọn, nhường chỗ cho vùng vẽ (gõ lệnh vẫn
-  dùng được bình thường).
-- Hình phụ vẽ cùng tỉ lệ và gióng thẳng hàng với hình chiếu bằng; khung hẹp quá thì hình đó tự nhỏ lại cho vừa.
-- Dấu tròn có mũi tên X / Y / Z là **gốc toạ độ**, bắt điểm được. Toạ độ gõ vào tính theo màn hình: ngang sang phải, dọc lên trên.
-- Chỉ **hình chiếu bằng** xoay được: **Shift + kéo chuột giữa**, hoặc nút **Xem 3D**. Gọi lệnh vẽ là tự về nhìn thẳng. 4 hình phụ
-  luôn đứng yên.
-
-**Thao tác như AutoCAD**: gõ lệnh ở bất cứ đâu, phím cách / Enter / chuột phải = xong hoặc nhắc lại lệnh trước, Esc = huỷ; kéo
-khung trái → phải chọn hình nằm trọn, phải → trái chọn cả hình chạm khung; giữ Shift để bỏ chọn; kéo chấm xanh để sửa nét;
-con lăn phóng, chuột giữa dịch. Toạ độ: `10,20`, `@10,20`, `@50<30`, `#10,20`, hoặc rê chuột theo hướng rồi gõ 1 số.
-F3 bắt điểm, F7 lưới, F8 ORTHO, F9 bước 1 mm, F10 POLAR, F12 DYN (bật: số gõ từ điểm thứ 2 tính từ điểm trước).
-
-| Nhóm | Lệnh (tên tắt) |
-|---|---|
-| Vẽ | LINE (L), PLINE (PL), RECTANG (REC), CIRCLE (C), ARC (A), ELLIPSE (EL), POLYGON (POL) |
-| Sửa | ERASE (E), MOVE (M), COPY (CO), ROTATE (RO), MIRROR (MI), SCALE (SC), OFFSET (O), TRIM (TR), EXTEND (EX), FILLET (F), CHAMFER (CHA), STRETCH (S), ARRAY (AR), JOIN (J), EXPLODE (X), DIST (DI), UNDO (U) |
-| Khối | EXTRUDE (EXT / DUN), CUT (CAT), GOC (G), LKMOI (LK), HETRUC (HT) |
-
-**Tạo khối**
-1. Vẽ biên dạng kín; vòng nằm trong vòng khác là lỗ.
-2. `EXT`: chọn biên dạng, nhập mặt bắt đầu (toạ độ theo trục vuông góc với hình), rồi chiều cao (dương = về phía người nhìn). Gõ
-   `M` trước khi nhập chiều cao thì thành linh kiện mới, không thì đùn thêm vào linh kiện đang vẽ (dòng in đậm).
-3. `CUT`: chọn biên dạng, mặt bắt đầu (mặc định là mặt gần người nhìn), chiều sâu; Enter = cắt xuyên suốt.
-4. `GOC`: chọn linh kiện, bấm điểm gốc của nó, Enter để đưa điểm đó về gốc toạ độ (hoặc bấm điểm của linh kiện khác để bắt vào
-   nhau), rồi chọn mặt đưa về 0 theo trục còn lại.
-5. `HETRUC` (nút **ĐỔI TRỤC**): vẽ giữa chừng mới thấy sai hướng trục. Chọn linh kiện, hoặc Enter = đổi cả bản vẽ kể cả nét chưa
-   đùn; bấm các nút **X / Y / Z ±90°** để xoay quanh trục đó tới khi đúng (5 hình cập nhật ngay), **Góc về 0** đưa góc thấp nhất
-   về gốc, **Chọn gốc mới** rồi bấm 1 điểm để lấy làm gốc, **Xong**. Khối và biên dạng sau đó vẫn sửa tiếp được; `Ctrl+Z` 1 lần là
-   về như trước khi đổi.
-
-MOVE, COPY, ROTATE, MIRROR, ERASE dùng được cho cả linh kiện. Bảng bên phải: nhấp đúp vào bước đùn / cắt để sửa số, chuột phải để
-**Sửa biên dạng** (vẽ lại nét rồi bấm **Xong biên dạng**), bỏ dấu tích để ẩn linh kiện. Linh kiện xoay góc lẻ thì bước nào nằm
-nghiêng so với cả 5 hình chỉ còn sửa được số.
-
-**Lấy hình từ AutoCAD**
-- Chọn hình trong AutoCAD, `Ctrl+C`, sang cửa sổ này bấm `Ctrl+V` rồi chọn điểm chèn. Máy phải có AutoCAD (phần mềm gọi
-  `accoreconsole.exe` chạy ngầm để đọc), mỗi lần dán chờ vài giây.
-- **Nhập DXF / DWG** hoặc kéo thả file vào cửa sổ. DWG cũng cần AutoCAD; DXF thì không.
-- Lấy đường thẳng, cung, tròn, elip, đa tuyến, spline, kể cả trong block. Chữ, kích thước, hatch không lấy, phần mềm báo số lượng.
-
-**Lưu / xuất**: file thiết kế `.jig3d` mở lại sửa tiếp được. **Xuất STEP**: mỗi linh kiện 1 chi tiết có tên và màu. **Xuất DXF hình
-chiếu**: 5 hình, mỗi hình 1 block `XEM_…`; nút NÉT KHUẤT đang bật thì có cả nét khuất. Linh kiện đang ẩn không được xuất.
-
 ## Lắp ghép các linh kiện (khung `lapghep`)
 Gộp thêm vào cùng file DXF một **khung chữ nhật** vẽ trên layer `lapghep` (không phân biệt hoa/thường, dấu). Cũng được nếu đặt cả khung thành **1 block tên `lapghep`** (nét bên trong layer nào cũng được). Trong
 khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = bản vẽ linh kiện, có layer `PHOI <dày>` và
