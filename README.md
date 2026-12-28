@@ -411,6 +411,7 @@ nhiều; số nét đếm được và mọi cảnh báo vẫn như cũ.
 | Loại | Mẫu tên | Ý nghĩa | Vẽ nét |
 |---|---|---|---|
 | Phôi (bắt buộc) | `PHOI 6`, `PHOI6`, `PHOI_6`, `6T` | Biên dạng phôi, dày 6 mm (chỉ ghi số chiều dày liền chữ `T`, bỏ chữ PHOI: `6T` = `PHOI 6`) | 1 đường kín |
+| Phôi ghi kèm vật liệu | `A6061 20T`, `Durostone 5T`, `FR4 8T`, `FR4 8T vat C1` | Vật liệu + chiều dày liền chữ `T`, bằng `PHOI 20`, `PHOI 5`… Nhận các vật liệu thông dụng (nhôm A6061 / A5052 / A7075, Durostone, FR4, Bakelite, POM, SUS304, SKD11, S45C…) và mọi vật liệu trong Cài đặt → Vật liệu; tên khác (vd `KHUNG 5T`) thì không coi là phôi. Tên layer chỉ dùng để lấy chiều dày, không tự chọn vật liệu tính khối lượng | 1 đường kín |
 | Phôi + vát biên dạng | `PHOI 5 vat C1`, `5T vat C1 BOT`, `PHOI 5 vat C1 TOPBOT` | Vát 45° cạnh C quanh mép phôi: mặt trên / mặt dưới / cả hai mặt. Không cần vẽ thêm layer VAT trùng nét phôi | 1 đường kín |
 | Phay mặt trước | `F1.2` | Phay từ mặt trước sâu 1.2 | Đường kín |
 | | `F1.47+2.53--4.0` | Đã phay 1.47, phay tiếp tới tổng sâu **4.0** (lấy số sau `--`, `=` hoặc `-`). Tổng cộng sai sẽ bị cảnh báo | |

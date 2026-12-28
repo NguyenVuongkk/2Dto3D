@@ -40,13 +40,13 @@ class LayerRuleDoc:
 
 
 LAYER_RULES: list[LayerRuleDoc] = [
-    LayerRuleDoc("PHOI", "PHOI 6 · PHOI6 · PHOI_6 · 6T · PHOI 6 vat C1 [BOT|TOPBOT]",
-                 ("Biên dạng phôi, số sau là chiều dày (mm), có thể bỏ chữ PHOI và ghi số liền chữ T (6T = PHOI 6). Bắt buộc, 1 đường kín. "
+    LayerRuleDoc("PHOI", "PHOI 6 · PHOI6 · PHOI_6 · 6T · A6061 20T · PHOI 6 vat C1 [BOT|TOPBOT]",
+                 ("Biên dạng phôi, số sau là chiều dày (mm), có thể bỏ chữ PHOI và ghi số liền chữ T (6T = PHOI 6), hoặc ghi vật liệu trước (A6061 20T, Durostone 5T, FR4 8T). Bắt buộc, 1 đường kín. "
                   "Ghi thêm `vat C<cỡ>` để vát 45° quanh mép phôi: mặt trước (mặc định), BOT = mặt sau, TOPBOT = cả hai.",
-                  "毛坯轮廓，后面的数字是厚度 (mm)，也可省略 PHOI，直接写数字加 T（6T = PHOI 6）。必须有，且为 1 条封闭线。"
+                  "毛坯轮廓，后面的数字是厚度 (mm)，也可省略 PHOI，直接写数字加 T（6T = PHOI 6），或在前面写材料（A6061 20T、Durostone 5T、FR4 8T）。必须有，且为 1 条封闭线。"
                   "加写 `vat C<尺寸>` 可在毛坯边缘倒 45° 角：默认正面，BOT = 背面，TOPBOT = 正反两面。"),
                  ("PHOI 6 (phôi dày 6 mm) · 6T · PHOI 5 vat C1 TOPBOT", "PHOI 6（毛坯厚 6 mm）· 6T · PHOI 5 vat C1 TOPBOT"),
-                 ("PHOI 6", "PHOI6", "PHOI_6", "6T", "5T vat C1 BOT", "PHOI 5 vat C1 TOPBOT")),
+                 ("PHOI 6", "PHOI6", "PHOI_6", "6T", "A6061 20T", "Durostone 5T", "FR4 8T", "5T vat C1 BOT", "PHOI 5 vat C1 TOPBOT")),
     LayerRuleDoc("F",
                  ("F<sâu> · F<sâu> vat C<cỡ> · F<trước>+<thêm>--<tổng>",
                   "F<深度> · F<深度> vat C<尺寸> · F<前深>+<追加>--<总深>"),

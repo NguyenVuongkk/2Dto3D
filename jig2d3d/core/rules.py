@@ -2,6 +2,7 @@
 
 Quy ước (không phân biệt hoa/thường, có dấu hay không dấu):
   PHOI 6            : biên dạng phôi, dày 6 mm
+  A6061 20T         : vật liệu + chiều dày liền chữ T = PHOI 20 (Durostone 5T, FR4 8T…)
   F1.2              : phay từ mặt trước sâu 1.2
   F1.47+2.53--4.0   : đã phay 1.47, phay tiếp tới tổng sâu 4.0 (lấy số sau "--" hoặc "=")
   B4.2              : phay từ mặt sau (BOT) sâu 4.2
@@ -24,8 +25,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from ..i18n import tr
+from . import materials
 from .naming_config import CompiledNaming, LAYER_KINDS, NamingConfig, _ensure_compiled, normalize
 
 KINDS = dict(LAYER_KINDS)
@@ -94,6 +97,35 @@ _FB = re.compile(
     rf"^([FB])\s*({_NUM})((?:\s*\+\s*(?:{_NUM}))*)(?:\s*(--|=|-)\s*({_NUM}))?"
 )
 _PHOI_T = re.compile(rf"^({_NUM})T\b")      # "5T", "6.5T": số chiều dày liền chữ T
+
+# Tên vật liệu hay ghi trước chiều dày ('A6061 20T', 'FR4 8T'), cộng thêm danh sách trong Cài đặt → Vật liệu.
+# Chỉ nhận tên vật liệu, không nhận chữ bất kỳ: 'KHUNG 5T', 'GHI CHU 5T' không phải phôi.
+_MATERIALS = (
+    r"(?:AL?|AA)?(?:2024|5052|5083|6061|6063|7075)", "AL", r"ALU(?:MINI?UM)?", "NHOM",
+    r"DURO(?:STONE)?", r"FR-?4", "G10", "BAKELITE", "PHIP", "POM", "PEEK", "PTFE", "TEFLON", "MICA", "ACRYLIC",
+    "PMMA", "PVC", "PC", "PP", "PE", "ABS", r"PA\d*(?!\d)", "NHUA", r"SUS(?:\d{3}L?)?(?!\d)", "INOX",
+    r"SS\d{3}(?!\d)", r"S\d{2}C", r"SKD\d+(?!\d)", "THEP", "DONG", "铝", "合成石", "电木", "不锈钢", "钢")
+
+
+@lru_cache(maxsize=8)
+def _material_re(names: tuple[str, ...]) -> re.Pattern:
+    """names: vật liệu người dùng khai báo; lấy chữ đầu ('Nhôm A6061' -> NHOM) và các mã có số (A6061)."""
+    words = set()
+    for name in names:
+        ws = re.findall(r"[^\s()/,_\-]+", normalize(name))
+        words.update(w for i, w in enumerate(ws)
+                     if len(w) > 1 and (i == 0 or re.match(r"[A-Z]+\d", w)) and not w.isdigit())
+    alt = "|".join([re.escape(w) for w in sorted(words, key=lambda w: (-len(w), w))] + list(_MATERIALS))
+    # tên kết thúc bằng chữ thì được viết liền số ('Durostone5T'); còn lại phải có dấu cách
+    return re.compile(rf"^(?:PHOI[\s_\-]*)?(?:{alt})(?:(?<=\D)\s*|(?![A-Z0-9]).*?(?<![A-Z0-9.,]))"
+                      r"(\d{1,3}(?:[.,]\d+)?)T(?![A-Z0-9])")
+
+
+def _material_thickness(n: str) -> re.Match | None:
+    """'A6061 20T', 'Durostone 5T', 'FR4 8T vat C1': vật liệu + chiều dày liền chữ T."""
+    return _material_re(tuple(materials.DENSITY_MAP)).match(n)
+
+
 _C = re.compile(rf"C\s*({_NUM})")
 _OFF_C = re.compile(rf"({_NUM})\s*\+\s*C\s*({_NUM})")
 _TOOL = re.compile(rf"\bV\s*({_NUM})")
@@ -149,6 +181,8 @@ def parse_layer(name: str, cfg: CompiledNaming | NamingConfig | None = None) -> 
         return _cnc_engrave_rule(n)
     if comp.ignore_re and comp.ignore_re.match(n):
         return LayerRule("IGNORE")
+    if mt := _material_thickness(n):
+        return _phoi_rule(comp, n, mt, mt.group(1).replace(",", "."))
     if (any(ck in n for ck in comp.laser_cjk)
             or (comp.laser_long_re and comp.laser_long_re.match(n))
             or (comp.laser_short_re and comp.laser_short_re.match(n))):

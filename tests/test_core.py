@@ -1085,6 +1085,43 @@ def test_thickness_with_t_suffix_means_phoi():
     assert parse_layer("5").kind == "IGNORE" and parse_layer("5 T").kind == "IGNORE" and parse_layer("5TX").kind == "IGNORE"
 
 
+@pytest.mark.parametrize("name, depth", [
+    ("A6061 20T", 20), ("Durostone 5T", 5), ("FR4 8T", 8), ("fr4_8t", 8), ("Nhôm 6.5T", 6.5), ("AL6061-T6 12T", 12),
+    ("Durostone5T", 5), ("Durostone (xanh) 5T", 5), ("SUS304 1,5T", 1.5), ("PHOI A6061 20T", 20), ("Bakelite đen 10T", 10),
+])
+def test_material_and_thickness_means_phoi(name, depth):
+    r = parse_layer(name)
+    assert (r.kind, r.depth) == ("PHOI", depth)
+
+
+def test_material_thickness_chamfer_and_other_names():
+    r = parse_layer("FR4 8T vat C1 TOPBOT")
+    assert (r.kind, r.depth, r.chamfer, r.side) == ("PHOI", 8, 1, "FB")
+    for name in ("KHUNG 5T", "GHI CHU 5T", "A6061", "FR4", "A6061 20", "SUS304T", "A6061 20TX", "PCB 5T"):
+        assert parse_layer(name).kind == "IGNORE", name
+    assert parse_layer("F2 5T").kind == "F" and parse_layer("B4.2 5T").kind == "B"
+
+
+def test_material_thickness_uses_user_materials():
+    from jig2d3d.core import materials as mt
+    assert parse_layer("Ricocel 6T").kind == "IGNORE"
+    cfg = mt.get_config()
+    cfg.materials.append(mt.Material("Ricocel ESD", 1.9))
+    mt.save_config(cfg)
+    assert parse_layer("Ricocel 6T").depth == 6
+
+
+def test_material_thickness_builds_solid(tmp_path):
+    doc = ezdxf.new(units=4)
+    rect(doc.modelspace(), "A6061 20T", 0, 0, 100, 80)
+    rect(doc.modelspace(), "F2", 10, 10, 40, 30)
+    doc.saveas(tmp_path / "a.dxf")
+    m = JigModel(str(tmp_path / "a.dxf"))
+    assert not m.issues
+    v, t, _ = build_solid(m)
+    assert mesh_volume(v, t) == pytest.approx(100 * 80 * 20 - 40 * 30 * 2, rel=1e-6)
+
+
 def _slanted_errors(verts, tris):
     """Diện tích mặt nghiêng không đúng 45°."""
     p = verts[tris]
