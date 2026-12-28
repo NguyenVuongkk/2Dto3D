@@ -200,8 +200,8 @@ def test_item_code_chosen_by_user(tmp_path):
     view.close_plotter()
 
 
-def test_label_shows_code_and_name(monkeypatch):
-    """Chú thích ghi cả mã bản vẽ (trên đường dẫn) và tên linh kiện (dưới), số lượng ghi một lần."""
+def test_label_shows_only_the_alias(monkeypatch):
+    """Chú thích chỉ ghi tên thay thế; chưa đặt tên thì ghi tên block (mã bản vẽ)."""
     from types import SimpleNamespace as NS
     from PySide6 import QtGui
     from jig2d3d.ui import asm_pdf
@@ -209,9 +209,9 @@ def test_label_shows_code_and_name(monkeypatch):
     monkeypatch.setattr(asm_pdf, "LABEL_W", 5000)      # bề rộng chữ tuỳ font của máy; ở đây không kiểm xuống dòng
     fm = QtGui.QFontMetricsF(_font(50), _device())
     p = NS(alias="定位销", named=NS(code="CHOT3X15"), bn=None, block="CHOT3X15_Chot_6")
-    assert label_lines(fm, p, 24) == (["CHOT3X15"], ["定位销 (×24)"])
+    assert label_lines(fm, p, 24) == ["定位销 (×24)"]
     p.alias = ""
-    assert label_lines(fm, p, 24) == (["CHOT3X15 (×24)"], [])
+    assert label_lines(fm, p, 24) == ["CHOT3X15 (×24)"]
 
 
 def test_pin_axes_link_exploded_pin_to_its_seat():

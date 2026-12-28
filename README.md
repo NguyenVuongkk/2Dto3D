@@ -60,8 +60,8 @@ hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, v�
   cuối bảng. Bấm tiêu đề cột hoặc chuột phải → *Trở về thứ tự tự động* là bỏ thứ tự tự xếp. Cột số bên trái đúng
   bằng **STT** in trên PDF, dòng bỏ tích ghi `–`.
 - **Tên thay thế** (cột thứ 2 bảng lắp ghép): bảng thông số của bản vẽ PDF có 2 cột **Mã bản vẽ** (theo tên block)
-  và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình ghi cả mã bản vẽ
-  và tên đó.
+  và **Tên linh kiện** (tên thay thế đã điền, để trống thì ô trống). Chú thích chỉ vào hình
+  chỉ ghi tên thay thế; để trống thì ghi mã bản vẽ (tên block).
 - **Ngôn ngữ**: đổi Tiếng Việt / 中文 ngay ở góc trên bên phải bảng lắp ghép, không mất lựa chọn đang làm.
 - **Để trống vật liệu**: chọn **(để trống)** ở ô Vật liệu; PDF không ghi vật liệu và khối lượng của linh kiện đó,
   tổng khối lượng cả bộ ghi **≥** (chưa gồm phần để trống).
@@ -281,7 +281,7 @@ phóng bằng chuột) với:
 - **góc xoay bộ jig trên PDF**: bấm **Xuất PDF** hiện hộp xem trước nguyên trang. Mặc định **tự chọn góc cho hình to nhất**; hoặc kéo 3 thanh **Xoay** / **Nhìn từ trên xuống** / **Nghiêng hình** (180° = lật ngược), hoặc **Lấy góc đang xem trên hình 3D** (đúng y góc trên màn hình, kể cả khi đang lật úp bộ jig). Góc đã chọn nhớ theo bản vẽ (`.lapghep.json`). Nút **Lưu góc nhìn**: nhớ góc đang chỉnh để dùng luôn cho các lần xuất sau, cả hạng mục / bản vẽ khác chưa chọn góc riêng (đang tích tự chọn góc mà bấm lưu thì trở lại tự chọn)
 - linh kiện giống nhau (cùng mã, kích thước, vật liệu) chỉ chú thích 1 lần trên hình, ghi kèm số lượng `(×N)`; bảng linh kiện bên cạnh hình 3D cũng gộp thành 1 dòng có cột **SL** (đổi vật liệu áp cho cả nhóm)
 - nút **Xuất PDF** (góc phải bên dưới, cạnh **Xuất hình chiếu đứng** và **Xuất STEP**): bản vẽ lắp ráp **đúng 1 trang A4 dọc**, hình trục đo tách đúng mức đang chọn, mỗi chốt có nét đứt mờ dọc trục nối về đúng chỗ lắp, lỗ ren và chỗ bắt ốc cũng được nối bằng nét đứt (2 linh kiện lắp sát nhau có tâm lỗ tròn trùng nhau, hoặc ốc / đệm tròn nằm đúng tâm lỗ; lỗ Ø ≤ 16 mm; phần bị che không vẽ), mũi tên chỉ vào từng linh
-  kiện kèm **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách, ghi trên đường dẫn) và **tên linh kiện** (tên thay thế, ghi dưới). Tiêu đề **BẢN VẼ LẮP GHÉP
+  kiện kèm **tên thay thế**; chưa đặt tên thì ghi **mã bản vẽ** (tên block bỏ phần đuôi vị trí/khoảng cách). Tiêu đề **BẢN VẼ LẮP GHÉP
   VÀ BOM HẠNG MỤC KTDxxxxxx** (mã ghi ở ô **Mã hạng mục trên PDF**, để trống thì lấy số KTD có nhiều mã bản vẽ nhất trong bộ); dòng dưới ghi kích thước tổng, 2 vật liệu
   chiếm khối lượng nhiều nhất (vật liệu thứ 2 = 100% trừ vật liệu đầu) và khối lượng cả bộ (kg). **Bảng thông số**
   gồm mã bản vẽ, tên, dài × rộng × cao theo mm, vật liệu, số lượng, trọng lượng. Linh kiện giống

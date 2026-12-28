@@ -272,13 +272,9 @@ def order_info(asm: Assembly) -> list[str]:
     return out
 
 
-def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> tuple[list[str], list[str]]:
-    """Chú thích 1 linh kiện: (dòng trên đường dẫn = mã bản vẽ, dòng dưới = tên linh kiện nếu đã đặt);
-    số lượng ghi sau tên, chưa có tên thì sau mã."""
-    times = f" (×{qty})" if qty > 1 else ""
-    if not p.alias:
-        return wrap_text(fm, drawing_code(p) + times, LABEL_W), []
-    return wrap_text(fm, drawing_code(p), LABEL_W), wrap_text(fm, p.alias + times, LABEL_W)
+def label_lines(fm: QtGui.QFontMetricsF, p, qty: int) -> list[str]:
+    """Các dòng chú thích 1 linh kiện, nằm trên đường dẫn: chỉ tên thay thế, chưa đặt thì mã bản vẽ; kèm số lượng."""
+    return wrap_text(fm, part_code(p) + (f" (×{qty})" if qty > 1 else ""), LABEL_W)
 
 
 def table_order(asm: Assembly, parts: list) -> list:
@@ -570,28 +566,27 @@ def page_options(device, rows, heading) -> list[Page]:
 class Labels:
     """Chữ các chú thích ở 1 cỡ chữ."""
     px: int
-    texts: list[tuple[list[str], list[str]]]     # mỗi nhãn: (các dòng trên đường dẫn, các dòng dưới)
+    texts: list[list[str]]                       # các dòng của mỗi nhãn, đều nằm trên đường dẫn
     widths: list[float]
     line_h: float
-    above: int                                   # số dòng nhiều nhất trên / dưới đường dẫn
-    below: int
+    rows: int                                    # số dòng của nhãn nhiều dòng nhất
 
     @property
     def line(self) -> float:
         """Đường dẫn nằm dưới mép trên của nhãn chừng này."""
-        return self.above * self.line_h + 6
+        return self.rows * self.line_h + 6
 
     @property
     def height(self) -> float:
-        return self.line + self.below * self.line_h + 16
+        return self.line + 16
 
 
 def make_labels(device, px: int, parts: list[tuple]) -> Labels:
     """parts: [(linh kiện, số lượng)]."""
     fm = QtGui.QFontMetricsF(_font(px, True), device)
     texts = [label_lines(fm, p, qty) for p, qty in parts]
-    widths = [max(fm.horizontalAdvance(t) for half in t2 for t in half) for t2 in texts]
-    return Labels(px, texts, widths, 1.17 * px, *(max(len(t[k]) for t in texts) for k in (0, 1)))
+    widths = [max(map(fm.horizontalAdvance, lines)) for lines in texts]
+    return Labels(px, texts, widths, 1.17 * px, max(map(len, texts)))
 
 
 def choose_page(pages: list[Page], sides, width: float, labels_at, areas: list[int], columns) -> tuple[Page, Labels, Fit]:
@@ -808,14 +803,13 @@ class AsmDrawing:
             pt.setPen(QtGui.QPen(QtGui.QColor(color), thick, QtCore.Qt.SolidLine, QtCore.Qt.FlatCap, QtCore.Qt.RoundJoin))
             for path in paths:
                 pt.drawPolyline(path)
-        for (above, below), tw, tip, slot in zip(labels.texts, labels.widths, d.anchors, lay.spots):
+        for lines, tw, tip, slot in zip(labels.texts, labels.widths, d.anchors, lay.spots):
             tx = page.area.left() if slot.left else page.area.right() - tw
             ly = slot.top + labels.line
             pt.setPen(QtGui.QPen(black, 3))
-            # mã bản vẽ nằm trên đường dẫn, tên linh kiện nằm dưới, đều canh giữa
-            for lines, first in ((above, ly - 6 - 0.2 * labels.px - (len(above) - 1) * labels.line_h), (below, ly + 4 + 0.95 * labels.px)):
-                for j, t in enumerate(lines):
-                    pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
+            first = ly - 6 - 0.2 * labels.px - (len(lines) - 1) * labels.line_h
+            for j, t in enumerate(lines):                # nằm trên đường dẫn, canh giữa
+                pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
             _arrow_head(pt, (slot.elbow, ly), tip, black)
 
         if page.table is None:
