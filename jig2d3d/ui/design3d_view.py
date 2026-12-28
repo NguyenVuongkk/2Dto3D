@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core import part3d as p3
 from ..core import sketch_geo as sk
 from .asm_panel import make_plotter
+from .design3d_overlay import Overlay
 from .viewbar import make_view_bar, view_bg
 
 BODY, FACE_HOVER, FACE_SEL = (176, 190, 205), (255, 196, 110), (92, 160, 255)
@@ -75,6 +76,7 @@ class Viewport(QtWidgets.QWidget):
         self.canvas = self.plotter.interactor
         self.canvas.setMouseTracking(True)
         self.canvas.installEventFilter(self)
+        self.overlay = Overlay(self)
         self.draw_axes()
 
     def close_plotter(self):

@@ -47,6 +47,7 @@ class Sketch:
     plane: Plane
     curves: tuple = ()                      # ((nét, là nét phụ), …)
     visible: bool = True
+    rules: tuple = ()                       # ràng buộc và kích thước (`sketch_rules.Rule`)
 
 
 @dataclass(frozen=True)

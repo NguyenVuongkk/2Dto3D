@@ -1,5 +1,7 @@
 """Bản dịch 中文 của cửa sổ Thiết kế 3D (ui/design3d_*.py, core/part3d.py, core/sketch_geo.py, core/cad_paste.py); gộp vào `ZH`."""
 
+from . import i18n_tk_khoi, i18n_tk_khung, i18n_tk_phac
+
 ZH_THIET_KE = {
     "Thiết kế 3D": "3D 设计",
     "Thiết kế linh kiện 3D như SolidWorks: sketch dán từ AutoCAD, Extrude, Revolve, Fillet, Chamfer; xuất STEP và block 2D":
@@ -203,3 +205,6 @@ ZH_THIET_KE = {
 PATTERNS_THIET_KE = [
     ("Biên dạng chưa kín hoặc chia nhánh ở ({x}, {y}).", "轮廓在（{x}, {y}）处未闭合或有分叉。"),
 ]
+for _m in (i18n_tk_phac, i18n_tk_khoi, i18n_tk_khung):
+    ZH_THIET_KE.update(_m.ZH)
+    PATTERNS_THIET_KE += _m.PATTERNS
