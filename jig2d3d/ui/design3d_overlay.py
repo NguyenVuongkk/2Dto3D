@@ -3,9 +3,12 @@ và có dấu. Không nhận chuột: mọi sự kiện vẫn đi vào khung 3D.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+LOG = logging.getLogger("jig2d3d")
 
 
 class Overlay(QtWidgets.QWidget):
@@ -40,8 +43,12 @@ class Overlay(QtWidgets.QWidget):
             return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        for fn in list(self.layers.values()):
+        for name, fn in list(self.layers.items()):
             p.save()
-            fn(p, self.view)
+            try:
+                fn(p, self.view)
+            except Exception:                               # để lọt ra ngoài lúc đang vẽ thì Qt sập: bỏ lớp hỏng
+                LOG.exception("Lỗi vẽ lớp %s", name)
+                self.layers.pop(name, None)
             p.restore()
         p.end()

@@ -16,11 +16,13 @@ TAU = 2 * math.pi
 
 
 class SketchError(ValueError):
-    """Thao tác vẽ không làm được; nội dung hiện thẳng cho người dùng. `at`: chỗ có lỗi (nếu biết)."""
+    """Thao tác vẽ không làm được; nội dung hiện thẳng cho người dùng. `at`: chỗ có lỗi (nếu biết); `bad`: số thứ tự các ràng
+    buộc mâu thuẫn nhau."""
 
-    def __init__(self, text: str, at=None):
+    def __init__(self, text: str, at=None, bad=()):
         super().__init__(text)
         self.at = at
+        self.bad = frozenset(bad)
 
 
 def P(x, y) -> tuple:
@@ -502,6 +504,8 @@ def loops(curves, tol=JOIN) -> tuple[list, list]:
         return len(nodes) - 1
 
     links = [(node(a), node(b)) for _, a, _, b in edges]
+    keep = [a != b or dist(e[1], e[2]) > 2 * tol for e, (a, b) in zip(edges, links)]      # nét vụn: 2 đầu đã là 1 điểm
+    edges, links = [e for e, k in zip(edges, keep) if k], [x for x, k in zip(links, keep) if k]
     at_node: dict = {}
     for e, (a, b) in enumerate(links):
         at_node.setdefault(a, []).append(e)

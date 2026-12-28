@@ -383,12 +383,13 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "Hình chiếu: chọn hướng Z rồi X, bật / tắt từng hình, xem trước rồi xuất DXF (hình chiếu bằng ở giữa, 4 hình "
       "bên, 4 hình trục đo ở góc). "
       "Thiết kế 3D: dựng khối như SolidWorks – chọn mặt, vẽ sketch hoặc Ctrl+V hình vừa chép trong AutoCAD (gốc UCS thành gốc "
-      "sketch), rồi Extrude, Revolve, Fillet, Chamfer; xuất STEP và block 2D.",
+      "sketch), đặt kích thước, rồi Extrude, Revolve, Hole, Fillet, Chamfer; xuất STEP và block 2D. Giữ chuột phải rồi kéo để chọn nhanh "
+      "lệnh, bấm vào mặt để hiện nút sửa sketch, phím S mở bảng lệnh.",
       "导入 3D → 2D 块：把 STEP 文件变成 2D 块，复制到装配图中（生成 3D 时仍使用原始实体）。"
       "3D → 2D 图纸：把 STEP 导出为加工用 DXF（同深度同图层、封闭线、真圆弧）。"
       "投影视图：先选 Z 再选 X，逐个开关视图，预览后导出 DXF（俯视图居中、四侧视图、四角轴测图）。"
       "3D 设计：像 SolidWorks 一样建模——选择面，绘制草图或按 Ctrl+V 粘贴 AutoCAD 中复制的图形（UCS 原点即草图原点），"
-      "再拉伸、旋转、圆角、倒角；导出 STEP 和 2D 块。")),
+      "标注尺寸，再拉伸、旋转、打孔、圆角、倒角；导出 STEP 和 2D 块。按住右键拖动可快速选择命令，点击面会显示编辑草图按钮，S 键打开命令面板。")),
     (("8. Khung lapghep / xuatbanve", "8. lapghep / xuatbanve 框"),
      ("lapghep: khung chữ nhật chứa các block lắp ghép. xuatbanve: khung chữ nhật chọn phần cần xuất, phần "
       "ngoài khung bị bỏ qua. Cả hai không phân biệt hoa thường, có dấu hay không. Khi xuất báo lỗi, hộp thoại "

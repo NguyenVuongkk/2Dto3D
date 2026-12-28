@@ -192,17 +192,34 @@ Chép các block này vào bản vẽ gia công thì phần mềm bỏ qua khi �
 Bấm **Thiết kế 3D** để mở cửa sổ dựng khối kiểu SolidWorks: cây lệnh bên trái, 1 khung 3D, chuột giữa xoay / Ctrl + chuột giữa dịch /
 con lăn phóng như các khung 3D khác.
 
+**Chuột và phím**
+- **Giữ chuột phải rồi kéo**: hiện vòng lệnh, đưa con trỏ tới hướng nào thì chạy lệnh hướng đó (vẩy nhanh cũng được; về tâm rồi thả thì thôi).
+  Khi vẽ sketch: trên Smart Dimension, phải Circle, dưới Rectangle, trái Line. Đổi lệnh, chọn 4 / 8 hướng: chuột phải → **Tuỳ chỉnh vòng chuột phải**.
+- **Bấm vào mặt / cạnh / mặt gốc**: hiện thanh nút ngay tại chỗ: **Sửa Sketch…** (sketch nằm trên mặt đó), sửa bước tạo ra mặt, **Vẽ sketch mới**,
+  Extrude Cut, Hole, Fillet, Nhìn thẳng… Bấm đúp vào mặt = sửa bước tạo ra nó, bấm đúp nét sketch = sửa sketch. Chuột phải (không kéo) = menu đầy đủ.
+- `S` bảng lệnh tại con trỏ, `phím cách` bảng hướng nhìn, `Enter` lặp lệnh vừa dùng, `F` vừa khít, `Z` / `Shift+Z` thu / phóng, `Ctrl+1`…`Ctrl+7`
+  hướng nhìn, `Ctrl+8` nhìn thẳng (bấm lần nữa: mặt sau), `Ctrl+Shift+Z` hướng nhìn trước, `F2` đổi tên, `Ctrl+Z` / `Ctrl+Y` hoàn tác.
+- Khi vẽ: `L` Line, `R` chữ nhật, `C` tròn, `A` cung, `P` Polygon, `D` Smart Dimension, `T` Trim, `E` Extend, `O` Offset, `M` Move.
+
 **Các bước**
 1. Bấm **Sketch** rồi chọn 1 mặt gốc (Top / Front / Right) hoặc 1 mặt phẳng của khối. Có thể bấm thẳng **Extrude**…, phần mềm tự hỏi mặt vẽ.
-2. Dán hình từ AutoCAD (xem dưới), hoặc vẽ: Đường thẳng, Đường tâm, Chữ nhật, Đường tròn, Cung 3 điểm, Trim. Đang vẽ mà gõ số thì số vào ô
-   nhập bên trái, Enter để đặt điểm. Chọn 1 nét thì sửa được toạ độ, chiều dài, góc, đường kính; các nét nối với nó đi theo.
-3. **Extrude / Extrude Cut** (Blind, Mid Plane, Through All), **Revolve / Revolve Cut** (trục là đường tâm của sketch, 1 đường thẳng bấm trên
-   hình, hoặc trục ngang / dọc qua gốc). Vòng kín nằm trong vòng khác là lỗ; bấm vào vùng trên hình để chọn / bỏ vùng.
-4. **Fillet / Chamfer**: bấm các cạnh, hoặc bấm mặt để lấy mọi cạnh của mặt đó, rồi nhập bán kính / khoảng cách, góc.
+2. Dán hình từ AutoCAD (xem dưới), hoặc vẽ: Line, Centerline, 3 kiểu chữ nhật, tròn, cung, Slot, Polygon; sửa bằng Trim (giữ chuột quét qua), Extend,
+   Fillet, Chamfer, Offset, Mirror, Pattern, Move / Copy / Rotate / Scale; **Convert Entities** lấy cạnh của khối thành nét. Đang vẽ mà gõ số thì hiện ô
+   nhập cạnh con trỏ (Tab sang ô kế, Enter đặt điểm).
+3. **Smart Dimension**: bấm 1 nét hoặc 2 thứ, bấm chỗ đặt, nhập số thì hình đổi theo. Bấm đúp vào số để sửa, kéo để dời, Delete để xoá. Quan hệ (ngang,
+   dọc, trùng điểm, tiếp tuyến…) tự sinh khi vẽ, giữ Ctrl thì không; thêm bằng **Add Relation**, xoá bằng cách bấm ô xanh rồi Delete. Nét xanh dương: chưa
+   đủ kích thước; đen (nền tối: trắng): đủ; đỏ: mâu thuẫn. Nét dán từ AutoCAD giữ nguyên vị trí, chỉ các đường tròn đồng tâm được gắn với nhau.
+4. **Extrude / Extrude Cut** (Blind, Mid Plane, Up To Surface, Through All, Hướng 2; kéo mũi tên trên hình để đổi chiều sâu), **Revolve / Revolve Cut**
+   (trục là đường tâm của sketch, 1 đường thẳng bấm trên hình, hoặc trục ngang / dọc qua gốc). Vòng kín nằm trong vòng khác là lỗ; bấm vào vùng để chọn / bỏ.
+5. **Hole Wizard**: lỗ thẳng, xỏ vít, khoan mồi ren, Counterbore, Countersink cỡ M2–M12. Bấm lên mặt để đặt nhiều lỗ, sửa X / Y trong bảng, hoặc lấy tâm mọi
+   đường tròn của 1 sketch. Cỡ lỗ điền sẵn sửa được; hãy so với tiêu chuẩn của xưởng trước khi gia công. Lỗ ren chỉ là lỗ khoan mồi, không vẽ ren.
+6. **Fillet / Chamfer** (bấm cạnh, hoặc bấm mặt để lấy mọi cạnh), **Linear / Circular Pattern**, **Mirror**, **Shell**, **Draft**, **Reference Plane** (cách
+   mặt, nghiêng quanh cạnh, giữa 2 mặt).
+7. Thẻ **Evaluate**: đo mặt, Mass Properties theo vật liệu, mặt cắt X / Y / Z. Kiểu hiển thị và ẩn / hiện ở thanh nhỏ giữa mép trên khung 3D.
 
-Nhấp đúp 1 bước ở cây lệnh để sửa số, nhấp đúp sketch để sửa nét; chuột phải để tạm tắt, đổi tên, xoá. Đổi chiều cao khối đùn thì sketch và
-cạnh bo / vát nằm trên mặt đó dời theo. Bước không dựng được hiện màu đỏ kèm lý do, khối giữ như trước bước đó. Đổi hẳn hình dáng làm mất
-cạnh đã chọn thì phải sửa bước bo / vát và chọn lại cạnh. `Ctrl+Z` / `Ctrl+Y` hoàn tác, `Ctrl+8` nhìn thẳng vào mặt vẽ.
+Ở cây lệnh: nhấp đúp để sửa, kéo để đổi thứ tự, kéo vạch xanh để lùi về bước trước, chuột phải để tạm tắt, đổi tên, xoá. Đổi kích thước thì sketch, lỗ, cạnh
+bo / vát nằm trên khối dời theo. Bước không dựng được hiện màu đỏ kèm lý do, khối giữ như trước bước đó; mất cạnh đã chọn thì sửa bước bo / vát và chọn lại.
+Bản chưa lưu được ghi phòng hờ vài giây 1 lần; phần mềm bị tắt đột ngột thì lần mở sau hỏi khôi phục.
 
 **Lấy sketch từ AutoCAD**
 - Trong AutoCAD đặt UCS như ý, chọn hình, `Ctrl+C`; sang cửa sổ này bấm `Ctrl+V`. **Gốc UCS thành gốc sketch, trục X / Y của UCS thành trục

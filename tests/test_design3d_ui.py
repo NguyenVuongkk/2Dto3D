@@ -90,7 +90,7 @@ def test_quy_trinh_extrude_cut_fillet_bang_chuot(win):
     win.finish_sketch()
     win.panel.end.setCurrentIndex(win.panel.end.findData(p3.THROUGH))
     win._preview()
-    assert not win.panel.error.text() and "ghost" in win.view._names
+    assert not win.panel.error.text() and any(n.startswith("ghost") for n in win.view._names)
     win.finish_feature()
     assert win.body.volume == pytest.approx(60000 - 1000 * math.pi, rel=1e-5)
     # Fillet: bấm vào 1 cạnh trên, bấm lần nữa để bỏ, rồi bấm lại

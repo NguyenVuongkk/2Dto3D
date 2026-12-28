@@ -43,7 +43,7 @@ def edge(items, *at):
     """Cạnh có điểm giữa ở `at`."""
     b = ok(items)
     e = next(p for _, p, _ in p3.shape_edges(b.shape) if np.allclose(p[1], at, atol=1e-4))
-    return p3.edge_ref(e, b.planes)
+    return p3.edge_ref(e, b)
 
 
 def test_extrude_vi_tri_va_vong_trong_la_lo():
@@ -125,7 +125,9 @@ def test_bo_qua_lon_va_mat_canh():
     side = edge(plate(), 0, 0, 5)
     b = p3.build((*plate(), feat("3", p3.FILLET, edges=(side,), size=500)))
     assert "giảm bán kính" in b.errors["3"] and b.volume == pytest.approx(60000)
-    other = (sketch("1", rect(5, 0, 100, 60)), plate()[1])
+    moved = (sketch("1", rect(5, 0, 100, 60)), plate()[1])   # dời cạnh trong sketch: cạnh bo đi theo
+    assert ok((*moved, feat("3", p3.FILLET, edges=(side,), size=5))).volume == pytest.approx(57000 - (25 - 25 * PI / 4) * 10, rel=1e-6)
+    other = (sketch("1", circle(50, 30, 20)), plate()[1])
     assert "chọn lại cạnh" in p3.build((*other, feat("3", p3.FILLET, edges=(side,), size=5))).errors["3"]
 
 

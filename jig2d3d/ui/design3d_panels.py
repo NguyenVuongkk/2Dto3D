@@ -1,20 +1,20 @@
-"""Bảng thuộc tính bên trái của cửa sổ Thiết kế 3D (như PropertyManager của SolidWorks): khung chung `Panel` và bảng của bước dựng khối.
-Bảng sketch ở `design3d_sketch_panel.py`."""
+"""Bảng thuộc tính bên trái của cửa sổ Thiết kế 3D (như PropertyManager của SolidWorks): khung chung `Panel`, nhóm gập được `Section`,
+ô số nhận phép tính `NumberBox`, hộp chọn `PickBox`. Bảng của từng bước ở `design3d_feature_panel.py`, bảng sketch ở
+`design3d_sketch_panel.py`."""
 from __future__ import annotations
 
+import ast
 import math
-from dataclasses import replace
+import operator
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..core import part3d as p3
 from ..i18n import tr
 from . import theme
 from .icons import load_icon
 
-TITLES = {(p3.EXTRUDE, False): "Extrude – đùn khối", (p3.EXTRUDE, True): "Extrude Cut – đùn cắt",
-          (p3.REVOLVE, False): "Revolve – xoay tạo khối", (p3.REVOLVE, True): "Revolve Cut – xoay cắt",
-          (p3.FILLET, False): "Fillet – bo góc", (p3.CHAMFER, False): "Chamfer – vát mép"}
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.USub: operator.neg,
+        ast.UAdd: operator.pos}
 
 
 def fmt(v: float) -> str:
@@ -22,11 +22,197 @@ def fmt(v: float) -> str:
 
 
 def number(text: str) -> float | None:
-    try:
-        v = float(text.strip().replace(",", "."))
-        return v if math.isfinite(v) else None
-    except ValueError:
+    """Số hoặc phép tính người dùng gõ: "12,5", "100/2+5", "8 mm". Không hiểu thì None."""
+    def value(n):
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return float(n.value)
+        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](value(n.left), value(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](value(n.operand))
+        raise ValueError(text)
+    s = text.strip().lower().removesuffix("mm").removesuffix("°").strip().replace(",", ".").replace("×", "*").replace(":", "/")
+    if len(s) > 200:
         return None
+    try:
+        v = value(ast.parse(s, mode="eval").body)
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, RecursionError, MemoryError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+class NumberBox(QtWidgets.QDoubleSpinBox):
+    """Ô số lớn: gõ được phép tính, dấu phẩy hay chấm đều hiểu. Con lăn chỉ đổi số khi ô đang được gõ."""
+
+    def __init__(self, value: float, unit: str = " mm", most: float = 100000.0, least: float = 0.0):
+        super().__init__()
+        self.setLocale(QtCore.QLocale.c())
+        self.setGroupSeparatorShown(False)
+        self.setDecimals(4)
+        self.setRange(least, most)
+        self.setSuffix(unit)
+        self.setValue(value)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setMinimumHeight(32)
+        self.setMinimumWidth(84)
+
+    def textFromValue(self, v: float) -> str:
+        return fmt(v)
+
+    def valueFromText(self, text: str) -> float:
+        v = number(text)
+        return self.value() if v is None else v
+
+    def validate(self, text: str, pos: int):
+        v = number(text)
+        good = v is not None and self.minimum() <= v <= self.maximum()
+        return (QtGui.QValidator.Acceptable if good else QtGui.QValidator.Intermediate), text, pos
+
+    def fixup(self, text: str) -> str:
+        return self.textFromValue(self.value()) + self.suffix()
+
+    def wheelEvent(self, ev):
+        if self.hasFocus():
+            super().wheelEvent(ev)
+        else:
+            ev.ignore()
+
+
+class CountBox(QtWidgets.QSpinBox):
+    def __init__(self, value: int, least: int = 1, most: int = 1000):
+        super().__init__()
+        self.setRange(least, most)
+        self.setValue(value)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setMinimumHeight(32)
+
+    def wheelEvent(self, ev):
+        if self.hasFocus():
+            super().wheelEvent(ev)
+        else:
+            ev.ignore()
+
+
+class Section(QtWidgets.QFrame):
+    """Nhóm gập được. check=True: có ô đánh dấu trên tiêu đề (vd Hướng 2), bỏ dấu thì gập lại và coi như không dùng."""
+    toggled = QtCore.Signal(bool)
+
+    def __init__(self, title: str, check: bool = False, on: bool = True):
+        super().__init__()
+        self.setObjectName("designSection")
+        self.setStyleSheet(
+            f"#designSection {{ background: {theme.SURFACE_ALT}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}"
+            f"#designSection > QToolButton {{ background: {theme.SURFACE}; border: none; border-radius: 5px; color: {theme.TEXT};"
+            f" font-weight: 600; padding: 5px 6px; text-align: left; }}"
+            f"#designSection > QToolButton:hover {{ background: {theme.SURFACE_HOVER}; }}")
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.check = check
+        self.head = QtWidgets.QToolButton()
+        self.head.setText(title)
+        self.head.setCheckable(True)
+        self.head.setChecked(on)
+        self.head.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.head.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.head.setFocusPolicy(QtCore.Qt.NoFocus)
+        v.addWidget(self.head)
+        self.body = QtWidgets.QWidget()
+        self.form = QtWidgets.QFormLayout(self.body)
+        self.form.setContentsMargins(9, 8, 9, 9)
+        self.form.setVerticalSpacing(7)
+        self.form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+        v.addWidget(self.body)
+        self.head.toggled.connect(self._fold)
+        self._fold(on, False)
+
+    def _fold(self, on: bool, tell: bool = True):
+        self.body.setVisible(on)
+        self.head.setIcon(load_icon(("d3_tick_on" if on else "d3_tick_off") if self.check else "d3_unfold" if on else "d3_fold", size=16))
+        if tell:
+            self.toggled.emit(on)
+
+    def isChecked(self) -> bool:
+        return self.head.isChecked()
+
+    def setChecked(self, on: bool):
+        self.head.setChecked(on)
+
+
+class PickBox(QtWidgets.QFrame):
+    """Hộp chọn: liệt kê thứ đã bấm trên hình, mỗi dòng 1 nút ✕. Hộp đang sáng là hộp nhận cú bấm tiếp theo.
+    takes = những thứ nhận được: 'edge' cạnh, 'flat' mặt phẳng của khối, 'round' mặt trụ, 'plane' mặt gốc / tham chiếu, 'point' điểm,
+    'step' bước dựng khối."""
+    removed = QtCore.Signal(int)
+    activated = QtCore.Signal(str)
+
+    def __init__(self, name: str, takes, empty: str, icon: str):
+        super().__init__()
+        self.name, self.takes, self.empty = name, frozenset(takes), empty
+        self.setObjectName("designPick")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(6, 4, 4, 4)
+        pic = QtWidgets.QLabel()
+        pic.setPixmap(load_icon(icon, size=18).pixmap(18, 18))
+        row.addWidget(pic, 0, QtCore.Qt.AlignTop)
+        inner = QtWidgets.QWidget()
+        self.rows = QtWidgets.QVBoxLayout(inner)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(1)
+        self.area = QtWidgets.QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.area.setWidget(inner)
+        self.area.viewport().installEventFilter(self)
+        row.addWidget(self.area, 1)
+        self.texts: list = []
+        self.set_active(False)
+        self.show_items([])
+
+    def set_active(self, on: bool):
+        self.on = on
+        self.setStyleSheet(
+            f"#designPick {{ background: {theme.ACCENT_SOFT if on else theme.INPUT_BG}; border: 1px solid "
+            f"{theme.ACCENT if on else theme.BORDER}; border-radius: 5px; }}"
+            f"#designPick QScrollArea, #designPick QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}"
+            f"#designPick QToolButton {{ border: none; background: transparent; min-height: 18px; min-width: 18px; padding: 0; }}"
+            f"#designPick QToolButton:hover {{ background: {theme.SURFACE_HOVER}; }}")
+
+    def show_items(self, texts):
+        while self.rows.count():
+            w = self.rows.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        self.texts = list(texts)
+        for k, text in enumerate(self.texts):
+            line = QtWidgets.QWidget()
+            h = QtWidgets.QHBoxLayout(line)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(QtWidgets.QLabel(text), 1)
+            x = QtWidgets.QToolButton()
+            x.setIcon(load_icon("d3_cancel", theme.TEXT_MUTED, 14))
+            x.setIconSize(QtCore.QSize(14, 14))
+            x.setToolTip(tr("Bỏ khỏi danh sách"))
+            x.setFocusPolicy(QtCore.Qt.NoFocus)
+            x.clicked.connect(lambda *_, k=k: self.removed.emit(k))
+            h.addWidget(x)
+            self.rows.addWidget(line)
+        if not self.texts:
+            hint = QtWidgets.QLabel(self.empty)
+            hint.setWordWrap(True)
+            theme.set_prop(hint, role="muted")
+            self.rows.addWidget(hint)
+        self.area.setFixedHeight(max(22, min(len(self.texts), 6) * 23) if self.texts else 38 if len(self.empty) > 26 else 22)
+
+    def mousePressEvent(self, ev):
+        self.activated.emit(self.name)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.MouseButtonPress:
+            self.activated.emit(self.name)
+        return False
 
 
 class Panel(QtWidgets.QWidget):
@@ -66,125 +252,10 @@ class Panel(QtWidgets.QWidget):
         self.box.addWidget(self.error)
         self.box.addStretch(1)
 
-    def group(self, title: str) -> QtWidgets.QFormLayout:
-        g = QtWidgets.QGroupBox(title)
-        f = QtWidgets.QFormLayout(g)
-        self.box.addWidget(g)
-        return f
-
-
-class FeaturePanel(Panel):
-    """Thông số 1 bước dựng khối. `value()` trả về Feature với số đang nhập."""
-    changed = QtCore.Signal()
-
-    def __init__(self, f: p3.Feature):
-        super().__init__(tr(TITLES[f.kind, f.cut]), "d3_" + f.kind + ("_cut" if f.cut else ""))
-        self.f = f
-        self.end = self.axis = self.angle = self.flip = self.depth = self.size = self.count = None
-        if f.kind == p3.EXTRUDE:
-            g = self.group(tr("Hướng"))
-            self.end = QtWidgets.QComboBox()
-            for key, text in ((p3.BLIND, "Blind – theo chiều sâu"), (p3.MID, "Mid Plane – đều 2 phía"),
-                              (p3.THROUGH, "Through All – xuyên hết")):
-                if key != p3.THROUGH or f.cut:
-                    self.end.addItem(tr(text), key)
-            self.end.setCurrentIndex(max(0, self.end.findData(f.end)))
-            self.end.currentIndexChanged.connect(self._emit)
-            g.addRow(self.end)
-            self.depth = self._spin(f.depth, " mm")
-            g.addRow(tr("Chiều sâu"), self.depth)
-            self._flip(g)
-            self.hint.setText(tr("Bấm vào vùng kín trên hình để chọn / bỏ vùng cần làm."))
-        elif f.kind == p3.REVOLVE:
-            g = self.group(tr("Trục xoay"))
-            self.axis = QtWidgets.QComboBox()
-            g.addRow(self.axis)
-            self.set_axis(f.axis)
-            self.axis.currentIndexChanged.connect(self._emit)
-            self.angle = self._spin(f.angle, "°", 360)
-            g.addRow(tr("Góc xoay"), self.angle)
-            self._flip(g)
-            self.hint.setText(tr("Bấm vào 1 đường thẳng của sketch để làm trục; bấm vào vùng kín để chọn / bỏ vùng."))
-        else:
-            g = self.group(tr("Cạnh đã chọn"))
-            self.count = QtWidgets.QLabel()
-            clear = QtWidgets.QPushButton(tr("Bỏ chọn hết"))
-            clear.clicked.connect(lambda: (self.set_edges(()), self._emit()))
-            g.addRow(self.count)
-            g.addRow(clear)
-            g = self.group(tr("Kích thước"))
-            self.size = self._spin(f.size, " mm")
-            g.addRow(tr("Bán kính") if f.kind == p3.FILLET else tr("Khoảng cách"), self.size)
-            if f.kind == p3.CHAMFER:
-                self.angle = self._spin(f.slope, "°", 89)
-                g.addRow(tr("Góc vát"), self.angle)
-                self._flip(g)
-            self.hint.setText(tr("Bấm vào cạnh để chọn / bỏ; bấm vào mặt để lấy mọi cạnh của mặt đó."))
-            self.set_edges(f.edges)
-        self.finish()
-        self._sync()
-
-    def _spin(self, v, unit, most=100000.0):
-        s = QtWidgets.QDoubleSpinBox()
-        s.setLocale(QtCore.QLocale.c())
-        s.setGroupSeparatorShown(False)
-        s.setDecimals(3)
-        s.setRange(0.0, most)
-        s.setValue(v)
-        s.setSuffix(unit)
-        s.valueChanged.connect(self._emit)
+    def section(self, title: str, check: bool = False, on: bool = True) -> Section:
+        s = Section(title, check, on)
+        self.box.addWidget(s)
         return s
 
-    def _flip(self, form):
-        self.flip = QtWidgets.QCheckBox(tr("Đảo chiều"))
-        self.flip.setChecked(self.f.flip)
-        self.flip.toggled.connect(self._emit)
-        form.addRow(self.flip)
-
-    def _sync(self):
-        if self.end is not None:
-            self.depth.setEnabled(self.end.currentData() != p3.THROUGH)
-        if self.f.kind == p3.CHAMFER:
-            self.flip.setEnabled(abs(self.angle.value() - 45) > 1e-9)
-
-    def _emit(self, *_):
-        self._sync()
-        self.changed.emit()
-
-    def main_field(self):
-        """Ô số chính: con trỏ đứng sẵn ở đây để gõ ngay."""
-        return self.depth or self.size or self.angle
-
-    def set_axis(self, axis):
-        self.axis.blockSignals(True)
-        self.axis.clear()
-        self.axis.addItem(tr("Đường tâm của sketch"), None)
-        self.axis.addItem(tr("Trục ngang qua gốc"), ("U",))
-        self.axis.addItem(tr("Trục dọc qua gốc"), ("V",))
-        if axis and axis not in (("U",), ("V",)):
-            self.axis.addItem(tr("Đường vừa bấm"), axis)
-        self.axis.setCurrentIndex({None: 0, ("U",): 1, ("V",): 2}.get(axis, self.axis.count() - 1))
-        self.axis.blockSignals(False)
-        self.f = replace(self.f, axis=axis)
-
-    def set_edges(self, edges):
-        self.f = replace(self.f, edges=tuple(edges))
-        self.count.setText(tr("{n} cạnh", n=len(edges)))
-
-    def set_picks(self, picks):
-        self.f = replace(self.f, picks=tuple(picks))
-
-    def value(self) -> p3.Feature:
-        k = {}
-        if self.end is not None:
-            k.update(end=self.end.currentData(), depth=self.depth.value())
-        if self.axis is not None:
-            a = self.axis.currentData()
-            k.update(axis=p3._tuple(a) if a else None, angle=self.angle.value())
-        if self.size is not None:
-            k.update(size=self.size.value())
-            if self.angle is not None:
-                k.update(slope=self.angle.value())
-        if self.flip is not None:
-            k.update(flip=self.flip.isChecked())
-        return replace(self.f, **k)
+    def group(self, title: str) -> QtWidgets.QFormLayout:
+        return self.section(title).form
