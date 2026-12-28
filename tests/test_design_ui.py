@@ -351,3 +351,32 @@ def test_nut_tren_cua_so_chinh(monkeypatch):
     monkeypatch.setattr(first, "keep_changes", lambda: True)
     assert m.close() and m._design is None
     app.processEvents()
+
+
+def test_xoay_3d_thi_anh_khoi_xoay_theo(win):
+    """Ảnh tô bóng phải chụp lại theo góc nhìn, mức phóng và khối mới, không giữ ảnh của lần xoay đầu."""
+    plate(win)
+    c = win.panes["BANG"].canvas
+    size = 400, 300
+
+    def spot():
+        """Hộp bao phần có khối trong ảnh, so với hộp bao tính từ góc nhìn (px)."""
+        parts = win.design.parts
+        focus = c.rot.T @ np.array([*c.center, 0.0])
+        img = win.shade.image(parts, c.rot, focus, 2.0, *size)
+        assert img is not None
+        a = np.frombuffer(img.constBits(), np.uint8).reshape(size[1], img.bytesPerLine())[:, :3 * size[0]]
+        a = a.reshape(size[1], size[0], 3).astype(int)
+        y, x = np.nonzero(np.abs(a - a[0, 0]).max(axis=2) > 12)
+        v = (np.asarray(ds.mesh(parts[0])[0]) @ c.rot.T)[:, :2] - c.center
+        want = np.array([v[:, 0].min(), -v[:, 1].max(), v[:, 0].max(), -v[:, 1].min()]) * 2.0 + [200, 150, 200, 150]
+        return np.array([x.min(), y.min(), x.max(), y.max()]), want
+
+    c.iso()
+    seen = []
+    for turn in ((0, 0), (40, 0), (0, 25), (-70, 10)):
+        c.orbit(*turn)
+        got, want = spot()
+        assert np.allclose(got, want, atol=3), turn
+        seen.append(tuple(got))
+    assert len(set(seen)) == len(seen)

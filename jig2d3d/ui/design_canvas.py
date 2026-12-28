@@ -97,6 +97,7 @@ class Shade:
         c.SetParallelScale(h / 2 / scale)
         pl.renderer.camera_set = True
         pl.renderer.ResetCameraClippingRange()
+        pl.render()                                  # screenshot() chỉ tự vẽ ở lần đầu, sau đó trả lại ảnh cũ
         a = np.ascontiguousarray(pl.screenshot(None, return_img=True)[:, :, :3])
         return QtGui.QImage(a.data, a.shape[1], a.shape[0], 3 * a.shape[1], QtGui.QImage.Format_RGB888).copy()
 
