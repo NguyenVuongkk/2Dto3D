@@ -15,7 +15,7 @@ from ..core.safe_file import check_writable, why
 from ..core.step_part import orient_shape, orientation_code
 from ..i18n import tr
 from . import theme
-from .orient_dialog import X_COLOR, Z_COLOR, OrientDialog
+from .orient_dialog import OrientDialog
 
 # hình -> (chữ trên nút, chú thích); nút xếp thành ô 3×3 đúng như chỗ của hình trên bản vẽ
 BUTTONS = {
@@ -77,13 +77,10 @@ class ViewsDialog(OrientDialog):
     TITLE = "Xuất hình chiếu – {name}"
     OK_TEXT = "Xuất hình chiếu"
     PREVIEW_TEXT = "Xem trước bản vẽ sẽ xuất ra DXF"
-    BUTTONS = (("Đảo chiều Z", "flip_z"), ("Đảo chiều X", "flip_x"), ("Xoay 90°", "rotate_90"),
-               ("Chọn lại", "clear"), ("Giữ hướng gốc của file", "keep_file_axes"))
 
     def __init__(self, parent, step_path: str, source: str | None = None, saved: str | None = None):
         """source: file người dùng đang xuất (bản vẽ DXF đang mở thì step_path chỉ là file tạm)."""
         self.source = source or step_path
-        self.z = None                       # hướng Z đã bấm, đang chờ hướng X
         self.out, self.count = "", 0
         self._drawn: dict = {}              # (hình, có nét khuất) -> nét, chỉ của hướng đang chọn
         self._drawn_code = ""
@@ -164,65 +161,10 @@ class ViewsDialog(OrientDialog):
             traceback.print_exc()
             self.preview.show_views(None, tr("Lỗi xuất hình chiếu:\n{e}", e=tr(str(e))))
 
-    # --- chọn hướng: Z trước, X sau, Y = Z × X
     def _step_text(self) -> str:
         if self.done_choosing:
             return "Xong hướng. Bật / tắt các hình bên phải, xem ổn rồi bấm Xuất hình chiếu."
-        return ("Bước 1/2: bấm vào mặt quay LÊN, tức mặt nhìn thấy ở hình chiếu bằng (hướng Z)." if self.z is None else
-                "Bước 2/2: bấm vào mặt quay sang PHẢI (hướng X).")
-
-    def _axes(self):
-        return super()._axes() if self.done_choosing else [(self.z, Z_COLOR), (self.x, X_COLOR)]
-
-    def _set(self, z, x):
-        self.x, self.y, self.z = x, np.cross(z, x), None
-        self.x_cells = self.y_cells = self.z_cells = None
-
-    def pick_cell(self, cell: int):
-        self.err_lb.clear()
-        if not self.planar[cell]:
-            self.err_lb.setText(tr("Bấm vào mặt phẳng. Mặt cong không xác định được hướng."))
-            return
-        n = self.normals[cell]
-        offset = (self.verts[self.tris[:, 0]] - self.verts[self.tris[cell, 0]]) @ n
-        face = self.planar & (self.normals @ n > 0.9999) & (np.abs(offset) < 0.02)
-        self.picked = (n, face)
-        if not self.done_choosing:
-            if self.z is None:
-                self.z, self.z_cells = n, face
-            elif abs(float(self.z @ n)) > 0.1:            # lệch quá ~6° so với vuông góc
-                self.err_lb.setText(tr("Mặt X phải vuông góc với mặt Z. Chọn mặt khác."))
-            else:
-                x, z_cells = n - self.z * float(self.z @ n), self.z_cells
-                self._set(self.z, x / np.linalg.norm(x))
-                self.x_cells, self.z_cells = face, z_cells
-        self.refresh()
-
-    def set_vertical(self, up: bool):
-        self.z = None
-        super().set_vertical(up)
-
-    def flip_x(self):
-        """Quay ngược X, giữ Z (Y đổi theo)."""
-        if self.done_choosing:
-            self._set(np.cross(self.x, self.y), -self.x)
-            self.refresh()
-
-    def flip_z(self):
-        """Quay ngược Z, giữ X: hình chiếu bằng nhìn mặt đối diện."""
-        if self.done_choosing:
-            self._set(-np.cross(self.x, self.y), self.x)
-        elif self.z is not None:
-            self.z, self.z_cells = -self.z, None
-        self.refresh()
-
-    def clear(self):
-        self.z = None
-        super().clear()
-
-    def keep_file_axes(self):
-        self.z = None
-        super().keep_file_axes()
+        return super()._step_text()
 
     # --- xuất
     def accept(self):

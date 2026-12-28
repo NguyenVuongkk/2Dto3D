@@ -217,6 +217,19 @@ def test_chon_huong_oc_bang_mot_mat_dau(tmp_path, monkeypatch):
         assert np.allclose(np.cross(dlg.x, dlg.y), z)
         dlg.rotate_90()
         assert np.allclose(np.cross(dlg.x, dlg.y), z)          # xoay quanh Z, không lật
+    dlg.clear()                                     # tấm / khối thường: bấm mặt Z trước, mặt X sau
+
+    def pick(n):
+        dlg.pick_cell(int(np.flatnonzero(dlg.planar & (dlg.normals @ np.array(n, float) > 0.99))[0]))
+    pick((-1, 0, 0))
+    assert np.allclose(dlg.z, (-1, 0, 0)) and "hướng X" in dlg.step_lb.text()
+    pick((1, 0, 0))                                 # song song với Z: không nhận
+    assert dlg.err_lb.text() and not dlg.done_choosing and not dlg.ok.isEnabled()
+    dlg.set_vertical(True)                          # bỏ dở Z rồi dùng nút: theo mặt vừa bấm
+    assert dlg.done_choosing and dlg.z is None
+    dlg.keep_file_axes()
+    dlg.clear()
+    pick((-1, 0, 0))
     dlg.set_vertical(True)
     dlg.accept()
     assert np.isclose(load_step_part(path, dlg.code).height, 24, atol=0.05)

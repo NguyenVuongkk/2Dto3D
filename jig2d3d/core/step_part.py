@@ -6,7 +6,7 @@ lắp ghép. Block mang đường dẫn file STEP trong XDATA, nên khi dựng l
 
 Toạ độ trong block: góc trái-dưới của hình chiếu tại (0, 0), đáy linh kiện tại z = 0.
 
-Hướng đặt linh kiện: người dùng chọn hướng X và Y trên file 3D, Z = X × Y. Lưu thành chuỗi
+Hướng đặt linh kiện: người dùng chọn hướng Z rồi X trên file 3D, Y = Z × X. Lưu thành chuỗi
 'XY:x1,x2,x3,y1,y2,y3' (orientation_code); các mã cũ 'Z+', 'Y-'… (UP_AXES) vẫn đọc được.
 """
 from __future__ import annotations
