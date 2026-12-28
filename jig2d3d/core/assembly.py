@@ -22,6 +22,7 @@ import logging
 import dataclasses
 import datetime
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -124,6 +125,7 @@ class AsmPart:
     sheet: bool = False                  # tích 'In': xuất khung bản vẽ (chỉ linh kiện mã KTDxxxxxx-xx)
     side: str = ""                       # hướng tách người dùng chọn: "up" | "down", rỗng = tự xác định
     lift: int = 0                        # nấc tách: dương đi lên, âm đi xuống, 0 đứng yên (_assign_layers)
+    own: int = 0                         # nấc tách trong riêng bộ của nó (bộ phụ: chưa kể độ dời cả bộ)
     mat_cad: str = ""                    # vật liệu ghi ở thuộc tính 'Vật-liệu' của block (core/block_attrs.py)
     mat_default: str = ""                # vật liệu mặc định (theo CAD / loại linh kiện); chọn khác thì lưu ghi đè
     tier: int = 0                        # thứ tự bộ trong Assembly.tiers: 0 = bộ chính, còn lại là bộ phụ
@@ -168,6 +170,7 @@ class Assembly:
     sort: tuple[int, bool] | None = None                      # (cột, giảm dần) người dùng sắp bảng lần cuối
     order: list = field(default_factory=list)                 # linh kiện theo thứ tự đang hiện trên bảng
     row_order: list[str] = field(default_factory=list)        # thứ tự dòng BOM tự xếp (khoá '_part_keys'), rỗng = tự động
+    apart: list[tuple[str, str]] = field(default_factory=list)    # thứ tự phân rã tự chọn: (mã cái ở ngoài, mã cái ở trong)
     sets: int = 1                                             # số bộ jig cần sản xuất
     ordered: str = ""                                         # ngày khách đặt đơn 'YYYY-MM-DD', '' = chưa điền
     delivery: str = ""                                        # ngày giao hàng, cùng dạng
@@ -651,7 +654,7 @@ def _assign_layers(asm: Assembly, solids: dict | None = None):
     lo = hi = main = 0
     for tier in range(len(asm.tiers)):
         at = [i for i, p in enumerate(asm.parts) if p.tier == tier]
-        sub = Assembly(parts=[asm.parts[i] for i in at])
+        sub = Assembly(parts=[asm.parts[i] for i in at], apart=asm.apart)
         local = {k: solids[i] for k, i in enumerate(at) if i in solids}
         _tier_layers(sub, local)
         solids.update({at[k]: s for k, s in local.items()})
@@ -672,14 +675,15 @@ def _tier_layers(asm: Assembly, solids: dict):
     """Nấc tách theo THỨ TỰ XẾP CHỒNG, không theo khoảng cách.
     Hướng: rút thẳng lên / xuống được mà không vướng tấm BASE thì đi hướng đó; cả 2 hoặc không hướng nào
     thì theo tâm chi tiết nằm trên hay dưới giữa tấm nền. Nấc: chi tiết che lên nhau (nhìn từ trên) thì cái
-    ở xa tấm nền hơn đi xa hơn 1 nấc, nằm cạnh nhau thì cùng nấc. Chốt đi trên cùng."""
+    ở xa tấm nền hơn đi xa hơn 1 nấc, nằm cạnh nhau thì cùng nấc. Chốt đi trên cùng.
+    Người dùng đổi thứ tự (Assembly.apart, move_step) thì 2 mã đó theo ý người dùng, còn lại vẫn tự tính."""
     for p in asm.parts:
-        p.lift = 0
+        p.lift = p.own = 0
     base_i = next((i for i, p in enumerate(asm.parts) if p.bn.pos == "BASE"), None)
     if base_i is None:
         return
     base = asm.parts[base_i]
-    moving = [i for i, p in enumerate(asm.parts) if p.bn.pos not in ("BASE", "CHOT")]
+    moving = [i for i, p in enumerate(asm.parts) if p.bn.pos != "BASE" and not _loose_pin(p)]
     foot, sign, shapes = {}, {}, {}
     for i in moving:
         p = asm.parts[i]
@@ -714,22 +718,75 @@ def _tier_layers(asm: Assembly, solids: dict):
         w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
         return w > 0 and h > 0 and w * h > MIN_STACK and (foot[i] ^ foot[j]).area() > MIN_STACK
 
-    def center(i):
-        return (asm.parts[i].z0 + asm.parts[i].z1) / 2
+    def rank(i, s):
+        """Thứ tự tự động từ tấm nền ra ngoài; chốt luôn ngoài cùng."""
+        p = asm.parts[i]
+        return math.inf if p.bn.pos == "CHOT" else s * (p.z0 + p.z1) / 2
 
+    chosen = set(asm.apart)
     for s in (1, -1):
+        group = sorted((i for i in moving if sign[i] == s), key=lambda i: rank(i, s))
+        codes = {_step_code(asm.parts[i]) for i in group}
+        if any(a in codes and b in codes for a, b in chosen):
+            for i, n in _chosen_levels(asm, group, lambda i: rank(i, s), stacked, chosen).items():
+                asm.parts[i].lift = s * n
+            continue
         done: list[int] = []
-        for i in sorted((i for i in moving if sign[i] == s), key=lambda i: s * center(i)):
+        for i in group:
             # chỉ cần nấc cao nhất trong số chi tiết bị che: xét từ nấc cao xuống, gặp cái đầu tiên là đủ
-            lower = sorted((j for j in done if s * (center(i) - center(j)) > 0.01),
-                           key=lambda j: -abs(asm.parts[j].lift))
+            lower = sorted((j for j in done if rank(i, s) - rank(j, s) > 0.01), key=lambda j: -abs(asm.parts[j].lift))
             under = next((abs(asm.parts[j].lift) for j in lower if stacked(i, j)), 0)
             asm.parts[i].lift = s * (1 + under)
             done.append(i)
     top = max((p.lift for p in asm.parts), default=0)
     for p in asm.parts:
-        if p.bn.pos == "CHOT":
+        if _loose_pin(p):
             p.lift = max(top, 0) + 1
+        p.own = p.lift
+
+
+def _loose_pin(p: AsmPart) -> bool:
+    """Chốt chưa bị người dùng đổi thứ tự / hướng: luôn rút lên trên cùng."""
+    return p.bn.pos == "CHOT" and not p.side
+
+
+def _step_code(p: AsmPart) -> str:
+    """Mã nhớ thứ tự phân rã: không kể chiều cao lắp, nên dời linh kiện trong CAD vẫn giữ thứ tự đã chọn."""
+    return p.bn.code.casefold()
+
+
+def _same_column(p: AsmPart, q: AsmPart) -> bool:
+    """2 linh kiện nằm trên cùng 1 trục rút (nhìn từ trên). Tính theo viền ngoài: chốt nằm lọt trong lỗ cũng là có."""
+    a, b = Polygon(p.plate.exterior), Polygon(q.plate.exterior)
+    return a.intersects(b) and a.intersection(b).area > MIN_STACK
+
+
+def _chosen_levels(asm: Assembly, group: list[int], rank, stacked, chosen: set) -> dict[int, int]:
+    """{linh kiện: nấc} khi có thứ tự người dùng chọn; group xếp sẵn theo thứ tự tự động."""
+    parts, codes = asm.parts, {i: _step_code(asm.parts[i]) for i in group}
+    inner: dict[int, dict[int, bool]] = {i: {} for i in group}      # {i: {cái phải nằm trong i: do người dùng chọn}}
+    for n, i in enumerate(group):
+        for j in group[:n]:
+            pair = next(((a, b) for a, b in ((i, j), (j, i)) if (codes[a], codes[b]) in chosen), None)
+            if pair and _same_column(parts[i], parts[j]):
+                inner[pair[0]][pair[1]] = True
+            elif rank(i) - rank(j) > 0.01 and stacked(i, j):
+                inner[i][j] = False
+    level: dict[int, int] = {}
+    left = list(group)
+    while left:
+        def waits(i, only_chosen=False):
+            return any(j not in level and (mine or not only_chosen) for j, mine in inner[i].items())
+        # các lựa chọn mâu thuẫn với thứ tự tự động (vòng tròn): giữ ý người dùng, bỏ thứ tự tự động
+        i = next((i for i in left if not waits(i)), None)
+        if i is None:
+            i = next((i for i in left if not waits(i, True)), left[0])
+            for j in [j for j in inner[i] if j not in level]:
+                del inner[i][j]
+                inner[j][i] = True
+        level[i] = 1 + max((level[j] for j in inner[i]), default=0)
+        left.remove(i)
+    return level
 
 
 def _check_floating(asm: Assembly, solids: dict):
@@ -761,6 +818,78 @@ def set_side(asm: Assembly, parts, side: str):
     for p in parts:
         p.side = side
     _assign_layers(asm)
+
+
+def move_step(asm: Assembly, parts: list, up: bool) -> bool:
+    """Đưa linh kiện lên / xuống 1 nấc trong thứ tự phân rã: đổi chỗ với cái kế bên trên cùng trục rút; đã sát tấm nền
+    thì chuyển sang phía bên kia tấm nền. Nhớ theo cặp mã, nên những chỗ khác có đúng cặp linh kiện đó đổi theo.
+    False: không còn gì để đổi chỗ (đã ngoài cùng)."""
+    parts = [p for p in parts if p.bn.pos != "BASE"]
+    before = [p.lift for p in asm.parts]
+    old = list(asm.apart), [p.side for p in asm.parts]
+    pins = [p for p in parts if _loose_pin(p)]
+    if pins:
+        set_side(asm, pins, "up")
+    codes = {_step_code(p) for p in parts}
+
+    def beside(p, above: bool):
+        """Các linh kiện khác trên cùng trục rút, ở phía trên / dưới tấm nền."""
+        return [q for q in asm.parts if q.tier == p.tier and q.bn.pos != "BASE" and (q.own > 0) == above
+                and _step_code(q) not in codes and _same_column(p, q)]
+
+    def pair(outer, inner):
+        for q in (outer, inner):
+            if _loose_pin(q):
+                q.side = "up"
+        a, b = _step_code(outer), _step_code(inner)
+        asm.apart = [x for x in asm.apart if x not in ((a, b), (b, a))] + [(a, b)]
+
+    across = []
+    for p in parts:
+        above, n = p.own > 0, abs(p.own)
+        near = beside(p, above)
+        if above == up:                              # ra xa tấm nền
+            near = [q for q in near if abs(q.own) >= n]
+            at = min((abs(q.own) for q in near), default=0)
+            for q in near:
+                if abs(q.own) == at:
+                    pair(p, q)
+            continue
+        near = [q for q in near if abs(q.own) < n] or [q for q in near if abs(q.own) == n]      # lại gần tấm nền
+        at = max((abs(q.own) for q in near if abs(q.own) <= n), default=0)
+        for q in near:
+            if abs(q.own) == at:
+                pair(q, p)
+        if not near:
+            across.append(p)
+    for p in across:
+        # các cái giống hệt, cũng đang sát tấm nền ở cùng phía, đi theo
+        for q in [q for q in asm.parts if _step_code(q) == _step_code(p) and q.tier == p.tier and q.own == p.own]:
+            if q is p or not [r for r in beside(q, q.own > 0) if abs(r.own) <= abs(q.own)]:
+                q.side = "up" if up else "down"
+                for r in beside(q, up):
+                    pair(r, q)
+    _assign_layers(asm)
+    if [p.lift for p in asm.parts] != before:
+        return True
+    asm.apart = old[0]
+    for p, side in zip(asm.parts, old[1]):
+        p.side = side
+    _assign_layers(asm)
+    return False
+
+
+def has_own_step(asm: Assembly, parts: list) -> bool:
+    """Có linh kiện nào đang theo thứ tự / hướng phân rã do người dùng chọn."""
+    codes = {_step_code(p) for p in parts}
+    return any(p.side for p in parts) or any(codes & set(x) for x in asm.apart)
+
+
+def auto_step(asm: Assembly, parts: list):
+    """Trả thứ tự và hướng phân rã của các linh kiện này về tự động."""
+    codes = {_step_code(p) for p in parts}
+    asm.apart = [x for x in asm.apart if not codes & set(x)]
+    set_side(asm, parts, "")
 
 
 def set_position(asm: Assembly, part: AsmPart, pos: str, level: int = 1, gap: float = 0.0):
@@ -866,6 +995,8 @@ def save_positions(asm: Assembly):
         data["_sort"] = [*asm.sort, 3]           # 3: bảng không còn cột Vị trí / Cấp / Khe
     if asm.row_order:
         data["_rows"] = asm.row_order
+    if asm.apart:
+        data["_apart"] = [list(x) for x in asm.apart]
     if asm.sets != 1:
         data["_sets"] = asm.sets
     if asm.item_code:
@@ -908,6 +1039,7 @@ def load_positions(asm: Assembly):
                 col = col - 3 if col >= 7 else None
             asm.sort = None if col is None else (col, bool(down))
         asm.row_order = [str(k) for k in data.get("_rows", [])]
+        asm.apart = [(str(a), str(b)) for a, b in data.get("_apart", [])]
         asm.sets = max(1, int(data.get("_sets", 1)))
         code = str(data.get("_item", ""))
         # file chung (ghi lúc bản vẽ còn 1 bộ): chỉ bộ có linh kiện mang mã đó mới giữ, bộ khác vẫn tự lấy mã của nó

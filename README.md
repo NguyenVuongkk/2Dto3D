@@ -192,6 +192,12 @@ vẫn được). Hai dạng đặc biệt:
   nấc theo **thứ tự xếp chồng** chứ không theo khoảng cách: chi tiết che lên nhau (nhìn từ trên) thì cái ở ngoài đi xa
   hơn 1 nấc, nằm cạnh nhau thì cùng nấc; chốt rút lên trên cùng. Thêm 1 tấm vào giữa thì các nấc ngoài tự đẩy ra.
   Hướng chưa đúng ý: **chuột phải** vào dòng trong bảng lắp ghép → `Hướng tách` (được nhớ theo bản vẽ).
+- **Đổi thứ tự phân rã**: bấm linh kiện trên hình 3D rồi bấm **▲ / ▼** ở ô nút cạnh chuột (hoặc chuột phải vào dòng
+  trong bảng → `Phân rã lên / xuống 1 nấc`). Mỗi lần bấm, linh kiện đổi chỗ với cái kế bên trên cùng trục rút; đã sát
+  tấm nền thì chuyển sang phía bên kia. Vd vít đang nằm giữa thanh đỡ và đệm: bấm ▼ thì vít ra dưới đệm. Thứ tự nhớ
+  theo **cặp mã linh kiện**, nên mọi chỗ khác có đúng cặp đó đổi theo cùng lúc. Chuột phải trong bảng đổi cho mọi
+  cái của dòng. Nút **Tự động** trả về thứ tự tự tính; chuột phải có mục trả cả bộ về tự động. Chốt cũng đổi được.
+  PDF lắp ráp theo đúng thứ tự này; lưu cùng `.lapghep.json`, không sửa bản vẽ.
 - Phần mềm cảnh báo chi tiết **lơ lửng** (không chạm chi tiết nào), thường là do gõ sai số chiều cao.
 - Tên cũ `Mã_Tren1_5`, `Mã_Duoi1_-10`, `A07_Tren1_-0.5` vẫn đọc được, số sau `Tren` / `Duoi` không còn dùng.
 - **Tên phụ được nhớ theo linh kiện**: đã gõ tên ở cột **Tên thay thế** thì lần sau gặp block cùng tên (chiều cao,

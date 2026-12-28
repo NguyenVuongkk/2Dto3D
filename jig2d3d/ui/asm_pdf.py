@@ -61,14 +61,16 @@ TITLES = ("LINH KIỆN GIA CÔNG", "LINH KIỆN TIÊU CHUẨN", "BẢNG PHỤ")
 
 
 def pin_axes(asm: Assembly, offsets: list[float]) -> list[tuple[tuple, tuple]]:
-    """Đường trục của từng chốt đã tách: (đáy chốt đang ở trên, đáy chốt lúc lắp), toạ độ 3D."""
+    """Đường trục của từng chốt đã tách: (đáy chốt đang ở trên, đáy chốt lúc lắp), toạ độ 3D.
+    Chốt người dùng cho rút xuống thì tính từ đầu trên của chốt."""
     out = []
     for p, dz in zip(asm.parts, offsets):
-        if p.bn.pos != "CHOT" or dz <= 1e-6:
+        if p.bn.pos != "CHOT" or abs(dz) <= 1e-6:
             continue
         x0, y0, x1, y1 = p.plate.bounds
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
-        out.append(((x, y, p.z0 + dz), (x, y, p.z0)))
+        z = p.z0 if dz > 0 else p.z1
+        out.append(((x, y, z + dz), (x, y, z)))
     return out
 
 

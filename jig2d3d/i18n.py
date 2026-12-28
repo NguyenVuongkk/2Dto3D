@@ -59,6 +59,12 @@ ZH = {
         "不符合任何规则 → 被忽略。若是加工线条，请按规则表改名",
     "Viết <Mã>_BASE hoặc <Mã>_Z<cao> / <Mã>_CHOT_<cao>": "写成 <图号>_BASE 或 <图号>_Z<高度> / <图号>_CHOT_<高度>",
     "Thiếu chiều cao ở cuối? Viết _Z5, _Z-10 hoặc _CHOT_5": "末尾缺少高度？写成 _Z5、_Z-10 或 _CHOT_5",
+    "Thứ tự phân rã": "分解顺序", "Phân rã:": "分解：",
+    "Phân rã lên 1 nấc": "分解上移一级", "Phân rã xuống 1 nấc": "分解下移一级",
+    "Trở về thứ tự phân rã tự động": "恢复自动分解顺序", "Cả bộ trở về thứ tự phân rã tự động": "整套恢复自动分解顺序",
+    "Đưa lên 1 nấc: đổi chỗ với linh kiện kế trên khi phân rã": "上移一级：分解时与上方相邻零件交换位置",
+    "Đưa xuống 1 nấc: đổi chỗ với linh kiện kế dưới khi phân rã": "下移一级：分解时与下方相邻零件交换位置",
+    "Linh kiện đã ở ngoài cùng, không còn gì để đổi chỗ.": "该零件已在最外侧，没有可交换的零件。",
     "Hướng tách": "分离方向", "Lên trên": "向上", "Xuống dưới": "向下",
     "Mã: {c} · Cao so với mặt tấm nền: {g} mm": "图号：{c} · 相对底板顶面高度：{g} mm",
     "Cấp lắp phải từ 1 trở lên (Tren1, Duoi1…)":

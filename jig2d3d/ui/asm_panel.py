@@ -9,7 +9,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import alias_memory, extra_store
-from ..core.assembly import Assembly, explode_offsets, manual_ranks, save_positions, set_row_order, set_side, set_tier_height, tier_code
+from ..core.assembly import Assembly, auto_step, explode_offsets, has_own_step, manual_ranks, move_step, save_positions, set_row_order, set_side, set_tier_height, tier_code
 from ..core.asm_views import SIDES, export_front_view, export_side_views
 from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
@@ -292,6 +292,8 @@ class PartTable(QtWidgets.QTableWidget):
     shown_changed = QtCore.Signal()  # tích / bỏ tích hiện-xuất linh kiện
     resorted = QtCore.Signal()       # người dùng sắp lại (bấm tiêu đề cột, kéo dòng) -> nhớ theo file DXF
     side_changed = QtCore.Signal()   # đổi hướng tách lên / xuống
+    step_wanted = QtCore.Signal(object, bool)    # đổi thứ tự phân rã: (linh kiện của dòng, đi lên)
+    step_auto = QtCore.Signal(object)            # trả thứ tự phân rã về tự động
 
     def __init__(self, asm: Assembly, parts: list | None = None):
         super().__init__(0, len(HEADERS))
@@ -339,7 +341,14 @@ class PartTable(QtWidgets.QTableWidget):
             act.setEnabled(0 <= to <= last and to != row)
         act = menu.addAction(tr("Trở về thứ tự tự động"), self.auto_order)
         act.setEnabled(self.manual or self._sort is not None)
-        if self.parts[row].bn.pos not in ("BASE", "CHOT"):
+        if self.parts[row].bn.pos != "BASE":
+            menu.addSection(tr("Thứ tự phân rã"))
+            for text, up in (("Phân rã lên 1 nấc", True), ("Phân rã xuống 1 nấc", False)):
+                menu.addAction(tr(text), lambda up=up: self.step_wanted.emit(self.groups[row], up))
+            act = menu.addAction(tr("Trở về thứ tự phân rã tự động"), lambda: self.step_auto.emit(self.groups[row]))
+            act.setEnabled(has_own_step(self.asm, self.groups[row]))
+            act = menu.addAction(tr("Cả bộ trở về thứ tự phân rã tự động"), lambda: self.step_auto.emit(self.asm.parts))
+            act.setEnabled(has_own_step(self.asm, self.asm.parts))
             menu.addSection(tr("Hướng tách"))
             for side, text in (("", "Tự động"), ("up", "Lên trên"), ("down", "Xuống dưới")):
                 act = menu.addAction(tr(text), lambda side=side: self._set_side(row, side))
@@ -993,15 +1002,21 @@ VIEW_MIN_W = 704       # đủ ô Nét cạnh, Khung dây và thanh nút hướn
 
 
 class HideBar(QtWidgets.QFrame):
-    """Ô nhỏ hiện cạnh chuột sau khi bấm 1 linh kiện trên hình 3D: tên linh kiện và nút ẩn."""
+    """Ô nhỏ hiện cạnh chuột sau khi bấm 1 linh kiện trên hình 3D: tên linh kiện, nút ẩn, nút đổi thứ tự phân rã."""
     hide_parts = QtCore.Signal(list)
+    step = QtCore.Signal(object, bool)         # (linh kiện, đi lên)
+    step_auto = QtCore.Signal(object)
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("hideBar")
-        row = QtWidgets.QHBoxLayout(self)
-        row.setContentsMargins(8, 4, 4, 4)
-        row.setSpacing(4)
+        rows = QtWidgets.QVBoxLayout(self)           # 2 hàng: 1 hàng thì rộng quá, bị đẩy ra xa chỗ vừa bấm
+        rows.setContentsMargins(8, 4, 4, 4)
+        rows.setSpacing(4)
+        row, steps = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
+        for r in (row, steps):
+            r.setSpacing(4)
+            rows.addLayout(r)
         self.name = QtWidgets.QLabel()
         self.one, self.all = QtWidgets.QPushButton(), QtWidgets.QPushButton()
         row.addWidget(self.name)
@@ -1012,16 +1027,33 @@ class HideBar(QtWidgets.QFrame):
             row.addWidget(b)
         self.one.clicked.connect(lambda: self.hide_parts.emit([self.part]))
         self.all.clicked.connect(lambda: self.hide_parts.emit(list(self.same)))
+        self.step_label = QtWidgets.QLabel(tr("Phân rã:"))
+        self.up, self.down, self.auto = (QtWidgets.QPushButton(t) for t in ("▲", "▼", tr("Tự động")))
+        steps.addWidget(self.step_label)
+        for b, tip in ((self.up, "Đưa lên 1 nấc: đổi chỗ với linh kiện kế trên khi phân rã"),
+                       (self.down, "Đưa xuống 1 nấc: đổi chỗ với linh kiện kế dưới khi phân rã"),
+                       (self.auto, "Trở về thứ tự phân rã tự động")):
+            b.setAutoDefault(False)
+            b.setFocusPolicy(QtCore.Qt.NoFocus)
+            b.setToolTip(tr(tip))
+            steps.addWidget(b)
+        steps.addStretch(1)
+        self.up.clicked.connect(lambda: self.step.emit(self.part, True))
+        self.down.clicked.connect(lambda: self.step.emit(self.part, False))
+        self.auto.clicked.connect(lambda: self.step_auto.emit(self.part))
         self.part, self.same = None, []
         self.hide()
 
-    def open(self, part, same: list, at: QtCore.QPoint, area: QtCore.QRect):
-        """at: chỗ chuột; area: khung hình 3D (cùng toạ độ với cha) – ô luôn nằm trọn trong đó."""
+    def open(self, part, same: list, at: QtCore.QPoint, area: QtCore.QRect, own_step: bool = False):
+        """own_step: đang theo thứ tự phân rã người dùng chọn (có nút trả về tự động); at: chỗ chuột; area: khung hình 3D (cùng toạ độ với cha) – ô luôn nằm trọn trong đó."""
         self.part, self.same = part, same
         self.name.setText(strip_standard(part.block))
         self.one.setText(tr("Ẩn"))
         self.all.setText(tr("Ẩn cả {n} cái giống nhau", n=len(same)))
         self.all.setVisible(len(same) > 1)
+        for w in (self.step_label, self.up, self.down):        # tấm nền luôn đứng yên
+            w.setVisible(part.bn.pos != "BASE")
+        self.auto.setVisible(own_step)
         self.layout().activate()
         self.adjustSize()
         x, y = at.x() + 14, at.y() + 14
@@ -1132,7 +1164,8 @@ class AssemblyView(QtWidgets.QWidget):
     def offer_hide(self, part, same: list):
         """Hiện nút ẩn cạnh chỗ vừa bấm; same: các linh kiện cùng dòng trong bảng đang hiện."""
         w = self.plotter.interactor
-        self.hide_bar.open(part, same, w.mapTo(self, self._clicked_at), QtCore.QRect(w.mapTo(self, QtCore.QPoint(0, 0)), w.size()))
+        self.hide_bar.open(part, same, w.mapTo(self, self._clicked_at), QtCore.QRect(w.mapTo(self, QtCore.QPoint(0, 0)), w.size()),
+                           has_own_step(self.asm, same))
 
     def export_pdf(self):
         """Bản vẽ lắp ráp PDF, đúng mức tách đang chọn (nút ở góc phải dưới cửa sổ xem trước)."""
@@ -1341,6 +1374,8 @@ class AssemblyEditor(QtWidgets.QWidget):
             t.resorted.connect(lambda src=t: self._follow_sort(src))
             t.resorted.connect(self._material_changed)
             t.side_changed.connect(self._side_changed)
+            t.step_wanted.connect(self.move_step)
+            t.step_auto.connect(self.auto_step)
 
         row = QtWidgets.QHBoxLayout()
         self.btn_move = QtWidgets.QPushButton(tr("Chuyển sang bảng phụ"))
@@ -1416,6 +1451,8 @@ class AssemblyEditor(QtWidgets.QWidget):
             self._only_check()
         self.view.part_clicked.connect(self._clicked_3d)
         self.view.hide_bar.hide_parts.connect(self.hide_parts)
+        self.view.hide_bar.step.connect(lambda p, up: self._step_3d(p, lambda: self.move_step([p], up)))
+        self.view.hide_bar.step_auto.connect(lambda p: self._step_3d(p, lambda: self.auto_step(self.view.hide_bar.same)))
         self.refresh()
 
     def _only_check(self):
@@ -1627,8 +1664,30 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.issues_changed.emit()
 
     def _side_changed(self):
+        for t in self.tables:
+            t.sync()                             # màu chữ theo nấc tách
         self._material_changed()
-        self.view.place(refit=True)
+        if self.view.sl.value() == 0:            # đang lắp khít: tách ra mới thấy thứ tự vừa đổi
+            self.view.sl.setValue(100)
+        else:
+            self.view.place(refit=True)
+
+    def move_step(self, parts: list, up: bool):
+        """Đổi thứ tự phân rã: lên / xuống 1 nấc (nút trên hình 3D, chuột phải trong bảng)."""
+        if move_step(self.asm, parts, up):
+            self._side_changed()
+        else:
+            self.flash(tr("Linh kiện đã ở ngoài cùng, không còn gì để đổi chỗ."))
+
+    def auto_step(self, parts: list):
+        auto_step(self.asm, parts)
+        self._side_changed()
+
+    def _step_3d(self, part, action):
+        """Bấm nút trên hình: làm xong giữ nguyên ô nút để bấm tiếp."""
+        same = self.view.hide_bar.same
+        action()
+        self.view.offer_hide(part, same)
 
     def _material_changed(self):
         try:
