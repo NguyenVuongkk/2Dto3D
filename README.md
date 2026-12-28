@@ -194,6 +194,12 @@ như bộ hình chiếu ở trên). Vẽ biên dạng kín ở hình nào rồi 
 
 **Khung hình**
 - Nhấp đúp vào tên hình (hoặc nút ⤢, `Ctrl+1`…`Ctrl+5`) để phóng to hình đó lên vẽ, làm lại lần nữa để thu về. `Ctrl+0`: thu vừa.
+- Hình chiếu bằng chiếm chỗ nhiều nhất, 4 hình phụ để nhỏ quanh nó. **Kéo ranh giới** giữa 2 khung để cho hình phụ to / nhỏ tuỳ ý;
+  nút **–** trên mỗi hình thu gọn hình đó thành 1 dải hẹp, các hình còn lại to ra lấp chỗ; nút **+** mở lại. Phần mềm nhớ cỡ cho lần sau; chuột phải →
+  **4 hình phụ về cỡ ban đầu** để đặt lại.
+- Cột **Lệnh** bên trái và bảng **Linh kiện** bên phải cũng có nút **–** / **+** để thu gọn, nhường chỗ cho vùng vẽ (gõ lệnh vẫn
+  dùng được bình thường).
+- Hình phụ vẽ cùng tỉ lệ và gióng thẳng hàng với hình chiếu bằng; khung hẹp quá thì hình đó tự nhỏ lại cho vừa.
 - Dấu tròn có mũi tên X / Y / Z là **gốc toạ độ**, bắt điểm được. Toạ độ gõ vào tính theo màn hình: ngang sang phải, dọc lên trên.
 - Chỉ **hình chiếu bằng** xoay được: **Shift + kéo chuột giữa**, hoặc nút **Xem 3D**. Gọi lệnh vẽ là tự về nhìn thẳng. 4 hình phụ
   luôn đứng yên.

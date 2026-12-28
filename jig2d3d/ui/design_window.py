@@ -45,6 +45,11 @@ MODES = (("snap", "BẮT ĐIỂM", "F3", "Bắt điểm: đầu mút, trung đi�
          ("dyn", "DYN", "F12", "Bật: toạ độ gõ từ điểm thứ 2 tính từ điểm trước (gõ # để tính từ gốc). Tắt: tính từ gốc "
                               "(gõ @ để tính từ điểm trước)"),
          ("hidden", "NÉT KHUẤT", "", "Hiện nét khuất của khối bằng nét đứt"))
+# cỡ ban đầu của 4 hình phụ (rộng với hình trái / phải, cao với hình trên / dưới): nhỏ để hình chiếu bằng to nhất
+SIDES = {"TREN": 120, "DUOI": 120, "TRAI": 140, "PHAI": 140}
+BESIDE = ("TRAI", "PHAI")
+MIDDLE = ("TREN", mv.TOP, "DUOI")                # cột giữa, từ trên xuống
+STRIP = 30                                       # bề rộng dải còn lại của hình trái / phải khi thu gọn
 ON_FIRST = {"snap", "polar", "grid", "dyn", "hidden"}
 
 
@@ -79,7 +84,7 @@ class CommandLine(QtWidgets.QLineEdit):
 
 
 class Pane(QtWidgets.QFrame):
-    """Khung hình chiếu + thanh tên có nút phóng to."""
+    """Khung hình chiếu + thanh tên có nút phóng to và nút thu gọn."""
 
     def __init__(self, view: str, win: "DesignWindow"):
         super().__init__()
@@ -88,12 +93,13 @@ class Pane(QtWidgets.QFrame):
         box = QtWidgets.QVBoxLayout(self)
         box.setContentsMargins(1, 1, 1, 1)
         box.setSpacing(0)
-        head = QtWidgets.QWidget()
+        self.head = head = QtWidgets.QWidget()
         head.installEventFilter(self)
         row = QtWidgets.QHBoxLayout(head)
         row.setContentsMargins(8, 0, 2, 0)
         row.setSpacing(2)
         self.title = QtWidgets.QLabel()
+        self.title.setMinimumWidth(1)            # khung kéo hẹp thì cắt bớt tên, không chặn lại
         row.addWidget(self.title, 1)
         self.buttons = {}
 
@@ -109,9 +115,14 @@ class Pane(QtWidgets.QFrame):
             button("flat", "Về hình chiếu bằng", "Thôi xoay, về nhìn thẳng từ trên xuống để vẽ", self.canvas.flat)
             self.buttons["flat"].setVisible(False)
             button("iso", "Xem 3D", "Xoay chéo để xem khối (hoặc giữ Shift + kéo chuột giữa)", self.canvas.iso)
+        if view in SIDES:
+            self.canvas.setMinimumSize(60, 40)
+        button("small", "–", "Thu gọn / mở lại hình này", lambda: win.toggle_small(view))
         button("max", "⤢", "Phóng to / thu về khung này (nhấp đúp vào tên hình)", lambda: win.toggle_max(view))
         box.addWidget(head)
         box.addWidget(self.canvas, 1)
+        box.addStretch(0)                        # lúc thu gọn: thanh tên nằm trên cùng
+        head.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
         self.win = win
 
     def eventFilter(self, _, ev):
@@ -120,9 +131,69 @@ class Pane(QtWidgets.QFrame):
             return True
         return False
 
+    def fold(self, on: bool):
+        """Thu gọn: chỉ còn thanh tên (hình trên / dưới) hoặc 1 dải hẹp có nút mở lại (hình trái / phải)."""
+        beside = self.view in BESIDE
+        self.canvas.setVisible(not on)
+        self.title.setVisible(not (on and beside))
+        self.buttons["max"].setVisible(not (on and beside))
+        if self.canvas.can_turn:
+            self.buttons["iso"].setVisible(not on)
+            self.buttons["flat"].setVisible(not on and self.canvas.turned)
+        self.buttons["small"].setText("+" if on else "–")
+        self.head.layout().setContentsMargins(*((0, 0, 0, 0) if on and beside else (8, 0, 2, 0)))
+        free = 16777215                          # QWIDGETSIZE_MAX của Qt
+        if beside:
+            self.setMaximumWidth(STRIP if on else free)
+        else:
+            self.setMaximumHeight(self.strip() if on else free)
+
+    def strip(self) -> int:
+        """Bề dày còn lại khi thu gọn."""
+        return STRIP if self.view in BESIDE else self.head.sizeHint().height() + 2
+
     def mark(self, active: bool):
         color = theme.ACCENT if active else theme.BORDER
         self.setStyleSheet(f"Pane {{ border: 1px solid {color}; }}")
+
+
+class SidePanel(QtWidgets.QFrame):
+    """Bảng ở mép cửa sổ (cột lệnh, danh sách linh kiện) thu gọn được thành 1 dải hẹp."""
+    folded = QtCore.Signal()
+
+    def __init__(self, title: str, body: QtWidgets.QWidget, width: int, tx: Bind, fixed: bool = False):
+        super().__init__()
+        self.body, self.wide, self.fixed, self.small = body, width, fixed, False
+        box = QtWidgets.QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 4, 0, 0)
+        self.title = QtWidgets.QLabel()
+        self.title.setContentsMargins(6, 0, 0, 0)
+        tx.add(self.title.setText, title)
+        theme.set_prop(self.title, role="heading")
+        self.button = QtWidgets.QToolButton()
+        self.button.setFocusPolicy(Q.NoFocus)
+        tx.add(self.button.setToolTip, "Thu gọn / mở lại bảng này")
+        self.button.clicked.connect(lambda _=False: self.fold(not self.small))
+        row.addWidget(self.title, 1)
+        row.addWidget(self.button)
+        box.addLayout(row)
+        box.addWidget(body, 1)
+        box.addStretch(0)
+        self.fold(False)
+
+    def fold(self, on: bool):
+        if on and not self.small and self.isVisible() and not self.fixed:
+            self.wide = self.width()             # mở lại đúng bề rộng cũ
+        self.small = on
+        self.body.setVisible(not on)
+        self.title.setVisible(not on)
+        self.button.setText("+" if on else "–")
+        self.setMinimumWidth(STRIP if on else self.wide if self.fixed else 0)
+        self.setMaximumWidth(STRIP if on else self.wide if self.fixed else 16777215)
+        self.folded.emit()
 
 
 class FeatureDialog(QtWidgets.QDialog):
@@ -196,6 +267,12 @@ class DesignWindow(QtWidgets.QMainWindow):
         self._parts = self.engine.design.parts
         self._sides: dict = {}
         self.big: str | None = None              # hình đang phóng to
+        self.sides, self.small = self._load_sides()   # cỡ 4 hình phụ, các hình đang thu gọn
+        self._home: dict = {}                    # hình -> (tỉ lệ, tâm) lúc vừa khung: còn nguyên thì đổi cỡ khung mới canh lại
+        self._refit = QtCore.QTimer(self)
+        self._refit.setSingleShot(True)
+        self._refit.setInterval(0)
+        self._refit.timeout.connect(lambda: self.fit_all(keep=True))
         self.editing = None                      # đang sửa biên dạng: (mã linh kiện, số bước, State trước đó, số bước undo)
         self._timer = QtCore.QTimer(self)        # tính các hình còn lại sau khi hình đang vẽ đã hiện
         self._timer.setInterval(0)
@@ -223,7 +300,7 @@ class DesignWindow(QtWidgets.QMainWindow):
                 None,
                 ("Quay lại", "Bỏ bước vừa làm (Ctrl+Z)", "Ctrl+Z", lambda: self.run("UNDO")),
                 ("Làm lại", "Làm lại bước vừa bỏ (Ctrl+Y)", "Ctrl+Y", lambda: self.run("REDO")),
-                ("Thu vừa", "Đưa cả 5 hình về vừa khung, cùng tỉ lệ (Ctrl+0)", "Ctrl+0", self.fit_all),
+                ("Thu vừa", "Đưa cả 5 hình về vừa khung (Ctrl+0)", "Ctrl+0", self.fit_all),
                 None,
                 ("Xuất STEP", "Ghi các linh kiện đang hiện ra file STEP", "", self.export_step),
                 ("Xuất DXF hình chiếu", "Ghi 5 hình chiếu ra file DXF", "", self.export_dxf)):
@@ -264,23 +341,27 @@ class DesignWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Q.ScrollBarAlwaysOff)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        scroll.setFixedWidth(214)
+        self.tools = SidePanel("Lệnh", scroll, 214, self.tx, fixed=True)
 
         # ---- 5 khung hình
-        views = QtWidgets.QWidget()
-        self.grid = QtWidgets.QGridLayout(views)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(3)
         self.panes = {v: Pane(v, self) for v in ds.PLANES}
         for v, p in self.panes.items():
-            col, row = mv.VIEWS[v][1]
-            self.grid.addWidget(p, 1 - row, col + 1)
             self.tx.add(p.title.setText, TITLES[v])
             p.canvas.activated.connect(self.activate)
             p.canvas.moved.connect(self._moved)
             p.canvas.touched.connect(self.refresh_prompt)
             p.canvas.part_clicked.connect(self._part_clicked)
-        self._stretch()
+        # hình trái / phải cao hết khung, hình trên / dưới nằm trong cột giữa: không bỏ trống 4 góc
+        self.cols, self.rows = QtWidgets.QSplitter(Q.Horizontal), QtWidgets.QSplitter(Q.Vertical)
+        for box, items in ((self.rows, MIDDLE), (self.cols, ("TRAI", None, "PHAI"))):
+            for v in items:
+                box.addWidget(self.panes[v] if v else self.rows)
+            box.setChildrenCollapsible(False)
+            box.setHandleWidth(6)
+            box.setStretchFactor(0, 0)
+            box.setStretchFactor(1, 1)           # cửa sổ to ra thì chỉ hình chiếu bằng to theo
+            box.setStretchFactor(2, 0)
+            box.splitterMoved.connect(self._dragged)
 
         # ---- dòng lệnh
         self.history = QtWidgets.QPlainTextEdit()
@@ -314,7 +395,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         mvb.setContentsMargins(4, 4, 4, 4)
         mvb.setSpacing(4)
         mvb.addWidget(self.bar)
-        mvb.addWidget(views, 1)
+        mvb.addWidget(self.cols, 1)
         mvb.addWidget(self.history)
         mvb.addLayout(row)
 
@@ -322,10 +403,6 @@ class DesignWindow(QtWidgets.QMainWindow):
         right = QtWidgets.QWidget()
         rv = QtWidgets.QVBoxLayout(right)
         rv.setContentsMargins(6, 6, 6, 6)
-        lb = QtWidgets.QLabel()
-        self.tx.add(lb.setText, "Linh kiện")
-        theme.set_prop(lb, role="heading")
-        rv.addWidget(lb)
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setContextMenuPolicy(Q.CustomContextMenu)
@@ -341,13 +418,22 @@ class DesignWindow(QtWidgets.QMainWindow):
         theme.set_prop(tip, role="muted")
         rv.addWidget(tip)
 
-        split = QtWidgets.QSplitter()
-        split.addWidget(scroll)
-        split.addWidget(mid)
-        split.addWidget(right)
+        self.parts_panel = SidePanel("Linh kiện", right, 240, self.tx)
+        self.split = split = QtWidgets.QSplitter()
+        for w in (self.tools, mid, self.parts_panel):
+            split.addWidget(w)
+        split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setCollapsible(0, False)
+        split.setCollapsible(2, False)
         split.setSizes([214, 900, 240])
+        split.splitterMoved.connect(lambda *_: self._refit.start())
         self.setCentralWidget(split)
+        shut = str(self.settings.value("design_panels", "")).split(",")
+        for name, panel in (("lenh", self.tools), ("linhkien", self.parts_panel)):
+            panel.fold(name in shut)
+            panel.folded.connect(self._panels_changed)
 
         # ---- thanh trạng thái
         bar = self.statusBar()
@@ -379,11 +465,6 @@ class DesignWindow(QtWidgets.QMainWindow):
         self._tree()
         self.refresh_prompt()
 
-    def _stretch(self):
-        for i, k in enumerate((2, 5, 2)):
-            self.grid.setColumnStretch(i, k)
-            self.grid.setRowStretch(i, k)
-
     def _title(self):
         name = os.path.basename(self.design.path) if self.design.path else tr("Chưa đặt tên")
         self.setWindowTitle(f"{'*' if self.design.dirty else ''}{name} – {tr('Thiết kế 3D')}")
@@ -401,8 +482,13 @@ class DesignWindow(QtWidgets.QMainWindow):
 
     def showEvent(self, ev):
         super().showEvent(ev)
+        self._arrange()
         QtCore.QTimer.singleShot(0, self.fit_all)
         self.line.setFocus()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._refit.start()
 
     # ================================================================ khung hình
     def activate(self, view: str):
@@ -416,6 +502,8 @@ class DesignWindow(QtWidgets.QMainWindow):
         if view != e.view:
             self.panes[e.view].canvas.drop_box()
             e.view = view
+        if view in self.small and self.big is None:          # sửa biên dạng ở hình đang thu gọn: mở ra mới thấy
+            self.toggle_small(view)
         for v, p in self.panes.items():
             p.mark(v == view)
         self.refresh_prompt()
@@ -423,38 +511,127 @@ class DesignWindow(QtWidgets.QMainWindow):
     def toggle_max(self, view: str):
         """Phóng to 1 hình để vẽ, hoặc thu về đủ 5 hình."""
         self.big = None if self.big == view else view
-        for v, p in self.panes.items():
-            p.setVisible(self.big in (None, v))
-            p.buttons["max"].setText("⤢" if self.big is None else "⤡")
-        for i in range(3):
-            self.grid.setColumnStretch(i, 0)
-            self.grid.setRowStretch(i, 0)
-        if self.big is None:
-            self._stretch()
-        else:
-            col, row = mv.VIEWS[view][1]
-            self.grid.setColumnStretch(col + 1, 1)
-            self.grid.setRowStretch(1 - row, 1)
+        self._arrange()
+        if self.big is not None:
             self.activate(view)
         QtCore.QTimer.singleShot(0, self.fit_all)
 
-    def fit_all(self):
-        """Mọi hình đang hiện vừa khung, cùng 1 tỉ lệ để so được với nhau."""
-        shown = [p.canvas for v, p in self.panes.items() if self.big in (None, v)]
-        boxes = [c.turned_extent() if c.turned else self.extent(c.view) for c in shown]
-        k = min(c.fit_scale(b) for c, b in zip(shown, boxes))
-        for c, b in zip(shown, boxes):
-            c.fit(b, k)
+    def toggle_small(self, view: str):
+        """Thu gọn 1 hình thành dải hẹp (các hình còn lại to ra lấp chỗ), hoặc mở lại đúng cỡ cũ."""
+        if view not in self.small:
+            others = [v for v in ds.PLANES if v != view and v not in self.small]
+            if not others:
+                self.say(tr("Phải còn ít nhất 1 hình đang mở."))
+                return
+            if view == self.engine.view:
+                self.activate(others[0])
+                if self.engine.view == view:                 # lệnh đang dở ở chính hình này
+                    return
+        self.small ^= {view}
+        if self.big == view:
+            self.big = None
+        self._arrange()
+        self._save_sides()
+        self._refit.start()
 
-    def extent(self, view: str):
-        """Khung bao mọi thứ của 1 hình, gồm cả gốc toạ độ."""
+    def _panels_changed(self):
+        """Cột lệnh / bảng linh kiện vừa thu gọn hoặc mở lại: vùng vẽ lấp chỗ trống."""
+        a, b = (STRIP if p.small else p.wide for p in (self.tools, self.parts_panel))
+        self.split.setSizes([a, max(self.split.width() - 2 * self.split.handleWidth() - a - b, 1), b])
+        self.settings.setValue("design_panels", ",".join(
+            n for n, p in (("lenh", self.tools), ("linhkien", self.parts_panel)) if p.small))
+        self._refit.start()
+
+    def default_sides(self):
+        """4 hình phụ về cỡ ban đầu."""
+        self.sides, self.small, self.big = dict(SIDES), set(), None
+        self._arrange()
+        self._save_sides()
+        QtCore.QTimer.singleShot(0, self.fit_all)
+
+    def _arrange(self):
+        """Xếp 5 khung theo hình đang phóng to (`big`), hình đang thu gọn (`small`) và cỡ 4 hình phụ (`sides`)."""
+        for v, p in self.panes.items():
+            p.setVisible(self.big in (None, v))
+            p.buttons["max"].setText("⤢" if self.big is None else "⤡")
+            p.fold(v in self.small and self.big != v)
+        self.rows.setVisible(self.big not in BESIDE)
+        shut = self.big is None and self.small.issuperset(MIDDLE)     # cả cột giữa thu gọn: nhường chỗ cho hình trái / phải
+        self.rows.setMaximumWidth(SIDES["TRAI"] if shut else 16777215)
+        if shut:                                 # 3 thanh tên không được ghìm chiều cao của cả vùng vẽ
+            self.panes["DUOI"].setMaximumHeight(16777215)
+        if self.big is not None:
+            return
+        mid = SIDES["TRAI"] if shut else None
+        top = self.panes[mv.TOP].strip() if mv.TOP in self.small else None
+        for box, pair, full, fixed in ((self.cols, BESIDE, self.cols.width(), mid),
+                                       (self.rows, MIDDLE[::2], self.cols.height(), top)):
+            full -= 2 * box.handleWidth()
+            size = {v: self.panes[v].strip() if v in self.small else min(self.sides[v], full * 2 // 5) for v in pair}
+            wide = [v for v in pair if v not in self.small]
+            if fixed is not None and wide:                   # khung giữa thu gọn: 2 hình hai bên chia nhau chỗ trống
+                spare = full - fixed - sum(size[v] for v in pair if v in self.small)
+                total = sum(self.sides[v] for v in wide)
+                size.update({v: spare * self.sides[v] // total for v in wide})
+            n, m = (size[v] for v in pair)
+            box.setSizes([n, max(full - n - m, 1), m])
+
+    def _dragged(self, *_):
+        """Người dùng vừa kéo ranh giới giữa 2 khung."""
+        for box, names, shut in ((self.cols, BESIDE, self.small.issuperset(MIDDLE)),
+                                 (self.rows, MIDDLE[::2], mv.TOP in self.small)):
+            if shut:                                         # đang chia nhau chỗ trống, không phải cỡ người dùng chọn
+                continue
+            for v, n in zip(names, box.sizes()[::2]):
+                if v not in self.small and n > 0:
+                    self.sides[v] = n
+        self._save_sides()
+        self._refit.start()
+
+    def _load_sides(self) -> tuple[dict, set]:
+        sides, small = dict(SIDES), set()
+        for item in str(self.settings.value("design_sides", "")).split(";"):
+            v, _, rest = item.partition(":")
+            n, _, fold = rest.partition(":")
+            if v in SIDES and n.isdigit() and int(n) > 0:
+                sides[v] = int(n)
+                if fold == "1":
+                    small.add(v)
+        return sides, small
+
+    def _save_sides(self):
+        self.settings.setValue("design_sides", ";".join(f"{v}:{n}:{int(v in self.small)}" for v, n in self.sides.items()))
+
+    def fit_all(self, keep: bool = False):
+        """Mọi hình đang hiện vừa khung. Hình chiếu bằng to hết cỡ; hình phụ cùng tỉ lệ và gióng thẳng với nó, chỗ nào hẹp quá
+        thì tự nhỏ lại cho vừa. keep: chừa các hình người dùng đang phóng / dịch riêng."""
+        top = self.panes[mv.TOP].canvas
+        lead = top.isVisible() and not top.turned
+        k = top.fit_scale(self.extent(mv.TOP)) if lead else None
+        for v, p in self.panes.items():
+            c = p.canvas
+            if not c.isVisible() or keep and v in self._home and self._home[v] != (c.scale, c.center):
+                continue
+            box = c.turned_extent() if c.turned else self.extent(v)
+            own = c.fit_scale(self.extent(v, bare=True) if lead and v in SIDES else box)     # khung hẹp: bớt lề để giữ tỉ lệ
+            c.fit(box, own if k is None else min(k, own))
+            if lead and v in SIDES and k <= own:             # cùng tỉ lệ: gióng thẳng hàng với hình chiếu bằng
+                (x0, y0), (x1, y1) = self.extent(mv.TOP)
+                off = c.mapToGlobal(QtCore.QPointF(c.width() / 2, c.height() / 2)) - top.mapToGlobal(
+                    QtCore.QPointF(top.width() / 2, top.height() / 2))
+                c.center = ((c.center[0], (y0 + y1) / 2 - off.y() / k) if v in BESIDE else
+                            ((x0 + x1) / 2 + off.x() / k, c.center[1]))
+            self._home[v] = (c.scale, c.center)
+
+    def extent(self, view: str, bare: bool = False):
+        """Khung bao mọi thứ của 1 hình, gồm cả gốc toạ độ. bare: không chừa lề."""
         got = [c for seen, _ in self.projection(view).values() for c in seen]
         got += [e.cur for e in self.design.ents if e.view == view] + self.side_lines(view)
         box = sk.bbox(got)
         if box is None:
             return (-60.0, -40.0), (60.0, 40.0)
         lo, hi = np.minimum(box[0], 0), np.maximum(box[1], 0)
-        pad = max(float((hi - lo).max()) * 0.05, 1.0)
+        pad = 0.0 if bare else max(float((hi - lo).max()) * 0.05, 1.0)
         return tuple(lo - pad), tuple(hi + pad)
 
     def corners(self) -> list:
@@ -647,6 +824,8 @@ class DesignWindow(QtWidgets.QMainWindow):
         m.addAction(tr("Dán từ AutoCAD"), self.paste)
         m.addAction(tr("Thu vừa"), self.fit_all)
         m.addAction(tr("Phóng to / thu về khung này (nhấp đúp vào tên hình)"), lambda: self.toggle_max(canvas.view))
+        m.addAction(tr("Thu gọn / mở lại hình này"), lambda: self.toggle_small(canvas.view))
+        m.addAction(tr("4 hình phụ về cỡ ban đầu"), self.default_sides)
         m.exec(at)
         m.deleteLater()
 

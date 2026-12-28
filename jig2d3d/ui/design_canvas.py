@@ -152,7 +152,8 @@ class DesignCanvas(QtWidgets.QWidget):
 
     def fit_scale(self, box) -> float:
         (x0, y0), (x1, y1) = box
-        return min(max(self.width() - 40, 40) / max(x1 - x0, 1e-3), max(self.height() - 40, 40) / max(y1 - y0, 1e-3), 500.0)
+        w, h = (max(n - min(40, n // 4), 30) for n in (self.width(), self.height()))      # khung nhỏ thì chừa lề ít
+        return min(w / max(x1 - x0, 1e-3), h / max(y1 - y0, 1e-3), 500.0)
 
     def zoom(self, k: float, pos=None):
         pos = pos or QtCore.QPointF(self.width() / 2, self.height() / 2)

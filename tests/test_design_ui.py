@@ -94,6 +94,107 @@ def test_ve_o_hinh_phu_sinh_ra_cac_hinh_khac(win):
     assert all(win.projection(v) for v in ds.PLANES)
 
 
+def test_hinh_bang_to_nhat_va_doi_co_hinh_phu(win):
+    app = QtWidgets.QApplication.instance()
+    plate(win)
+    top = win.panes["BANG"].canvas
+    area = lambda v: win.panes[v].width() * win.panes[v].height()
+    assert area("BANG") > 0.4 * win.cols.width() * win.cols.height()
+    for v in dw.SIDES:                                             # cùng tỉ lệ thì gióng thẳng hàng với hình bằng
+        c = win.panes[v].canvas
+        assert c.scale == top.scale
+        if c.scale == top.scale:
+            a, b = (x.mapToGlobal(x.to_px((0, 0))) for x in (c, top))
+            assert abs(a.y() - b.y() if v in dw.BESIDE else a.x() - b.x()) < 0.01, v
+    # kéo ranh giới: hình trái to ra, nhớ cho lần mở sau
+    win.cols.moveSplitter(300, 1)
+    app.processEvents()
+    assert abs(win.panes["TRAI"].width() - 300) < 10
+    # thu gọn cả 4: hình bằng to thêm và vẽ to theo; mở lại đúng cỡ cũ
+    before, width = area("BANG"), win.panes["TRAI"].width()
+    for v in dw.SIDES:
+        win.panes[v].buttons["small"].click()
+    app.processEvents()
+    app.processEvents()
+    assert area("BANG") > before and not any(win.panes[v].canvas.isVisible() for v in dw.SIDES)
+    again = dw.DesignWindow()
+    assert again.small == set(dw.SIDES) and again.sides == win.sides
+    again.deleteLater()
+    win.toggle_max("TRAI")                                         # phóng to hình đang thu gọn rồi thu về
+    app.processEvents()
+    assert win.panes["TRAI"].canvas.isVisible() and not top.isVisible()
+    win.toggle_max("TRAI")
+    app.processEvents()
+    assert not win.panes["TRAI"].canvas.isVisible() and top.isVisible()
+    win.toggle_small("TRAI")
+    app.processEvents()
+    assert abs(win.panes["TRAI"].width() - width) < 3
+    # đang phóng chi tiết ở hình bằng thì đổi cỡ khung không làm mất chỗ đang xem
+    top.zoom(4)
+    kept = top.scale, top.center
+    win.toggle_small("PHAI")
+    app.processEvents()
+    assert (top.scale, top.center) == kept
+    win.activate("DUOI")                                           # chuyển sang hình đang thu gọn: tự mở
+    assert win.panes["DUOI"].canvas.isVisible()
+    keys(win, "l", "0,0")
+    win.toggle_small("DUOI")                                       # lệnh đang dở ở hình này: không cho thu gọn
+    assert "DUOI" not in win.small
+    win.escape()
+    win.default_sides()
+    app.processEvents()
+    assert not win.small and win.sides == dw.SIDES
+
+
+def test_thu_gon_hinh_bang_thi_hinh_khac_lap_cho(win):
+    app = QtWidgets.QApplication.instance()
+    plate(win)
+    size = lambda v: (win.panes[v].width(), win.panes[v].height())
+    before = {v: size(v) for v in ds.PLANES}
+
+    def fold(*views):
+        for v in views:
+            win.panes[v].buttons["small"].click()
+        app.processEvents()
+        app.processEvents()
+    fold("BANG")
+    assert win.engine.view != "BANG" and size("BANG")[1] < 50
+    assert size("TREN")[1] > 250 and size("DUOI")[1] > 250
+    fold("TREN")                                                   # còn hình dưới lấp hết cột giữa
+    assert size("DUOI")[1] > 550
+    fold("DUOI")                                                   # cả cột giữa thu gọn: trái, phải chia nhau
+    assert size("TRAI")[0] > 330 and size("PHAI")[0] > 330
+    fold("TRAI")
+    assert size("PHAI")[0] > 650
+    fold("PHAI")                                                   # hình cuối cùng: không cho thu gọn
+    assert "PHAI" not in win.small and win.panes["PHAI"].canvas.isVisible()
+    fold("BANG", "TREN", "DUOI", "TRAI")
+    assert not win.small and all(np.allclose(size(v), before[v], atol=3) for v in ds.PLANES)
+
+
+def test_thu_gon_cot_lenh_va_bang_linh_kien(win):
+    app = QtWidgets.QApplication.instance()
+    plate(win)
+    top = win.panes["BANG"].canvas
+    start, scale, old = win.cols.width(), top.scale, win.parts_panel.width()
+    for panel in (win.tools, win.parts_panel):
+        before = win.cols.width()
+        panel.button.click()
+        app.processEvents()
+        app.processEvents()
+        assert panel.width() <= dw.STRIP and win.cols.width() > before + 150
+    assert top.scale > scale                                       # hình vẽ to theo
+    again = dw.DesignWindow()
+    assert again.tools.small and again.parts_panel.small
+    again.deleteLater()
+    for panel in (win.tools, win.parts_panel):
+        panel.button.click()
+    app.processEvents()
+    app.processEvents()
+    assert abs(win.cols.width() - start) < 4 and abs(win.parts_panel.width() - old) < 4
+    assert win.tree.isVisible()
+
+
 def test_dang_do_lenh_khong_nhay_sang_hinh_khac(win):
     keys(win, "l", "0,0")
     click(win, "PHAI", (0, 0))
