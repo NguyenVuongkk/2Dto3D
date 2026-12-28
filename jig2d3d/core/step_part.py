@@ -323,7 +323,9 @@ def _project(shape, mode: str, fast: bool = False) -> list:
         result = HLRBRep_HLRToShape(algo)
 
     kinds = ["VCompound", "Rg1LineVCompound", "OutLineVCompound"]       # không lấy RgN: đường nối (seam) mặt tròn
-    if mode == "all":                      # thêm cả nét khuất
+    if mode == "hidden":                   # chỉ nét khuất khi nhìn từ Z+
+        kinds = [k.replace("VCompound", "HCompound") for k in kinds]
+    elif mode == "all":                    # thêm cả nét khuất
         kinds += [k.replace("VCompound", "HCompound") for k in kinds]
     out = []
     for kind in kinds:
@@ -545,8 +547,8 @@ def _add_outline(blk, ring, layer: str):
                               close=True, dxfattribs={"layer": layer})
 
 
-def _add_curve(blk, cur):
-    attr = {"layer": EDGE_LAYER}
+def _add_curve(blk, cur, layer: str = EDGE_LAYER):
+    attr = {"layer": layer}
     R = lambda p: tuple(round(float(v), 4) for v in p)  # noqa: E731
     if cur[0] == "L":
         blk.add_line(R(cur[1]), R(cur[2]), dxfattribs=attr)

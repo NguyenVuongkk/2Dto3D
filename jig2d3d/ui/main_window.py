@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import os
+import tempfile
 import traceback
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -347,6 +348,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_import3d.setText, "Nhập 3D → block 2D")
         self.tx.add(self.act_import3d.setToolTip,
                     "Biến file STEP thành block 2D để chép vào bản vẽ lắp ghép; khi dựng 3D vẫn dùng khối gốc")
+        self.act_views = tb.addAction(load_icon("views"), "", self.export_views)
+        self.tx.add(self.act_views.setText, "Hình chiếu")
+        self.tx.add(self.act_views.setToolTip,
+                    "Xuất DXF bộ hình chiếu: hình chiếu bằng ở giữa, 4 hình bên và 4 hình trục đo ở 4 góc (bật / tắt "
+                    "từng hình, xem trước rồi mới xuất). Lấy từ bản vẽ đang mở hoặc file STEP")
         self.act_drawing = tb.addAction(load_icon("drawing"), "", self.step_to_2d)
         self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
         self.tx.add(self.act_drawing.setToolTip,
@@ -1187,6 +1193,77 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, APP, tr(
                 "Đã tạo {n} block trong:\n{fn}\n\nMở file này trong CAD, chọn block, Ctrl+C rồi Ctrl+V vào khung "
                 "'lapghep' của bản vẽ lắp ghép.", n=len(val), fn=out))
+
+    def _ask_views_source(self) -> str | None:
+        """Đang mở bản vẽ: hỏi lấy khối từ đâu. Trả về 'drawing' | 'step' | None (huỷ)."""
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText(tr("Xuất hình chiếu của:"))
+        b_draw = box.addButton(tr("Bản vẽ đang mở"), QtWidgets.QMessageBox.AcceptRole)
+        b_step = box.addButton(tr("Chọn file STEP..."), QtWidgets.QMessageBox.AcceptRole)
+        box.addButton(tr("Huỷ"), QtWidgets.QMessageBox.RejectRole)
+        box.exec()
+        return {b_draw: "drawing", b_step: "step"}.get(box.clickedButton())
+
+    def export_views(self):
+        """Khối 3D (bản vẽ đang mở hoặc file STEP) -> DXF hình chiếu bằng + 4 hình bên + 4 hình trục đo."""
+        if self._busy():
+            return
+        self._flush_walls()
+        m = self.model
+        source = self._ask_views_source() if m and m.plate is not None else "step"
+        if source is None:
+            return
+        if source == "step":
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, tr("Chọn file 3D"), str(self.settings.value("step_dir", "")), "STEP (*.step *.stp)")
+            if path:
+                self.settings.setValue("step_dir", os.path.dirname(path))
+                self._views_dialog(path, path)
+            return
+        if m.errors and not self._ask(
+                tr("Bản vẽ còn {n} lỗi. Vẫn xuất hình chiếu? (các nét lỗi sẽ bị bỏ qua)", n=len(m.errors))):
+            return
+        with tempfile.TemporaryDirectory(prefix="jig2d3d_") as folder:
+            path = os.path.join(folder, "khoi.step")
+            dlg = self._progress(tr("Đang dựng khối 3D từ bản vẽ..."), 0)
+            res = []
+            job = _Job(lambda: __import__("jig2d3d.core.multi_view", fromlist=["model_to_step"]).model_to_step(m, path))
+            job.done.connect(lambda ok, val: res.append((ok, val)))
+            self._batch_busy = True            # luồng nền đang đọc model: không cho đổi file / phân tích lại
+            try:
+                self._wait(job)
+            finally:
+                self._batch_busy = False
+                dlg.close()
+            ok, val = res[0] if res else (False, "Huỷ")
+            if not ok:
+                LOG.error("Lỗi dựng khối để xuất hình chiếu: %s", val)
+                QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi xuất hình chiếu:\n{e}", e=tr(str(val))))
+                return
+            self._views_dialog(path, m.path, "XY:1,0,0,0,1,0", [tr(n) for n in val])
+
+    def _views_dialog(self, step_path: str, source: str, orient: str | None = None, notes=()):
+        lazy.wait()
+        from .views_dialog import ViewsDialog, remember_orient, saved_orient
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            dlg = ViewsDialog(self, step_path, source, saved_orient(source) or orient)
+        except Exception as e:
+            LOG.exception("Lỗi mở khối để xuất hình chiếu: %s", source)
+            QtWidgets.QMessageBox.warning(self, APP, tr("Lỗi nhập file 3D:\n{e}", e=tr(str(e))))
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        try:
+            if dlg.exec() != QtWidgets.QDialog.Accepted:
+                return
+            remember_orient(source, dlg.code)
+            text = tr("Đã xuất {n} hình chiếu vào:\n{fn}", n=dlg.count, fn=dlg.out)
+        finally:
+            dispose(dlg)
+        QtWidgets.QMessageBox.information(self, APP, "\n\n".join([text, *notes]))
 
     def step_to_2d(self):
         """File STEP -> bản vẽ DXF gia công (layer PHOI / F / B / THR / VAT)."""

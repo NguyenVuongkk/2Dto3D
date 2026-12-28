@@ -171,6 +171,23 @@ thẳng. Hốc lớn sát mép phôi vẫn là phay bên trong nét (không tự
 **Không khôi phục được** (file 3D không lưu): tên layer gốc, nội dung chữ, kích thước, ghi chú, đường dao V. Mặt cong
 3D và mặt nghiêng khác 45° bị bỏ qua, phần mềm báo số mặt đó sau khi xuất.
 
+## Xuất bộ hình chiếu
+Bấm **Hình chiếu**. Đang mở bản vẽ thì chọn lấy khối từ **bản vẽ đang mở** hay từ **file STEP**; chưa mở gì thì chọn file STEP.
+
+1. Bấm mặt quay **lên** (hướng Z), rồi bấm mặt quay sang **phải** (hướng X). Bản vẽ đang mở đã đặt sẵn hướng như lúc gia công.
+2. Bật / tắt từng hình; chọn **Chỉ nét thấy** hay **Cả nét khuất**. Khung xem trước đổi theo ngay.
+3. Xem ổn rồi bấm **Xuất hình chiếu**, chọn chỗ lưu `..._hinhchieu.dxf`.
+
+| | | |
+|---|---|---|
+| trục đo từ góc trên trái | **bên trên**: nhìn từ trên xuống | trục đo từ góc trên phải |
+| **bên trái**: nhìn từ trái sang | **hình chiếu bằng** (luôn có) | **bên phải**: nhìn từ phải sang |
+| trục đo từ góc dưới trái | **bên dưới**: nhìn từ dưới lên | trục đo từ góc dưới phải |
+
+4 hình bên thẳng hàng với hình chiếu bằng và quay mặt trên của linh kiện về phía nó. Hình trục đo có Z đứng, luôn chỉ vẽ nét
+thấy. Tỷ lệ 1:1. Mỗi hình là 1 block `XEM_…` để kéo đi cả hình; nét thấy ở layer `XEM_NET`, nét khuất ở `XEM_KHUAT` (nét đứt).
+Chép các block này vào bản vẽ gia công thì phần mềm bỏ qua khi đọc. Bản vẽ có dao vát V thì hình chiếu có đủ phần vát V.
+
 ## Lắp ghép các linh kiện (khung `lapghep`)
 Gộp thêm vào cùng file DXF một **khung chữ nhật** vẽ trên layer `lapghep` (không phân biệt hoa/thường, dấu). Cũng được nếu đặt cả khung thành **1 block tên `lapghep`** (nét bên trong layer nào cũng được). Trong
 khung đặt các **block**, mỗi block là 1 linh kiện (nội dung block = bản vẽ linh kiện, có layer `PHOI <dày>` và

@@ -82,7 +82,8 @@ def _to_xy(vs) -> np.ndarray:
 
 
 VIEW_PREFIX = "HC_"      # block hình chiếu đứng do phần mềm xuất (core/asm_views.py)
-LOOK_PREFIXES = ("XEM_TRUOC_", "XEM_SAU_", "XEM_TRAI_", "XEM_PHAI_")      # hình chiếu chỉ để xem: bỏ qua hoàn toàn khi đọc
+# hình chiếu chỉ để xem: bỏ qua hoàn toàn khi đọc (4 tên đầu: asm_views.SIDES, cả bộ hình chiếu: multi_view.VIEWS)
+LOOK_PREFIXES = ("XEM_TRUOC_", "XEM_SAU_", "XEM_TRAI_", "XEM_PHAI_", "XEM_BANG_", "XEM_TREN_", "XEM_DUOI_", "XEM_TRUC_")
 
 
 def _is_frame_insert(e, kind: str = "LAPGHEP") -> bool:

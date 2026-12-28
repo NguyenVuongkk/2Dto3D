@@ -379,9 +379,12 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "“导出 PDF”生成带图号和参数表的 A4 纵向单页（含右侧填写的下单日期和交货日期）。")),
     (("7. Nhập STEP 3D, 3D → 2D", "7. 导入 STEP 3D，3D → 2D"),
      ("Nhập 3D → block 2D: biến file STEP thành block 2D để chép vào bản vẽ lắp ghép (khi dựng 3D vẫn dùng khối "
-      "gốc). 3D → bản vẽ 2D: xuất STEP thành DXF gia công (cùng độ sâu chung 1 layer, nét kín, cung tròn thật).",
+      "gốc). 3D → bản vẽ 2D: xuất STEP thành DXF gia công (cùng độ sâu chung 1 layer, nét kín, cung tròn thật). "
+      "Hình chiếu: chọn hướng Z rồi X, bật / tắt từng hình, xem trước rồi xuất DXF (hình chiếu bằng ở giữa, 4 hình "
+      "bên, 4 hình trục đo ở góc).",
       "导入 3D → 2D 块：把 STEP 文件变成 2D 块，复制到装配图中（生成 3D 时仍使用原始实体）。"
-      "3D → 2D 图纸：把 STEP 导出为加工用 DXF（同深度同图层、封闭线、真圆弧）。")),
+      "3D → 2D 图纸：把 STEP 导出为加工用 DXF（同深度同图层、封闭线、真圆弧）。"
+      "投影视图：先选 Z 再选 X，逐个开关视图，预览后导出 DXF（俯视图居中、四侧视图、四角轴测图）。")),
     (("8. Khung lapghep / xuatbanve", "8. lapghep / xuatbanve 框"),
      ("lapghep: khung chữ nhật chứa các block lắp ghép. xuatbanve: khung chữ nhật chọn phần cần xuất, phần "
       "ngoài khung bị bỏ qua. Cả hai không phân biệt hoa thường, có dấu hay không. Khi xuất báo lỗi, hộp thoại "

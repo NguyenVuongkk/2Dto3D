@@ -85,12 +85,17 @@ class Preview2D(QtWidgets.QWidget):
 
 class OrientDialog(QtWidgets.QDialog):
     """Chọn hướng cho 1 file 3D. Sau khi OK, self.code là mã hướng."""
+    TITLE = "Chọn hướng linh kiện ({i}/{n}) – {name}"
+    OK_TEXT = "Dùng hướng này (Enter)"
+    PREVIEW_TEXT = "Hình 2D sẽ xuất ra DXF"
+    BUTTONS = (("Đảo chiều X", "flip_x"), ("Đảo chiều Y", "flip_y"), ("Xoay 90°", "rotate_90"),
+               ("Chọn lại", "clear"), ("Giữ hướng gốc của file", "keep_file_axes"))
 
     def __init__(self, parent, path: str, index: int = 1, total: int = 1, saved: str | None = None,
                  edge_mode: str | None = None):
         """edge_mode != None: cho chọn lấy nét mặt nào (chỉ dùng khi xuất block 2D)."""
         super().__init__(parent)
-        self.setWindowTitle(tr("Chọn hướng linh kiện ({i}/{n}) – {name}", i=index, n=total,
+        self.setWindowTitle(tr(self.TITLE, i=index, n=total,
                                name=os.path.basename(path)))
         self.setWindowFlag(QtCore.Qt.WindowMaximizeButtonHint)
         self.resize(1200, 750)
@@ -131,7 +136,7 @@ class OrientDialog(QtWidgets.QDialog):
         left.addLayout(vertical)
         views.addLayout(left, 3)
         right = QtWidgets.QVBoxLayout()
-        self.preview = Preview2D()
+        self.preview = self._make_preview()
         right.addWidget(self.preview, 1)
         self.cb_edges = None
         if edge_mode is not None:
@@ -145,7 +150,8 @@ class OrientDialog(QtWidgets.QDialog):
             pick.addWidget(QtWidgets.QLabel(tr("Lấy nét:")))
             pick.addWidget(self.cb_edges, 1)
             right.addLayout(pick)
-        right.addWidget(QtWidgets.QLabel(tr("Hình 2D sẽ xuất ra DXF")))
+        self._add_options(right)
+        right.addWidget(QtWidgets.QLabel(tr(self.PREVIEW_TEXT)))
         views.addLayout(right, 2)
         v.addLayout(views, 1)
 
@@ -163,14 +169,13 @@ class OrientDialog(QtWidgets.QDialog):
         self.plotter.interactor.installEventFilter(self)
 
         row = QtWidgets.QHBoxLayout()
-        for text, slot in (("Đảo chiều X", self.flip_x), ("Đảo chiều Y", self.flip_y),
-                           ("Xoay 90°", self.rotate_90), ("Chọn lại", self.clear), ("Giữ hướng gốc của file", self.keep_file_axes)):
+        for text, slot in self.BUTTONS:
             b = QtWidgets.QPushButton(tr(text))
             b.setAutoDefault(False)
-            b.clicked.connect(slot)
+            b.clicked.connect(getattr(self, slot))
             row.addWidget(b)
         row.addStretch(1)
-        self.ok = QtWidgets.QPushButton(tr("Dùng hướng này (Enter)"))
+        self.ok = QtWidgets.QPushButton(tr(self.OK_TEXT))
         self.ok.setDefault(True)
         self.ok.clicked.connect(self.accept)
         cancel = QtWidgets.QPushButton(tr("Huỷ"))
@@ -187,6 +192,34 @@ class OrientDialog(QtWidgets.QDialog):
             except ValueError:
                 traceback.print_exc()
         self.refresh()
+
+    # --- phần hộp thoại con thay được (xem views_dialog)
+    def _make_preview(self) -> QtWidgets.QWidget:
+        return Preview2D()
+
+    def _add_options(self, column: QtWidgets.QVBoxLayout):
+        """Thêm lựa chọn dưới khung xem trước."""
+
+    def _axes(self) -> list[tuple]:
+        """Các mũi tên hướng đã chọn: (vector, màu)."""
+        axes = [(self.x, X_COLOR), (self.y, Y_COLOR)]
+        if self.done_choosing:
+            axes.append((np.cross(self.x, self.y), Z_COLOR))
+        return axes
+
+    def _step_text(self) -> str:
+        return ("Bước 1/2: bấm vào mặt quay sang PHẢI (hướng X)." if self.x is None else
+                "Bước 2/2: bấm vào mặt quay ra SAU, tức phía trên bản vẽ (hướng Y)." if self.y is None else
+                "Xong. Mặt trên (Z) đã tự tính. Nhấn Enter để dùng hướng này.")
+
+    def _show_preview(self):
+        """Vẽ lại khung xem trước theo hướng đang chọn."""
+        if not self.done_choosing:
+            self.preview.set_part(None, None)
+            return
+        code = orientation_code(self.x, self.y)
+        shape = None if self.preview.mode is None else orient_shape(self.shape, code)
+        self.preview.set_part(self.verts @ orientation_matrix(code).T, self.tris, shape)
 
     def _edges_changed(self, _=None):
         self.preview.mode = self.cb_edges.currentData()
@@ -274,29 +307,18 @@ class OrientDialog(QtWidgets.QDialog):
         for a in self._arrows:
             self.plotter.remove_actor(a)
         self._arrows = []
-        axes = [(self.x, X_COLOR), (self.y, Y_COLOR)]
-        if self.done_choosing:
-            axes.append((np.cross(self.x, self.y), Z_COLOR))
-        for d, color in axes:
+        for d, color in self._axes():
             if d is not None:
                 arrow = pv.Arrow(start=self.center, direction=d, scale=self.reach,
                                  shaft_radius=0.015, tip_radius=0.04, tip_length=0.12)
                 self._arrows.append(self.plotter.add_mesh(arrow, color=color, pickable=False,
                                                           reset_camera=False))
-        if self.done_choosing:
-            R = orientation_matrix(orientation_code(self.x, self.y))
-            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-            try:
-                shape = None if self.preview.mode is None else orient_shape(self.shape, orientation_code(self.x, self.y))
-                self.preview.set_part(self.verts @ R.T, self.tris, shape)
-            finally:
-                QtWidgets.QApplication.restoreOverrideCursor()
-        else:
-            self.preview.set_part(None, None)
-        self.step_lb.setText(tr(
-            "Bước 1/2: bấm vào mặt quay sang PHẢI (hướng X)." if self.x is None else
-            "Bước 2/2: bấm vào mặt quay ra SAU, tức phía trên bản vẽ (hướng Y)." if self.y is None else
-            "Xong. Mặt trên (Z) đã tự tính. Nhấn Enter để dùng hướng này."))
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            self._show_preview()
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        self.step_lb.setText(tr(self._step_text()))
         self.ok.setEnabled(self.done_choosing)
         self.up_btn.setEnabled(self.picked is not None)
         self.down_btn.setEnabled(self.picked is not None)

@@ -439,6 +439,43 @@ ZH = {
         "将 STEP 文件转为 2D 块以复制到装配图中；生成 3D 时仍使用原始实体",
     "Chọn file 3D": "选择 3D 文件",
     "3D → bản vẽ 2D": "3D → 2D 图纸",
+    "Hình chiếu": "投影视图",
+    "Xuất DXF bộ hình chiếu: hình chiếu bằng ở giữa, 4 hình bên và 4 hình trục đo ở 4 góc (bật / tắt từng hình, xem "
+    "trước rồi mới xuất). Lấy từ bản vẽ đang mở hoặc file STEP":
+        "导出投影视图 DXF：俯视图居中，四侧 4 个视图，四角 4 个轴测图（可逐个开关，预览后再导出）。来源为当前图纸或 STEP 文件",
+    "Xuất hình chiếu của:": "导出以下对象的投影视图：",
+    "Bản vẽ đang mở": "当前打开的图纸", "Chọn file STEP...": "选择 STEP 文件...",
+    "Đang dựng khối 3D từ bản vẽ...": "正在根据图纸生成 3D 实体...",
+    "Bản vẽ còn {n} lỗi. Vẫn xuất hình chiếu? (các nét lỗi sẽ bị bỏ qua)":
+        "图纸还有 {n} 个错误。仍要导出投影视图吗？（错误的线条将被忽略）",
+    "Lỗi xuất hình chiếu:\n{e}": "导出投影视图出错：\n{e}",
+    "Đã xuất {n} hình chiếu vào:\n{fn}": "已导出 {n} 个视图到：\n{fn}",
+    "Xuất hình chiếu – {name}": "导出投影视图 – {name}",
+    "Xuất hình chiếu": "导出投影视图", "Lưu hình chiếu": "保存投影视图",
+    "Không ghi đè lên bản vẽ gốc. Chọn tên file khác.": "不能覆盖原图纸，请选择其他文件名。",
+    "Xem trước bản vẽ sẽ xuất ra DXF": "将导出到 DXF 的图纸预览",
+    "Hình chiếu bằng": "俯视图", "Hình gốc, luôn có trong bản vẽ": "基准视图，始终包含在图纸中",
+    "Bên phải": "右侧", "Nhìn từ bên phải sang": "从右侧看",
+    "Bên trái": "左侧", "Nhìn từ bên trái sang": "从左侧看",
+    "Bên trên": "上方", "Nhìn từ phía trên bản vẽ xuống": "从图纸上方往下看",
+    "Bên dưới": "下方", "Nhìn từ phía dưới bản vẽ lên": "从图纸下方往上看",
+    "Trục đo ↖": "轴测 ↖", "Trục đo ↗": "轴测 ↗", "Trục đo ↙": "轴测 ↙", "Trục đo ↘": "轴测 ↘",
+    "Hình chiếu trục đo, nhìn từ góc trên bên trái": "轴测图，从左上角看",
+    "Hình chiếu trục đo, nhìn từ góc trên bên phải": "轴测图，从右上角看",
+    "Hình chiếu trục đo, nhìn từ góc dưới bên trái": "轴测图，从左下角看",
+    "Hình chiếu trục đo, nhìn từ góc dưới bên phải": "轴测图，从右下角看",
+    "Bật hết": "全部打开", "Tắt hết": "全部关闭",
+    "Chỉ nét thấy": "仅可见线", "Cả nét khuất (nét đứt)": "含隐藏线（虚线）",
+    "Nét khuất nằm ở layer riêng XEM_KHUAT; hình trục đo luôn chỉ vẽ nét thấy":
+        "隐藏线放在单独的 XEM_KHUAT 图层；轴测图始终只画可见线",
+    "Chọn đủ Z và X để xem": "选好 Z 和 X 后显示",
+    "Xong hướng. Bật / tắt các hình bên phải, xem ổn rồi bấm Xuất hình chiếu.":
+        "方向已确定。在右侧开关各视图，确认无误后点击“导出投影视图”。",
+    "Bước 1/2: bấm vào mặt quay LÊN, tức mặt nhìn thấy ở hình chiếu bằng (hướng Z).":
+        "第 1/2 步：点击朝上的面，即俯视图中看到的面（Z 方向）。",
+    "Bước 2/2: bấm vào mặt quay sang PHẢI (hướng X).": "第 2/2 步：点击朝右的面（X 方向）。",
+    "Mặt X phải vuông góc với mặt Z. Chọn mặt khác.": "X 面必须与 Z 面垂直，请选择其他面。",
+    "Đảo chiều Z": "反转 Z",
     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật":
         "将 STEP 文件导出为加工 DXF 图纸：相同深度同一图层，轮廓闭合，真实圆弧",
     "Lưu bản vẽ 2D": "保存 2D 图纸",
