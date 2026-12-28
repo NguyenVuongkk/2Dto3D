@@ -25,6 +25,7 @@ from .viewbar import apply_bg, make_view_bar
 from .measure_tool import FaceMeasure, Target, pick_actor
 from .material_names import MaterialNamesDialog
 from .row_drag import RowDrag
+from .section_tool import SectionTool
 from . import pdf_style
 from .asm_drawing import view_of
 from .widgets import run_dialog
@@ -998,7 +999,8 @@ def ask_export_sides(parent, asm: Assembly, sides: tuple):
     QtWidgets.QMessageBox.information(parent, "DXF", tr("Đã lưu: {fn}", fn=path))
 
 
-VIEW_MIN_W = 704       # đủ ô Nét cạnh, Khung dây và thanh nút hướng nhìn (tiếng Việt) trên 1 hàng
+VIEW_MIN_W = 820       # đủ ô Nét cạnh, Khung dây, thanh nút hướng nhìn (tiếng Việt) và 3 nút mặt cắt trên 1 hàng
+VIEW_LEAST_W = 704     # màn hình 1366 px: nhường chỗ cho bảng, nút không đủ chỗ thì vào mũi tên » cuối thanh
 
 
 class HideBar(QtWidgets.QFrame):
@@ -1080,7 +1082,14 @@ class AssemblyView(QtWidgets.QWidget):
         self.bar = make_view_bar(self.plotter)
         v.addWidget(self.plotter.interactor, 1)
         self.actors, self.edges, self._hit_actors = [], [], []
-        self.faces = FaceMeasure(self.plotter, self._measure_targets)      # đo khoảng cách giữa 2 mặt
+        self.meshes = []
+        self._hits_cut = False                 # vùng chạm nhau đang bị mặt cắt cắt bớt
+        self.section = SectionTool(self.plotter, self._section_items)      # mặt cắt X / Y / Z
+        self.bar.addSeparator()
+        self.bar.addActions(self.section.actions)
+        self.section.changed.connect(self._section_changed)
+        self.faces = FaceMeasure(self.plotter, self._measure_targets,      # đo khoảng cách giữa 2 mặt
+                                 lambda: [self.section.cap] if self.section.cap is not None else [])
         v.addWidget(self.faces.label)
         self.hide_bar = HideBar(self)
         self._press = None
@@ -1092,6 +1101,7 @@ class AssemblyView(QtWidgets.QWidget):
             if id(p.verts) not in shapes:
                 shapes[id(p.verts)] = poly_and_edges(p.verts, p.tris)
             mesh, edges = shapes[id(p.verts)]
+            self.meshes.append(mesh)
             self.actors.append(self.plotter.add_mesh(mesh, color=part_color(p), smooth_shading=False, specular=0.25,
                                                      ambient=0.15, render=False, reset_camera=False))
             self.edges.append(self.plotter.add_mesh(edges, color=EDGE_COLOR, line_width=1.5, render=False,
@@ -1120,10 +1130,11 @@ class AssemblyView(QtWidgets.QWidget):
             cb.toggled.connect(lambda _: self.restyle())
             row2.addWidget(cb)
         row2.addWidget(self.bar, 1)                      # 6 hướng nhìn, ISO, phối cảnh
+        bar.addWidget(self.section.row)                  # vị trí cắt, chỉ hiện khi đang bật X / Y / Z
         for r in (row1, row2):
             bar.addLayout(r)
         v.addLayout(bar)
-        self.setMinimumWidth(VIEW_MIN_W)
+        self.setMinimumWidth(VIEW_LEAST_W)
 
         self.sl.valueChanged.connect(lambda _: self.place(refit=True))
         self.sl.setValue(round(DEFAULT_EXPLODE * 100))       # luôn mở ở mức chưa phân tách
@@ -1157,9 +1168,14 @@ class AssemblyView(QtWidgets.QWidget):
         """at: toạ độ chuột trong khung hình 3D."""
         self.hide_bar.hide()
         shown = {a: p for p, a in zip(self.asm.parts, self.actors) if p.shown}
-        hit = pick_actor(self.plotter, shown, at.x(), at.y())
+        cap = self.section.cap
+        hit = pick_actor(self.plotter, [*shown, *([cap] if cap is not None else [])], at.x(), at.y())
         self._clicked_at = at
-        self.part_clicked.emit(shown.get(hit[0]) if hit else None)
+        if hit and hit[0] is cap:              # bấm trên mặt cắt
+            part = self.asm.parts[self.section.part_at(hit[1])]
+        else:
+            part = shown.get(hit[0]) if hit else None
+        self.part_clicked.emit(part)
 
     def offer_hide(self, part, same: list):
         """Hiện nút ẩn cạnh chỗ vừa bấm; same: các linh kiện cùng dòng trong bảng đang hiện."""
@@ -1189,6 +1205,17 @@ class AssemblyView(QtWidgets.QWidget):
         zs = [p.z0 for p in self.asm.parts] + [p.z1 for p in self.asm.parts]
         b = np.array([p.plate.bounds for p in self.asm.parts])
         return ((b[:, 0].min() + b[:, 2].max()) / 2, (b[:, 1].min() + b[:, 3].max()) / 2, (min(zs) + max(zs)) / 2)
+
+    def _section_items(self):
+        return [(m, a, e, "#ffe14d" if p is self.selected else part_color(p), p.shown)
+                for p, m, a, e in zip(self.asm.parts, self.meshes, self.actors, self.edges)]
+
+    def _section_changed(self):
+        self.hide_bar.hide()
+        self.section.refresh()
+        if self._hits_cut != (self.section.axis is not None):
+            self._draw_hits()
+        self.plotter.render()
 
     def _measure_targets(self):
         """Số đo lấy theo vị trí lắp khít, không theo mức tách đang xem."""
@@ -1223,6 +1250,7 @@ class AssemblyView(QtWidgets.QWidget):
         for name in self._hit_actors:
             self.plotter.remove_actor(name, render=False)
         self._hit_actors = []
+        self._hits_cut = self.section.axis is not None
         if self.sl.value() != 0 or not self.asm.interferences:
             return
         for idx, (ba, bb, _, iv, it) in enumerate(self.asm.interferences):
@@ -1232,8 +1260,10 @@ class AssemblyView(QtWidgets.QWidget):
             faces = np.hstack([np.full((len(it), 1), 3), it]).ravel()
             m = pv.PolyData(iv, faces)
             name = f"_hit_{idx}"
-            self.plotter.add_mesh(m, color="#ff1e1e" if hot else "#ff8888", opacity=0.95 if hot else 0.4,
-                                  smooth_shading=False, name=name, pickable=False, render=False, reset_camera=False)
+            a = self.plotter.add_mesh(m, color="#ff1e1e" if hot else "#ff8888", opacity=0.95 if hot else 0.4,
+                                      smooth_shading=False, name=name, pickable=False, render=False, reset_camera=False)
+            if self._active_hit is None:       # đang xem đúng lỗi này thì hiện đủ, kể cả ở nửa đã cắt bỏ
+                self.section.clip(a)
             self._hit_actors.append(name)
 
     def select(self, part):
@@ -1251,6 +1281,7 @@ class AssemblyView(QtWidgets.QWidget):
             a.prop.opacity = (0.35 if hot else 0.08) if wire else 1.0
             e.prop.color = color if wire else EDGE_COLOR
             e.SetVisibility(p.shown and (wire or self.cb_edges.isChecked()))
+        self.section.refresh()
         self.faces.refresh()
         self.plotter.render()
 

@@ -80,11 +80,13 @@ def pick_actor(plotter, actors, x: float, y: float):
 
 class FaceMeasure(QtCore.QObject):
     """targets(): các khối đang có trong khung hình, thứ tự cố định. `action` để đặt lên thanh nút;
-    `label` là dòng kết quả (chỉ hiện khi đang đo), người gọi tự đặt vào bố cục."""
+    `label` là dòng kết quả (chỉ hiện khi đang đo), người gọi tự đặt vào bố cục.
+    blockers(): vật thể che khối nhưng không đo được (mặt tô kín của mặt cắt): bấm trúng thì bỏ qua, không chọn nhầm mặt
+    khuất phía sau."""
 
-    def __init__(self, plotter, targets):
+    def __init__(self, plotter, targets, blockers=lambda: []):
         super().__init__(plotter.interactor)
-        self.plotter, self.targets = plotter, targets
+        self.plotter, self.targets, self.blockers = plotter, targets, blockers
         self.picks: list[Picked] = []
         self.result: Result | None = None
         self._surfaces: dict[int, Surfaces] = {}       # theo id của lưới: ốc, chốt lặp lại dùng chung 1 lưới
@@ -149,7 +151,7 @@ class FaceMeasure(QtCore.QObject):
         """x, y: toạ độ chuột trong khung hình."""
         targets = self.targets()
         shown = {t.actor: k for k, t in enumerate(targets) if t.actor is not None and t.actor.GetVisibility()}
-        hit = pick_actor(self.plotter, shown, x, y)
+        hit = pick_actor(self.plotter, [*shown, *self.blockers()], x, y)
         key = shown.get(hit[0]) if hit else None
         if key is None:
             return

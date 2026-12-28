@@ -565,6 +565,12 @@ ZH = {
         "• 方向键：旋转 15°（Shift：90°）；Ctrl + 方向键：平移\n• 鼠标左键：点选查看深度 / 测量",
     "Khoảng cách: {d} mm": "距离：{d} mm",
     "Đo: click 2 điểm trên mô hình": "测量：在模型上点击两个点",
+    "Cắt bộ jig bằng mặt phẳng vuông góc trục X (nhìn từ Trái / Phải). Bấm lại để tắt.": "用垂直于 X 轴的平面剖切治具（从左 / 右看）。再次点击关闭。",
+    "Cắt bộ jig bằng mặt phẳng vuông góc trục Y (nhìn từ Trước / Sau). Bấm lại để tắt.": "用垂直于 Y 轴的平面剖切治具（从前 / 后看）。再次点击关闭。",
+    "Cắt bộ jig bằng mặt phẳng nằm ngang (nhìn từ Trên / Dưới). Bấm lại để tắt.": "用水平面剖切治具（从上 / 下看）。再次点击关闭。",
+    "Khoảng cách từ mép trái / mép trước / đáy bộ jig tới mặt cắt": "从治具左边 / 前边 / 底面到剖面的距离",
+    "Mặt cắt {axis}:": "剖面 {axis}：", "Giữ lại nửa bên kia của mặt cắt": "保留剖面的另一半",
+    "Đảo chiều": "反向",
     "Đo mặt": "测量面距",
     "Đo khoảng cách giữa 2 mặt: bấm mặt thứ nhất rồi mặt thứ hai. Bấm tiếp mặt khác để đo lại, Esc để bỏ mặt đang chọn.":
         "测量两个面之间的距离：先点第一个面，再点第二个面。继续点其他面可重新测量，按 Esc 取消已选的面。",
