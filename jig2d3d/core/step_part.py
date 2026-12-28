@@ -289,17 +289,10 @@ def _project(shape, mode: str, fast: bool = False) -> list:
     Lấy được cả nét mà lưới tam giác không có: cạnh tiếp tuyến ở góc bo / mặt lượn, đường ranh giữa 2 mặt
     phẳng nhau, đường bao trụ nằm ngang; cung tròn giữ là cung thật. fast=True: chiếu trên lưới tam giác (cùng bộ nét, chỉ toàn đoạn thẳng) – nhanh hơn
     vài chục lần với file lớn, dùng cho khung xem trước. Trả về danh sách nét (xem block_curves)."""
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.BRepLib import BRepLib
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.GCPnts import GCPnts_QuasiUniformDeflection
-    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
     from OCP.HLRAlgo import HLRAlgo_Projector
     from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape, HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
-    from OCP.TopAbs import TopAbs_EDGE
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS
 
     if mode == "back":                     # mặt đáy lật lên trên, XY giữ nguyên
         t = _occ()["gp"].gp_Trsf()
@@ -322,14 +315,140 @@ def _project(shape, mode: str, fast: bool = False) -> list:
         algo.Hide()
         result = HLRBRep_HLRToShape(algo)
 
-    kinds = ["VCompound", "Rg1LineVCompound", "OutLineVCompound"]       # không lấy RgN: đường nối (seam) mặt tròn
+    kinds = _SEEN
     if mode == "hidden":                   # chỉ nét khuất khi nhìn từ Z+
-        kinds = [k.replace("VCompound", "HCompound") for k in kinds]
+        kinds = _HIDDEN
     elif mode == "all":                    # thêm cả nét khuất
-        kinds += [k.replace("VCompound", "HCompound") for k in kinds]
+        kinds = _SEEN + _HIDDEN
+    return _hlr_curves(result, kinds)
+
+
+_SEEN = ("VCompound", "Rg1LineVCompound", "OutLineVCompound")       # không lấy RgN: đường nối (seam) mặt tròn
+_HIDDEN = tuple(k.replace("VCompound", "HCompound") for k in _SEEN)
+
+
+def project_shapes(shapes: list, hidden: bool = True) -> list[tuple[list, list]]:
+    """Chiếu nhiều khối cùng lúc lên XY (nhìn từ Z+), khối này che khối kia. -> [(nét thấy, nét khuất)] theo từng khối."""
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.HLRAlgo import HLRAlgo_Projector
+    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+    algo = HLRBRep_Algo()
+    for s in shapes:
+        algo.Add(s)
+    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0))))
+    algo.Update()
+    algo.Hide()
+    result = HLRBRep_HLRToShape(algo)
+    return [(_merge_curves(_hlr_curves(result, _SEEN, s)),
+             _merge_curves(_hlr_curves(result, _HIDDEN, s)) if hidden else []) for s in shapes]
+
+
+def project_quick(shapes: list) -> list[tuple[list, list]]:
+    """Như project_shapes nhưng chiếu trên lưới: nhanh gấp vài chục lần, dùng khi phải vẽ lại sau từng thao tác.
+    Đoạn vụn được gộp lại thành đường thẳng dài và cung tròn thật (tâm, bán kính lấy từ cạnh của khối)."""
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.HLRAlgo import HLRAlgo_Projector
+    from OCP.HLRBRep import HLRBRep_PolyAlgo, HLRBRep_PolyHLRToShape
+    algo = HLRBRep_PolyAlgo()
+    for s in shapes:
+        BRepMesh_IncrementalMesh(s, MESH_TOL, False, 0.3, True)
+        algo.Load(s)
+    algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0))))
+    algo.Update()
+    result = HLRBRep_PolyHLRToShape()
+    result.Update(algo)
+    out = []
+    for s in shapes:
+        rounds = _flat_circles(s)
+        out.append(tuple(_rejoin(_hlr_curves(result, kinds, s), rounds) for kinds in (_SEEN, _HIDDEN)))
+    return out
+
+
+def _flat_circles(shape) -> list:
+    """(tâm, r) của các cạnh tròn nằm ngang trong khối."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    got = {}
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        c = BRepAdaptor_Curve(_fn(TopoDS, "Edge")(ex.Current()))
+        ex.Next()
+        if c.GetType() == GeomAbs_Circle and abs(c.Circle().Axis().Direction().Z()) > 0.999999:
+            at, r = c.Circle().Location(), c.Circle().Radius()
+            got[(round(at.X(), 4), round(at.Y(), 4), round(r, 4))] = (at.X(), at.Y(), r)
+    return list(got.values())
+
+
+def _rejoin(curves: list, rounds: list) -> list:
+    """Các đoạn thẳng vụn của hình chiếu lưới -> đường thẳng liền và cung thật."""
+    seg = np.array([(*c[1], *c[2]) for c in curves if c[0] == "L"], float).reshape(-1, 4)
+    seg = seg[np.hypot(seg[:, 2] - seg[:, 0], seg[:, 3] - seg[:, 1]) > 1e-4]
+    out = []
+    for cx, cy, r in rounds:
+        a, b = seg[:, :2] - (cx, cy), seg[:, 2:] - (cx, cy)
+        ra, rb = np.hypot(*a.T) - r, np.hypot(*b.T) - r
+        turn = np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(axis=1))
+        on = ((np.minimum(ra, rb) > -MESH_TOL - 0.01) & (np.maximum(ra, rb) < 0.002) & (np.abs(turn) < 0.75)
+              & (r * (1 - np.cos(turn / 2)) < MESH_TOL + 0.02) & (np.maximum(ra, rb) > -0.002 - 0.5 * MESH_TOL))
+        if not on.any():
+            continue
+        start = np.arctan2(a[on, 1], a[on, 0])
+        spans = []
+        for s, t in zip(start, turn[on]):
+            lo = (s if t > 0 else s + t) % (2 * math.pi)
+            spans += [(lo, lo + abs(t)), (lo + 2 * math.pi, lo + 2 * math.pi + abs(t))]
+        gap = 0.02 / r + 1e-4
+        joined = _touching(spans, gap)
+        if any(hi - lo > 2 * math.pi - 2 * gap for lo, hi in joined):
+            out.append(("C", (cx, cy), r))
+        else:                                 # mỗi cung có 2 bản lệch nhau 1 vòng: lấy bản bắt đầu trong vòng đầu
+            out += [("A", (cx, cy), r, lo, hi - lo) for lo, hi in joined
+                    if lo < 2 * math.pi - 1e-9 and not (lo < gap and any(
+                        abs(h - 2 * math.pi - hi) < gap and k < 2 * math.pi - gap for k, h in joined))]
+        seg = seg[~on]
+    d = seg[:, 2:] - seg[:, :2]
+    flip = (d[:, 0] < -1e-9) | ((np.abs(d[:, 0]) <= 1e-9) & (d[:, 1] < 0))
+    d[flip] *= -1
+    d /= np.maximum(np.hypot(*d.T), 1e-12)[:, None]
+    rows: dict = {}
+    for (x0, y0, x1, y1), (ux, uy) in zip(seg, d):
+        off = -uy * x0 + ux * y0
+        u, v, o, spans = rows.setdefault((round(math.atan2(uy, ux), 3), round(off, 2)), (ux, uy, off, []))
+        spans.append(tuple(sorted((u * x0 + v * y0, u * x1 + v * y1))))
+    for u, v, o, spans in rows.values():
+        out += [("L", (u * a - v * o, v * a + u * o), (u * b - v * o, v * b + u * o))
+                for a, b in _touching(spans, 1e-3)]
+    return out
+
+
+def _touching(spans: list, gap: float) -> list:
+    """Gộp các khoảng chồng hoặc chạm nhau."""
+    out: list = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _hlr_curves(result, kinds, *only) -> list:
+    """Nét trong kết quả chiếu của OpenCascade; only: chỉ lấy nét của 1 khối đã đưa vào."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepLib import BRepLib
+    from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
     out = []
     for kind in kinds:
-        compound = getattr(result, kind)()
+        compound = getattr(result, kind)(*only)
         if compound.IsNull():
             continue
         _fn(BRepLib, "BuildCurves3d")(compound)

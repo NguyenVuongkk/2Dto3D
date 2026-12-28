@@ -731,7 +731,9 @@ ZH = {
 
 from .i18n_chi_phi import ZH_CHI_PHI  # noqa: E402  – phần chi phí (core/cost.py)
 
-for _k, _v in ZH_CHI_PHI.items():
+from .i18n_thiet_ke import PATTERNS_THIET_KE, ZH_THIET_KE  # noqa: E402  – môi trường thiết kế 3D
+
+for _k, _v in (*ZH_CHI_PHI.items(), *ZH_THIET_KE.items()):
     ZH.setdefault(_k, _v)
 
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
@@ -896,7 +898,7 @@ def _compile(vi: str):
     return re.compile(rx, re.S)
 
 
-_COMPILED = [(_compile(v), z) for v, z in PATTERNS]
+_COMPILED = [(_compile(v), z) for v, z in [*PATTERNS, *PATTERNS_THIET_KE]]
 
 
 def _where(s: str) -> str:
