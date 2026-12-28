@@ -357,6 +357,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_drawing.setText, "3D → bản vẽ 2D")
         self.tx.add(self.act_drawing.setToolTip,
                     "Xuất file STEP thành bản vẽ DXF gia công: cùng độ sâu chung 1 layer, nét kín, cung tròn thật")
+        self.act_design = tb.addAction(load_icon("design"), "", self.open_design)
+        self.tx.add(self.act_design.setText, "Thiết kế 3D")
+        self.tx.add(self.act_design.setToolTip,
+                    "Thiết kế linh kiện 3D như SolidWorks: sketch dán từ AutoCAD, Extrude, Revolve, Fillet, Chamfer; xuất STEP và block 2D")
+        self._design = None
         tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
@@ -735,6 +740,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._view3d is not None:
             self.view3d.retranslate()
         self.view2d.retranslate()
+        if self._design is not None:
+            self._design.apply_lang()
         self._rebuild_recent_menu()
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
         self._fit_kind_column()
@@ -781,7 +788,29 @@ class MainWindow(QtWidgets.QMainWindow):
         box.exec()
         return box.clickedButton() is yes
 
+    def open_design(self):
+        """Cửa sổ Thiết kế 3D: mở 1 cái, bấm lại thì đưa lên trước."""
+        if self._design is None:
+            lazy.wait()
+            from .design3d_window import DesignWindow
+            win = DesignWindow(self, self.settings)
+            win.closed.connect(self._design_closed)
+            self._design = win
+            win.showMaximized()
+        if self._design.isMinimized():
+            self._design.showNormal()
+        self._design.raise_()
+        self._design.activateWindow()
+
+    def _design_closed(self):
+        win, self._design = self._design, None
+        if win is not None:
+            win.deleteLater()
+
     def closeEvent(self, ev):
+        if self._design is not None and not self._design.close():      # còn bản thiết kế chưa lưu, người dùng bấm Huỷ
+            ev.ignore()
+            return
         self.settings.setValue("window_geometry", self.saveGeometry())
         self.settings.setValue("splitter_state", self.split.saveState())
         if self._step_job is not None:
