@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PySide6 import QtCore, QtGui
 
-from ..core.assembly import Assembly, manual_ranks
+from ..core.assembly import Assembly, PdfNote, manual_ranks
 from ..core.bom import machined_parts, part_code_of, row_parts, standard_parts
 from ..core.hole_axes import hole_axes, visible_spans
 from ..core.materials import material_finish_label, material_label
@@ -679,10 +679,13 @@ class AsmDrawing:
         self._buffer.open(QtCore.QIODevice.WriteOnly)
         self.device = QtGui.QPdfWriter(self._buffer)                # chỉ để đo chữ
         _setup(self.device, title)
-        self.pages = page_options(self.device, bom_sections(asm), (*heading_text(asm, title), [] if asm.overview else order_info(asm),
-                                                                     "" if asm.overview else asm.qr))
+        self._heading = (*heading_text(asm, title), [] if asm.overview else order_info(asm), "" if asm.overview else asm.qr)
+        self._sections = bom_sections(asm)
+        self.table = bool(self._sections)           # đang in bảng BOM (tắt / bật bằng show_table)
+        self.pages = page_options(self.device, self._sections, self._heading)
         self.groups, self.areas = label_groups(asm)
         self.muted: frozenset[int] = frozenset()    # chú thích người dùng tắt ở hộp xem trước (số thứ tự trong groups), không lưu lại
+        self.notes: tuple[PdfNote, ...] = asm.pdf_notes      # chữ người dùng ghi thêm lên trang
         self._labels: dict[int, Labels] = {}
         self.scene = Scene(asm, explode)
         self.pins = pin_axes(asm, self.scene.offsets)
@@ -691,6 +694,35 @@ class AsmDrawing:
 
     def close(self):
         self.scene.close()
+
+    @property
+    def has_table(self) -> bool:
+        """Bản vẽ này có bảng BOM để mà tắt / bật không (bộ tổng thể thì không)."""
+        return bool(self._sections)
+
+    def show_table(self, on: bool):
+        """Tắt / bật bảng BOM. Không có bảng thì trang quay ngang, hình to ra; phải plan() lại."""
+        on = on and self.has_table
+        if on != self.table:
+            self.pages = page_options(self.device, self._sections if on else [], self._heading)
+            self.table, self._auto = on, None
+
+    def _note_font(self, note: PdfNote) -> tuple[QtGui.QFont, QtGui.QFontMetricsF]:
+        f = _font(text_px(self.device, note.size), True)
+        return f, QtGui.QFontMetricsF(f, self.device)
+
+    def note_lines(self, note: PdfNote) -> list[str]:
+        """Các dòng của chữ ghi thêm; dòng dài hơn trang thì xuống dòng."""
+        fm = self._note_font(note)[1]
+        return [t for line in note.text.splitlines() for t in wrap_text(fm, line, self.pages[0].size[0] - 2 * M)]
+
+    def note_box(self, note: PdfNote) -> QtCore.QRectF:
+        """Khung chữ ghi thêm trên giấy, luôn nằm trong khung bản vẽ."""
+        fm, lines = self._note_font(note)[1], self.note_lines(note)
+        W, H = self.pages[0].size
+        w, h = max(map(fm.horizontalAdvance, lines), default=0.0), len(lines) * fm.lineSpacing()
+        edge = FRAME + 10
+        return QtCore.QRectF(max(edge, min(note.x * W, W - edge - w)), max(edge, min(note.y * H, H - edge - h)), w, h)
 
     def labels_at(self, px: int) -> Labels:
         if px not in self._labels:
@@ -829,22 +861,29 @@ class AsmDrawing:
                 pt.drawText(QtCore.QPointF(tx + (tw - fm.horizontalAdvance(t)) / 2, first + j * labels.line_h), t)
             _arrow_head(pt, (slot.elbow, ly), tip, black)
 
-        if page.table is None:
-            return
         k = page.table_scale
+        table_h = page.table.height * k if page.table else 0.0
         if page.qr:
             f = _font(round(page.px * QR_K), True)
             pt.setFont(f)
             pt.setPen(QtGui.QPen(black, 3))
             qh = math.ceil(QtGui.QFontMetricsF(f, self.device).lineSpacing())
-            qy = H - M - page.table.height * k - len(page.qr_lines) * qh - 8
+            qy = H - M - table_h - len(page.qr_lines) * qh - 8
             for j, t in enumerate(page.qr_lines):
                 pt.drawText(QtCore.QRectF(M, qy + j * qh, page.right - M, qh), QtCore.Qt.AlignCenter, t)
-        pt.save()
-        pt.translate((W - page.table.width * k) / 2, H - M - page.table.height * k)
-        pt.scale(k, k)
-        _draw_table(pt, page.table, page.px, 0, 0, self.mono)
-        pt.restore()
+        if page.table:
+            pt.save()
+            pt.translate((W - page.table.width * k) / 2, H - M - table_h)
+            pt.scale(k, k)
+            _draw_table(pt, page.table, page.px, 0, 0, self.mono)
+            pt.restore()
+        pt.setPen(QtGui.QPen(black, 3))
+        for note in self.notes:
+            f, fm = self._note_font(note)
+            pt.setFont(f)
+            box = self.note_box(note)
+            for j, t in enumerate(self.note_lines(note)):
+                pt.drawText(QtCore.QPointF(box.x(), box.y() + fm.ascent() + j * fm.lineSpacing()), t)
 
 
 def _setup(pdf: QtGui.QPdfWriter, title: str, landscape: bool = False):

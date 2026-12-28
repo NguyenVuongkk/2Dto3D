@@ -245,6 +245,117 @@ def test_hidden_label_is_missing_in_the_pdf_for_this_export_only(tmp_path, monke
     assert counts == [2, 3]
 
 
+def test_bom_table_can_be_turned_off(tmp_path):
+    from jig2d3d.ui.asm_pdf import AsmDrawing
+    from jig2d3d.ui.pdf_view_dialog import PdfViewDialog
+    _device()
+    asm = build_asm(tmp_path, 4)
+    asm.qr = "MA-QR"
+    drawing = AsmDrawing(asm, "x", ["#888888"] * 4)
+    try:
+        dlg = PdfViewDialog(None, drawing, (42.0, 32.0))
+        dlg.redraw()
+        full, size = dlg.page.pixmap().toImage(), dlg.page.size()
+        dlg.table.click()
+        page = drawing.plan((42.0, 32.0)).page
+        assert page.table is None and page.qr == "MA-QR" and page.size[0] > page.size[1]              # giấy ngang, còn dòng QR
+        assert dlg.page.width() > dlg.page.height() and not dlg.page.pixmap().isNull() and dlg.error.text() == ""
+        assert drawing.auto_view()                                                                    # vẫn tự chọn góc được
+        dlg.table.click()
+        assert dlg.page.size() == size and dlg.page.pixmap().toImage() == full
+    finally:
+        drawing.close()
+
+
+def test_text_can_be_added_moved_edited_deleted_and_undone(tmp_path, monkeypatch):
+    from PySide6 import QtCore, QtTest
+
+    from jig2d3d.ui.asm_pdf import AsmDrawing
+    from jig2d3d.ui.pdf_view_dialog import NoteDialog, PdfViewDialog
+    _device()
+    drawing = AsmDrawing(build_asm(tmp_path, 3), "x", ["#888888"] * 3)
+    try:
+        dlg = PdfViewDialog(None, drawing, (42.0, 32.0))
+        dlg.redraw()
+        empty = dlg.page.pixmap().toImage()
+        ask = {"got": ("Ghi chú 注意\ndòng 2", 5.0)}
+        monkeypatch.setattr(dlg, "_ask_note", lambda *a, **k: ask["got"])
+        dlg.btn_add.click()
+        assert [n.text for n in drawing.notes] == ["Ghi chú 注意\ndòng 2"] and dlg.page.pixmap().toImage() != empty
+        assert dlg.page.chosen == 0 and dlg.btn_del.isEnabled() and len(drawing.note_lines(drawing.notes[0])) == 2
+
+        def drag(a, b):
+            QtTest.QTest.mousePress(dlg.page, QtCore.Qt.LeftButton, pos=a)
+            QtTest.QTest.mouseMove(dlg.page, (a + b) / 2)
+            QtTest.QTest.mouseMove(dlg.page, b)
+            QtTest.QTest.mouseRelease(dlg.page, QtCore.Qt.LeftButton, pos=b)
+        was, box = drawing.notes[0], dlg.page.notes[0]
+        at = box.center().toPoint()
+        drag(at, at + QtCore.QPoint(40, 60))
+        new = dlg.page.notes[0]
+        assert abs(new.x() - box.x() - 40) < 1 and abs(new.y() - box.y() - 60) < 1 and not drawing.muted
+        dlg.btn_undo.click()                                                      # cả lần kéo là 1 bước
+        assert drawing.notes == (was,)
+        drag(at, at + QtCore.QPoint(-5000, 5000))                                 # kéo ra ngoài: dừng ở khung
+        assert QtCore.QRectF(dlg.page.rect()).contains(dlg.page.notes[0])
+        dlg.btn_undo.click()
+
+        ask["got"] = ("khác", 9.0)
+        QtTest.QTest.mouseDClick(dlg.page, QtCore.Qt.LeftButton, pos=at)
+        assert (drawing.notes[0].text, drawing.notes[0].size) == ("khác", 9.0)
+        ask["got"] = None                                                         # bấm Huỷ
+        dlg.edit_note(0)
+        assert drawing.notes[0].text == "khác"
+        dlg.table.click()                                                         # đổi khổ giấy: chữ vẫn còn trong trang
+        assert QtCore.QRectF(dlg.page.rect()).contains(dlg.page.notes[0])
+        dlg.table.click()
+        dlg._choose_note(0)
+        dlg.btn_del.click()
+        assert not drawing.notes and dlg.page.pixmap().toImage() == empty and not dlg.btn_del.isEnabled()
+        for left in (1, 1, 0):
+            dlg.btn_undo.click()
+            assert len(drawing.notes) == left
+        assert not dlg.btn_undo.isEnabled()
+
+        form = NoteDialog(None)
+        assert not form.ok.isEnabled()                                            # chưa gõ gì
+        form.edit.setPlainText(" abc ")
+        assert form.ok.isEnabled() and (form.text, form.size_mm) == ("abc", 5.0)
+    finally:
+        drawing.close()
+
+
+def test_added_text_is_remembered_with_the_drawing(tmp_path, monkeypatch):
+    from jig2d3d.core.assembly import PdfNote, build_assembly
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui import asm_panel
+    _device()
+    asm = build_asm(tmp_path, 3)
+    out = tmp_path / "ra.pdf"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(asm_panel.AsmDrawing, "auto_view", lambda self: (42.0, 32.0))      # khỏi dò góc cho nhanh
+    note = PdfNote("Ghi chú\n注意", 0.25, 0.5, 6.0)
+
+    def run(notes, answer):
+        def fake(dlg):
+            seen.append((dlg.drawing.notes, dlg.drawing.table))
+            dlg.drawing.show_table(False)
+            dlg._change(notes=notes)
+            return answer
+        monkeypatch.setattr(asm_panel, "run_dialog", fake)
+        asm_panel.ask_export_pdf(None, asm, "ra", 0.0)
+    seen = []
+    run((note,), QtWidgets.QDialog.Rejected)
+    assert asm.pdf_notes == () and not out.exists()
+    run((note,), QtWidgets.QDialog.Accepted)
+    assert out.read_bytes().startswith(b"%PDF")
+    assert build_assembly(JigModel(asm.source)).pdf_notes == (note,)
+    run((), QtWidgets.QDialog.Accepted)
+    assert build_assembly(JigModel(asm.source)).pdf_notes == ()
+    assert seen == [((), True), ((), True), ((note,), True)]                      # bảng BOM lần nào mở lại cũng có
+
+
 def test_export_flow_remembers_view(tmp_path, monkeypatch):
     from jig2d3d.ui import asm_panel, pdf_view_dialog
     _device()

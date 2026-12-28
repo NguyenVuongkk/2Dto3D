@@ -158,6 +158,15 @@ class AsmPart:
         return self.verts + np.array([self.x0, self.y0, self.z0])
 
 
+@dataclass(frozen=True)
+class PdfNote:
+    """1 đoạn chữ người dùng ghi thêm lên trang PDF lắp ráp."""
+    text: str
+    x: float                          # góc trên-trái của chữ, theo phần bề rộng / chiều cao trang (0..1)
+    y: float
+    size: float = 5.0                 # chiều cao chữ hoa khi in (mm)
+
+
 @dataclass
 class Assembly:
     parts: list[AsmPart] = field(default_factory=list)
@@ -180,6 +189,7 @@ class Assembly:
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
     pdf_auto: bool = False            # bản vẽ này cố ý tự chọn góc, không lấy góc đã lưu chung (ui/pdf_style.saved_view)
     pdf_view: tuple | None = None     # góc nhìn hình trong PDF (xoay, nhìn từ trên xuống[, nghiêng hình] – độ), None = tự chọn
+    pdf_notes: tuple[PdfNote, ...] = ()                       # chữ ghi thêm trên trang PDF
     tiers: list[Tier] = field(default_factory=lambda: [Tier()])    # bộ chính rồi tới các bộ phụ (core/groups.py)
     # nhiều hạng mục lắp vào nhau (core/asm_items.py)
     overview: tuple = ()                                      # bộ tổng thể: tên các hạng mục; chỉ để xem, không có BOM
@@ -1009,6 +1019,8 @@ def save_positions(asm: Assembly):
         data["_pdf_view"] = list(asm.pdf_view)
     elif asm.pdf_auto:
         data["_pdf_auto"] = True
+    if asm.pdf_notes:
+        data["_pdf_notes"] = [[n.text, round(n.x, 4), round(n.y, 4), n.size] for n in asm.pdf_notes]
     if moved := {key: {"z": t.z, "cad": t.was} for key, t in _tier_keys(asm) if t.z is not None}:
         data["_tiers"] = moved
     path = positions_path(asm)
@@ -1062,6 +1074,11 @@ def load_positions(asm: Assembly):
                 raise ValueError("_pdf_view")
             asm.pdf_view = view
         asm.pdf_auto = bool(data.get("_pdf_auto", False))
+        if not shared or asm.main_item:              # file chung: chữ ghi thêm chỉ để ở hạng mục chính
+            notes = [PdfNote(str(t), float(x), float(y), float(size)) for t, x, y, size in data.get("_pdf_notes", [])]
+            if not np.isfinite([(n.x, n.y, n.size) for n in notes]).all() or any(n.size <= 0 for n in notes):
+                raise ValueError("_pdf_notes")
+            asm.pdf_notes = tuple(notes)
         moved = data.get("_tiers", {})
         for key, t in _tier_keys(asm):
             if key in moved:

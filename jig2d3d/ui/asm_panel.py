@@ -881,11 +881,12 @@ def write_pdf(parent, asm: Assembly, path: str, name: str, explode: float, drawi
         QtWidgets.QApplication.restoreOverrideCursor()
 
 
-def _keep_view(asm: Assembly, view):
-    """Nhớ góc nhìn PDF riêng cho bản vẽ này."""
+def _keep_view(asm: Assembly, view, notes: tuple | None = None):
+    """Nhớ góc nhìn PDF và chữ ghi thêm (None = không đổi) riêng cho bản vẽ này."""
+    notes = asm.pdf_notes if notes is None else notes
     auto = view is None and pdf_style.saved_view() is not None
-    if (view, auto) != (asm.pdf_view, asm.pdf_auto):
-        asm.pdf_view, asm.pdf_auto = view, auto
+    if (view, auto, notes) != (asm.pdf_view, asm.pdf_auto, asm.pdf_notes):
+        asm.pdf_view, asm.pdf_auto, asm.pdf_notes = view, auto, notes
         save_positions(asm)
 
 
@@ -916,8 +917,8 @@ def ask_export_pdf(parent, asm: Assembly, name: str, explode: float, open_after:
         if run_dialog(dlg) != QtWidgets.QDialog.Accepted:
             return
         try:
-            _keep_view(asm, dlg.view)
-        except OSError as e:                         # không nhớ được góc cho lần sau, vẫn xuất
+            _keep_view(asm, dlg.view, drawing.notes)
+        except OSError as e:                         # không nhớ được góc, chữ ghi thêm cho lần sau, vẫn xuất
             logging.getLogger("jig2d3d").warning("Không lưu được góc nhìn PDF: %s", e)
         _save_pdf(parent, asm, name, explode, open_after, drawing)
     finally:
