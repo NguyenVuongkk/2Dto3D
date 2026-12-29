@@ -1,0 +1,120 @@
+"""Bản dịch 中文 cho phần mô phỏng hàn sóng (core/wave_geo.py, core/wave_cfd.py, ui/wave_dialog.py)."""
+
+ZH_HAN_SONG = {
+    "Hàn sóng":
+        "波峰焊",
+    "Mô phỏng khả năng lên thiếc của jig hàn sóng: kiểm tra nhanh cả jig, chạy CFD từng cửa hàn":
+        "模拟波峰焊治具的上锡能力：快速检查整个治具，并对单个焊接窗口运行 CFD",
+    "Mô phỏng hàn sóng":
+        "波峰焊模拟",
+    "1. Chọn STEP jig...":
+        "1. 选择治具 STEP...",
+    "2. Chọn STEP PCB có linh kiện...":
+        "2. 选择带元件的 PCB STEP...",
+    "Không bắt buộc. PCB nằm ngang, mặt hàn quay xuống (-Z); phần mềm tự đặt vào hốc jig.":
+        "可选。PCB 水平放置，焊接面朝下 (-Z)；软件自动放入治具槽。",
+    "Jig: đáy jig phải nằm ở phía dưới (Z nhỏ).":
+        "治具：底面必须在下方（Z 较小）。",
+    "Mức thiếc tính từ đáy jig. Mặc định = mặt dưới PCB + 2/3 chiều dày PCB 1.6 mm.":
+        "从治具底面算起的锡面高度。默认 = PCB 底面 + 1.6 mm 板厚的 2/3。",
+    " m/phút":
+        " m/min",
+    "Chỉ dùng cho CFD. Thường dùng 0.8 – 1.5 m/phút.":
+        "仅用于 CFD。常用 0.8 – 1.5 m/min。",
+    "Hướng jig chạy qua sóng theo trục của file STEP. Chỉ dùng cho CFD.":
+        "治具过波峰的方向（按 STEP 文件坐标轴）。仅用于 CFD。",
+    "Độ ngập (từ đáy jig)":
+        "浸锡高度（从治具底面）",
+    "Tốc độ băng tải":
+        "传送带速度",
+    "Hướng jig chạy":
+        "治具运行方向",
+    "Cửa hàn":
+        "焊接窗口",
+    "Diện tích":
+        "面积",
+    "Đánh giá":
+        "评估",
+    "Chạm PCB":
+        "接触 PCB",
+    "Chân":
+        "引脚",
+    "Đạt":
+        "合格",
+    "Cần xem":
+        "需检查",
+    "Nguy cơ":
+        "有风险",
+    "PCB có lỗ thoát khí trong cửa hàn":
+        "焊接窗口内 PCB 有排气孔",
+    "Lỗ chân linh kiện cho khí thoát lên. Bỏ tích = PCB kín, khí bị nhốt trong cửa (trường hợp xấu nhất).":
+        "元件引脚孔可排气。取消勾选 = PCB 密封，气体困在窗口内（最坏情况）。",
+    "Chạy CFD cửa đang chọn":
+        "对所选窗口运行 CFD",
+    "Dừng":
+        "停止",
+    "thiếc chạm PCB":
+        "锡接触 PCB",
+    "tới tầm chân linh kiện":
+        "达到引脚高度",
+    "không tới":
+        "未达到",
+    "Kết quả để tham khảo, chưa đối chiếu với jig hàn thật. Không dùng thay cho hàn thử.":
+        "结果仅供参考，尚未与实际焊接对照，不能代替试焊。",
+    "Hiện kết quả kiểm tra nhanh":
+        "显示快速检查结果",
+    "Hiện kết quả CFD (cửa đã chạy)":
+        "显示 CFD 结果（已运行的窗口）",
+    "Chọn STEP jig":
+        "选择治具 STEP",
+    "Chọn STEP PCB":
+        "选择 PCB STEP",
+    "Đang đọc jig và tìm cửa hàn...":
+        "正在读取治具并查找焊接窗口...",
+    "Jig: {n} – {k} cửa hàn. Chưa có PCB: đánh giá theo mặt PCB phẳng.":
+        "治具：{n} – {k} 个焊接窗口。尚无 PCB：按平板评估。",
+    "Đang đọc PCB và đặt vào jig...":
+        "正在读取 PCB 并放入治具...",
+    "PCB: {n} – khớp hốc {f}%, {k} chân nằm trong cửa hàn.":
+        "PCB：{n} – 与槽吻合 {f}%，{k} 个引脚在焊接窗口内。",
+    "PCB chỉ khớp hốc jig {f}%: có thể sai file hoặc PCB đang lật mặt. Các hốc không khớp thì không gán chân linh kiện.":
+        "PCB 与治具槽仅吻合 {f}%：可能文件错误或 PCB 反面。不吻合的槽不分配引脚。",
+    "Đang tính...":
+        "正在计算...",
+    "Đang kiểm tra OpenFOAM...":
+        "正在检查 OpenFOAM...",
+    "Chưa cài OpenFOAM. Đóng phần mềm, chạy file cai_openfoam.bat trong thư mục phần mềm rồi mở lại.":
+        "尚未安装 OpenFOAM。请关闭软件，运行软件目录中的 cai_openfoam.bat 后重新打开。",
+    "Chưa cài OpenFOAM (không tìm thấy lệnh interFoam).":
+        "尚未安装 OpenFOAM（找不到 interFoam 命令）。",
+    "Đang tạo lưới CFD...":
+        "正在生成 CFD 网格...",
+    "{w}: lưới {c} mm, {n} ô, ước tính {m} phút.":
+        "{w}：网格 {c} mm，{n} 个单元，预计 {m} 分钟。",
+    "Còn khoảng {m} phút.":
+        "约剩 {m} 分钟。",
+    "CFD không chạy xong: {e}":
+        "CFD 未完成：{e}",
+    "{w}: CFD xong. Thiếc chạm {t}% mặt PCB, lấp đầy {f}% cửa hàn.":
+        "{w}：CFD 完成。锡接触 {t}% 的 PCB 面，填充 {f}% 的窗口。",
+    "Đang dừng CFD...":
+        "正在停止 CFD...",
+    "Đã dừng CFD.":
+        "CFD 已停止。",
+    "CFD đang chạy. Dừng và đóng cửa sổ?":
+        "CFD 正在运行。停止并关闭窗口？",
+    "Không tìm thấy tấm đáy jig nằm ngang trong file STEP.":
+        "STEP 文件中找不到水平的治具底板。",
+    "Không tìm thấy cửa hàn nào trên tấm đáy jig.":
+        "治具底板上找不到焊接窗口。",
+    "Không tìm thấy bo mạch nằm ngang trong file STEP PCB.":
+        "PCB STEP 文件中找不到水平的电路板。",
+    "Độ ngập hoặc tốc độ không hợp lệ.":
+        "浸锡高度或速度无效。",
+    "CFD dừng giữa chừng.":
+        "CFD 中途停止。",
+    "CFD không có kết quả.":
+        "CFD 没有结果。",
+    "Kết quả CFD không khớp lưới.":
+        "CFD 结果与网格不匹配。",
+}

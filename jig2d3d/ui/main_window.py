@@ -362,6 +362,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_design.setToolTip,
                     "Thiết kế linh kiện 3D như SolidWorks: sketch dán từ AutoCAD, Extrude, Revolve, Fillet, Chamfer; xuất STEP và block 2D")
         self._design = None
+        self.act_wave = tb.addAction(load_icon("wave"), "", self.open_wave)
+        self.tx.add(self.act_wave.setText, "Hàn sóng")
+        self.tx.add(self.act_wave.setToolTip,
+                    "Mô phỏng khả năng lên thiếc của jig hàn sóng: kiểm tra nhanh cả jig, chạy CFD từng cửa hàn")
+        self._wave = None
         tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
@@ -807,7 +812,29 @@ class MainWindow(QtWidgets.QMainWindow):
         if win is not None:
             win.deleteLater()
 
+    def open_wave(self):
+        """Cửa sổ Mô phỏng hàn sóng: mở 1 cái, bấm lại thì đưa lên trước."""
+        if self._wave is None:
+            lazy.wait()
+            from .wave_dialog import WaveWindow
+            win = WaveWindow(self, self.settings)
+            win.closed.connect(self._wave_closed)
+            self._wave = win
+            win.show()
+        if self._wave.isMinimized():
+            self._wave.showNormal()
+        self._wave.raise_()
+        self._wave.activateWindow()
+
+    def _wave_closed(self):
+        win, self._wave = self._wave, None
+        if win is not None:
+            win.deleteLater()
+
     def closeEvent(self, ev):
+        if self._wave is not None and not self._wave.close():          # CFD đang chạy, người dùng chọn không dừng
+            ev.ignore()
+            return
         if self._design is not None and not self._design.close():      # còn bản thiết kế chưa lưu, người dùng bấm Huỷ
             ev.ignore()
             return

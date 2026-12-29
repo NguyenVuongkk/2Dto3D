@@ -742,8 +742,9 @@ ZH = {
 from .i18n_chi_phi import ZH_CHI_PHI  # noqa: E402  – phần chi phí (core/cost.py)
 
 from .i18n_thiet_ke import PATTERNS_THIET_KE, ZH_THIET_KE  # noqa: E402  – cửa sổ Thiết kế 3D
+from .i18n_han_song import ZH_HAN_SONG  # noqa: E402  – mô phỏng hàn sóng
 
-for _k, _v in (*ZH_CHI_PHI.items(), *ZH_THIET_KE.items()):
+for _k, _v in (*ZH_CHI_PHI.items(), *ZH_THIET_KE.items(), *ZH_HAN_SONG.items()):
     ZH.setdefault(_k, _v)
 
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ

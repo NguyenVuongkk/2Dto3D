@@ -20,6 +20,28 @@ nhấp đúp chuột giữa hoặc phím F = vừa khít · phím mũi tên = xo
 Góc nhìn (mọi khung 3D): **Trên** (mặt F), **Dưới** (mặt B), **Trước**, **Sau**, **Trái**, **Phải** nhìn thẳng tuyệt đối,
 và **ISO**. Mặc định mở ở **Trên**, chiếu vuông góc; bật nút **Phối cảnh** khi cần.
 
+## Mô phỏng hàn sóng (nút **Hàn sóng**)
+Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ để tham khảo**, chưa đối chiếu với jig hàn thật.
+
+1. **Chọn STEP jig** (1 tấm hoặc cả bộ lắp ghép, đáy jig ở phía Z nhỏ): phần mềm lấy tấm đáy, tìm các cửa hàn (lỗ thủng từ
+   20 mm² nằm trong hốc đỡ PCB) và tô màu ngay.
+2. **Chọn STEP PCB có linh kiện** (không bắt buộc; mặt hàn quay xuống -Z): PCB được tự đặt vào từng hốc (thử 4 góc xoay), chân
+   linh kiện nhô xuống dưới bo được tô màu riêng. Khớp hốc dưới 90% thì báo và không gán chân.
+3. Sửa **Độ ngập** (tính từ đáy jig; mặc định = mặt dưới PCB + 2/3 bề dày PCB 1.6 mm), màu đổi theo.
+4. Chọn 1 cửa hàn trong bảng → **Chạy CFD cửa đang chọn** để xem có tính khí kẹt, dòng chảy, tốc độ và hướng chạy.
+
+| Màu | Ý nghĩa |
+|---|---|
+| Xanh | Thiếc chạm mặt dưới PCB |
+| Vàng | Thiếc chỉ tới tầm đầu chân linh kiện (chân phải kéo thiếc lên) |
+| Đỏ | Thiếc không tới |
+
+Kiểm tra nhanh tính mặt thiếc cân bằng: vách jig không thấm thiếc nên cửa càng hẹp thiếc càng bị ghìm xuống; chưa xét khí kẹt.
+CFD coi PCB phẳng ép sát jig; chưa xét nhiệt, flux, thiếc đông đặc, bắc cầu và lúc jig rời sóng.
+
+CFD cần **OpenFOAM** (miễn phí): chạy `cai_openfoam.bat` 1 lần (cài WSL + Ubuntu 24.04, có thể phải khởi động lại máy). Cỡ lưới
+tự chọn để thời gian ước tính không quá 15 phút 1 cửa; ước tính có thể lệch tuỳ máy.
+
 ## Chỉ xuất những bản vẽ cần (khung `xuatbanve`)
 Giữ một bản vẽ tổng, không cần tách file: vẽ một **hình chữ nhật** trên layer `xuatbanve` (không phân biệt hoa/thường,
 dấu; đặt cả khung thành block tên `xuatbanve` cũng được) rồi kéo các bản vẽ cần xuất vào trong.
