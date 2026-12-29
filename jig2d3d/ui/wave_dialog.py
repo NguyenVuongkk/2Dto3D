@@ -308,7 +308,7 @@ class WaveWindow(QtWidgets.QWidget):
 
     # ------------------------------------------------------------------ CFD
     def setup(self):
-        cores = max(1, min(8, (os.cpu_count() or 2) // 2))
+        cores = max(1, min(6, (os.cpu_count() or 2) // 2))
         return cfd.Setup(self.sp_level.value(), self.sp_speed.value(), self.cb_dir.currentText(),
                          self.ck_vent.isChecked(), cores)
 

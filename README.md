@@ -37,6 +37,8 @@ Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ đ
 | Đỏ | Thiếc không tới |
 
 Kiểm tra nhanh tính mặt thiếc cân bằng: vách jig không thấm thiếc nên cửa càng hẹp thiếc càng bị ghìm xuống; chưa xét khí kẹt.
+Với cửa nhỏ, kiểm tra nhanh khắt khe hơn CFD nhiều (có cửa báo đỏ mà CFD có thoát khí vẫn chạm 68% mặt PCB); chưa có jig hàn
+thật để biết bên nào đúng hơn, nên cửa đỏ / vàng hãy chạy CFD hoặc hàn thử.
 CFD coi PCB phẳng ép sát jig; chưa xét nhiệt, flux, thiếc đông đặc, bắc cầu và lúc jig rời sóng.
 
 CFD cần **OpenFOAM** (miễn phí): chạy `cai_openfoam.bat` 1 lần (cài WSL + Ubuntu 24.04, có thể phải khởi động lại máy). Cỡ lưới

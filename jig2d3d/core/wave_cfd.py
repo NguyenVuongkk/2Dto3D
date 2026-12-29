@@ -28,7 +28,7 @@ RAMP = 10.0                 # mm – chiều dài dốc đầu sóng
 POOL = 5.0                  # mm – chiều sâu thiếc dưới jig
 START = -2.5                # mm – mức thiếc trước khi sóng tới (phải >= 4 ô lưới, mỏng hơn thì lớp thiếc chảy hết)
 CELL_SIZES = (0.5, 0.625, 0.8, 1.0)
-COST = 5e-6                 # giây máy cho 1 ô × 1 bước (đo trên máy chủ Linux 1 nhân)
+COST = 1e-5                 # giây máy cho 1 ô × 1 bước (đo 0.5–1.6e-5 trên máy chủ Linux, chạy song song thì chậm hơn)
 TARGET = 15 * 60            # giây – thời gian chờ mong muốn
 FOAM_DIR = "/usr/share/openfoam"
 
