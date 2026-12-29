@@ -1,6 +1,5 @@
 """Mô phỏng hàn sóng: tìm cửa hàn, đặt PCB, tính mặt thiếc, ghi và chạy case CFD."""
 import os
-import shutil
 
 import manifold3d as m3
 import numpy as np
@@ -115,7 +114,7 @@ def test_result_maps_back_to_jig(jig, tmp_path):
     assert r.touch[-1] == pytest.approx(0.5, abs=0.06)
 
 
-@pytest.mark.skipif(not shutil.which("interFoam"), reason="máy không cài OpenFOAM")
+@pytest.mark.skipif(not cfd.solver_ready(), reason="máy không cài OpenFOAM")
 def test_openfoam_runs_with_pin_and_vent(jig, tmp_path):
     """Chạy thật vài phần nghìn giây: lưới, patch chân / lỗ thoát khí và điều kiện biên phải hợp lệ."""
     pv, pt = mesh(m3.Manifold.cube((1, 1, 2), True).translate((72, 30, -0.5)))
