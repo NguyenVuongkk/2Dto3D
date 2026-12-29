@@ -78,6 +78,12 @@ QToolButton {{
     min-height: 30px;
     padding: 0 6px;
 }}
+QToolButton[boxed="true"] {{      /* nút lọc báo lỗi: có viền như nút thường */
+    background-color: {SURFACE};
+    border-color: {BORDER};
+    min-height: 24px;
+    padding: 0 4px;
+}}
 QToolButton:hover {{
     background-color: {SURFACE_HOVER};
     border-color: {BORDER};

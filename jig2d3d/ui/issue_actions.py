@@ -60,6 +60,8 @@ class IssueActions(QtWidgets.QWidget):
         owner = t[0]
         rows = []
         for it in self.listw.selectedItems():
+            if it.isHidden():                       # đang lọc theo loại: Ctrl+A vẫn chọn cả dòng ẩn
+                continue
             d = it.data(ISSUE_ROLE)                 # 1 dòng có thể gộp nhiều báo lỗi cùng nội dung
             rows += d if isinstance(d, list) else [d]
         return [owner.issues[r] for r in rows if r is not None and r < len(owner.issues)]

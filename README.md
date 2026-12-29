@@ -444,6 +444,18 @@ Cách tính:
   mất mạng thì dùng tỷ giá lần trước; chưa từng lấy được thì vẫn hiện VNĐ).
 - Cấu hình lưu ở `~/.jig2d3d/chi_phi.json` (đơn giá, lượng dư, tỷ giá) và `~/.jig2d3d/kho_gia.json` (kho giá).
 
+## Phân loại báo lỗi lắp ghép
+
+Phía trên danh sách báo lỗi của cửa sổ lắp ghép có 5 nút, số trong ngoặc là số dòng của loại đó. Bấm nút nào thì danh sách chỉ hiện loại đó:
+
+- **Tất cả**;
+- **Không dựng được hình**: block thiếu / thừa viền phôi, không đọc được file 3D (kể cả khi dựng tạm theo hình 2D), bộ phụ không dựng được tấm BASE;
+- **Chồng thể tích**: các cặp linh kiện chạm nhau;
+- **Lỗi khác**: các dòng ❌ còn lại;
+- **Cảnh báo khác**: mọi dòng ⚠ và ℹ.
+
+Loại không có dòng nào thì nút mờ đi. Đang lọc mà bấm Ctrl+A rồi **Bỏ qua lỗi đã chọn** thì chỉ bỏ qua các dòng đang hiện.
+
 ## Bỏ qua báo lỗi
 
 Báo lỗi nào bạn thấy không phải lỗi thì chọn dòng đó (giữ Ctrl / Shift để chọn nhiều) rồi bấm **Bỏ qua lỗi đã chọn**, phím Delete hoặc chuột phải. Dùng được ở danh sách của cửa sổ chính và của cửa sổ lắp ghép.

@@ -20,6 +20,7 @@ from ..core.solid import PART_DENSITY
 from ..i18n import get_lang, tr
 from . import busy, theme
 from .issue_actions import ISSUE_ROLE, IssueActions
+from .issue_filter import ERROR, KIND_ROLE, WARN, IssueFilter, kind_of
 from .nav3d import set_view
 from .viewbar import apply_bg, make_view_bar
 from .measure_tool import FaceMeasure, Target, pick_actor
@@ -1468,7 +1469,13 @@ class AssemblyEditor(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout(self.issue_box)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        row.addWidget(self.issues, 1)
+        col = QtWidgets.QVBoxLayout()
+        col.setSpacing(4)
+        self.issue_filter = IssueFilter(self.issues, self.issue_box)
+        self.issue_filter.changed.connect(self._fit_issues)
+        col.addWidget(self.issue_filter)
+        col.addWidget(self.issues, 1)
+        row.addLayout(col, 1)
         self.btn_zoom = QtWidgets.QPushButton()
         self.btn_zoom.setCheckable(True)
         self.btn_zoom.toggled.connect(self._zoom_issues)
@@ -1764,10 +1771,13 @@ class AssemblyEditor(QtWidgets.QWidget):
         self._issues_key = key
         self.issues.clear()
         if self.save_error:
-            self.issues.addItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
+            bad = QtWidgets.QListWidgetItem(tr("Không lưu được vị trí lắp: {e}", e=self.save_error))
+            bad.setData(KIND_ROLE, ERROR)
+            self.issues.addItem(bad)
         if self.asm.ordered and self.asm.delivery and self.asm.delivery < self.asm.ordered:
             late = QtWidgets.QListWidgetItem("⚠ " + tr("Ngày giao hàng đang sớm hơn ngày khách đặt đơn."))
             late.setForeground(QtGui.QColor(theme.WARNING))
+            late.setData(KIND_ROLE, WARN)
             self.issues.addItem(late)
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         same: dict[tuple, list[int]] = {}             # cùng 1 câu (14 con ốc cùng chạm đai ốc) -> 1 dòng kèm số lần
@@ -1779,6 +1789,7 @@ class AssemblyEditor(QtWidgets.QWidget):
             it = QtWidgets.QListWidgetItem(text)
             it.setToolTip(text)
             it.setData(ISSUE_ROLE, rows)
+            it.setData(KIND_ROLE, kind_of(i))
             it.setForeground(QtGui.QColor(theme.LEVEL_COLORS.get(i.level, theme.WARNING)))
             for (ba, bb) in hit_pairs:
                 if f"'{ba}' và '{bb}' chạm nhau" in i.message:
@@ -1786,6 +1797,7 @@ class AssemblyEditor(QtWidgets.QWidget):
                     it.setToolTip(text + "\n" + tr("Bấm để xem vùng chạm nhau màu đỏ trên 3D"))
                     break
             self.issues.addItem(it)
+        self.issue_filter.apply()
         self._show_issues()
         self._fit_issues()
         self.issue_actions.update_state()
@@ -1802,7 +1814,8 @@ class AssemblyEditor(QtWidgets.QWidget):
                 self.issues.setMinimumHeight(0)
                 self.issues.setMaximumHeight(16777215)       # QWIDGETSIZE_MAX
                 return
-            hints = [self.issues.sizeHintForRow(r) for r in range(self.issues.count())]
+            hints = [self.issues.sizeHintForRow(r) for r in range(self.issues.count())
+                     if not self.issues.item(r).isHidden()]
         except RuntimeError:            # cửa sổ vừa đóng
             return
         if hints:

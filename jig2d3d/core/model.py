@@ -62,6 +62,7 @@ class Issue:
     where: tuple[float, float] | None = None
     marks: list = field(default_factory=list)  # list[np.ndarray (N,2)] để tô đỏ
     spots: list = field(default_factory=list)  # [(x, y, bán kính)] từng vị trí -> mũi tên chỉ vào
+    kind: str = ""           # phân loại lỗi lắp ghép: "shape" = không dựng được hình, "hit" = chồng thể tích
 
     @property
     def icon(self):

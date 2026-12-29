@@ -354,10 +354,11 @@ def build_assembly(base: JigModel) -> Assembly:
         if hit is None:
             m = block_model(base, ins)
             if m.plate is None:
-                add(Issue("error", f"Block '{name}': không có viền phôi (layer 'PHOI <dày>') nên không dựng được."))
+                add(Issue("error", f"Block '{name}': không có viền phôi (layer 'PHOI <dày>') nên không dựng được.",
+                          kind="shape"))
                 continue
             if len(outer_plates(m)) > 1:
-                add(Issue("error", f"Block '{name}': có nhiều viền phôi, mỗi block chỉ được 1 linh kiện."))
+                add(Issue("error", f"Block '{name}': có nhiều viền phôi, mỗi block chỉ được 1 linh kiện.", kind="shape"))
                 continue
             if m.errors:
                 add(Issue("warning", f"Block '{name}': bản vẽ còn {len(m.errors)} lỗi "
@@ -547,7 +548,7 @@ def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart 
     name = ins.dxf.name
     path = find_step_file(link[0], base.path)
     if path is None:
-        add(Issue("error", f"Block '{name}': không tìm thấy file 3D '{link[0]}', dựng tạm theo hình 2D."))
+        add(Issue("error", f"Block '{name}': không tìm thấy file 3D '{link[0]}', dựng tạm theo hình 2D.", kind="shape"))
         return None
     try:
         key = ("STEP", path, link[1])
@@ -555,7 +556,7 @@ def _step_part(base: JigModel, ins, bn: BlockName, cache: dict, add) -> AsmPart 
             cache[key] = load_step_part(path, link[1])
         shape, verts, tris, outline, scaled = place_step_part(cache[key], ins)
     except Exception as e:
-        add(Issue("error", f"Block '{name}': không đọc được file 3D ({e}), dựng tạm theo hình 2D."))
+        add(Issue("error", f"Block '{name}': không đọc được file 3D ({e}), dựng tạm theo hình 2D.", kind="shape"))
         return None
     if scaled:
         add(Issue("warning", f"Block '{name}': bị phóng to/thu nhỏ trong CAD, khối 3D vẫn giữ kích thước thật."))
@@ -591,7 +592,7 @@ def restack(asm: Assembly):
         bases = [p for p in asm.parts if p.tier == k and p.bn.pos == "BASE"]
         if not bases:
             add(Issue("error", f"Bộ phụ '{t.name}' không dựng được tấm BASE nên không xếp được chiều cao." if k
-                      else "Thiếu tấm BASE trong khung lắp ghép."))
+                      else "Thiếu tấm BASE trong khung lắp ghép.", kind="shape" if k else ""))
             _sort_issues(asm)
             return
         base_of.append(bases[0])
@@ -1172,7 +1173,7 @@ def _check_interference(asm: Assembly, man: dict | None = None):
                 it = np.array(im.tri_verts, dtype=np.int64)
                 asm.interferences.append((a.block, b.block, float(v), iv, it))
                 asm.issues.append(Issue("error", f"'{a.block}' và '{b.block}' chạm nhau "
-                                                 f"(thể tích chồng {v:.1f} mm³)."))
+                                                 f"(thể tích chồng {v:.1f} mm³).", kind="hit"))
     if broken:                          # đừng để người dùng tưởng là không chạm
         count: dict[str, int] = {}
         for k in sorted(broken):
