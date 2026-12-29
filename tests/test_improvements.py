@@ -434,7 +434,7 @@ def test_blank_material_writes_nothing(tmp_path):
     assert part.mass_g == 0
     rows = bom_rows(asm)
     blank = next(r for r in rows if r[1] == "B")
-    assert blank[6] == "" and blank[9] == ""
+    assert blank[5] == "" and blank[8] == ""
     head = heading_text(asm, "m")[1]
     assert "(100%)" in head[1] and "≥ " in head[2]
     save_positions(asm)

@@ -52,11 +52,12 @@ LEADER, HALO = 3.5, 9        # bề dày đường dẫn chú thích và viền 
 DPI = 600                   # độ nét của hình khi in
 MIN_PIC_H = 1200            # vùng hình 3D cao ít nhất chừng này, bảng dài hơn thì phải thu nhỏ
 # tiêu đề cột; bảng gọn gộp Dài/Rộng/Cao thành 1 cột (khổ dọc, hoặc bảng đặt bên phải)
-COLUMNS = ("STT", "Mã bản vẽ", "Tên linh kiện", "Dài (mm)", "Rộng (mm)", "Cao (mm)", "Vật liệu", "SL/bộ",
+COLUMNS = ("STT", "Mã bản vẽ", "Dài (mm)", "Rộng (mm)", "Cao (mm)", "Vật liệu", "SL/bộ",
            "SL tổng", "Trọng lượng/bộ")
-COLUMNS_COMPACT = ("STT", "Mã bản vẽ", "Tên linh kiện", "D × R × C (mm)", "Vật liệu", "SL/bộ", "SL tổng",
+COLUMNS_COMPACT = ("STT", "Mã bản vẽ", "D × R × C (mm)", "Vật liệu", "SL/bộ", "SL tổng",
                    "Trọng lượng/bộ")
 HEAD_COLOR = "#e8ecf0"      # nền dòng tiêu đề bảng
+NAME_HEAD = "Tên linh kiện"  # cột 2 của bảng tiêu chuẩn / bảng phụ (bảng gia công ghi "Mã bản vẽ")
 TITLES = ("LINH KIỆN GIA CÔNG", "LINH KIỆN TIÊU CHUẨN", "BẢNG PHỤ")
 
 
@@ -173,9 +174,9 @@ def group_key(p) -> tuple:
 
 
 def part_cells(p) -> tuple:
-    """(mã, tên, dài, rộng, dày, vật liệu) ghi vào bảng BOM."""
+    """(tên thay thế – chưa đặt thì mã bản vẽ, dài, rộng, dày, vật liệu) ghi vào bảng BOM."""
     x0, y0, x1, y1 = p.plate.bounds
-    return drawing_code(p), p.alias, _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material
+    return part_code(p), _mm(x1 - x0), _mm(y1 - y0), _mm(p.T), p.material
 
 
 def label_groups(asm: Assembly) -> tuple[list[list[int]], list[int]]:
@@ -299,8 +300,8 @@ def bom_rows(asm: Assembly, parts: list | None = None) -> list[list[str]]:
         groups.setdefault(group_key(p), []).append(p)
     rows = []
     for n, same in enumerate(groups.values(), start=1):
-        code, name, x, y, z, material = part_cells(same[0])
-        rows.append([str(n), code, name, x, y, z, material_finish_label(material), str(len(same)),
+        name, x, y, z, material = part_cells(same[0])
+        rows.append([str(n), name, x, y, z, material_finish_label(material), str(len(same)),
                      str(len(same) * asm.sets), fmt_mass(sum(p.mass_g for p in same))])
     return rows
 
@@ -316,21 +317,22 @@ def extra_rows(asm: Assembly) -> list[list[str]]:
         n = str(len(rows) + 1)
         if parts:
             p = parts[0]
-            code, name, x, y, z, material = part_cells(p)
-            rows.append([n, code, name, x, y, z, material_finish_label(material), "", str(row.qty),
+            name, x, y, z, material = part_cells(p)
+            rows.append([n, name, x, y, z, material_finish_label(material), "", str(row.qty),
                          fmt_mass(p.mass_g * row.qty)])
         else:
-            rows.append([n, row.code, row.alias, "", "", "",
+            rows.append([n, row.alias or row.code, "", "", "",
                          material_finish_label(row.material), "", str(row.qty), ""])
     return rows
 
 
 @dataclass
 class Section:
-    """1 bảng con: tiêu đề, các dòng và có gộp 2 cột số lượng thành 'Tổng số lượng' hay không."""
+    """1 bảng con: tiêu đề, các dòng, có gộp 2 cột số lượng thành 'Tổng số lượng' hay không, tiêu đề cột 2 ('' = theo COLUMNS)."""
     title: str
     rows: list[list[str]]
     merge_qty: bool = False
+    name_head: str = ""
 
 
 def bom_sections(asm: Assembly) -> list[Section]:
@@ -338,8 +340,8 @@ def bom_sections(asm: Assembly) -> list[Section]:
     if asm.overview:
         return []
     out = [Section(TITLES[0], bom_rows(asm)),
-           Section(TITLES[1], bom_rows(asm, standard_parts(asm))),
-           Section(TITLES[2], extra_rows(asm), merge_qty=True)]
+           Section(TITLES[1], bom_rows(asm, standard_parts(asm)), name_head=NAME_HEAD),
+           Section(TITLES[2], extra_rows(asm), merge_qty=True, name_head=NAME_HEAD)]
     out = [s for s in out if s.rows]
     if len(out) == 1 and out[0].title == TITLES[0]:
         out[0].title = ""
@@ -393,8 +395,8 @@ def _font(px: int, bold: bool = False) -> QtGui.QFont:
 def compact_rows(rows):
     """Gộp 3 cột kích thước của bom_rows thành 'D × R × C' (nhận cả danh sách Section)."""
     if rows and isinstance(rows[0], Section):
-        return [Section(s.title, compact_rows(s.rows), s.merge_qty) for s in rows]
-    return [[r[0], r[1], r[2], f"{r[3]} × {r[4]} × {r[5]}" if r[3] else "", *r[6:]] for r in rows]
+        return [Section(s.title, compact_rows(s.rows), s.merge_qty, s.name_head) for s in rows]
+    return [[r[0], r[1], f"{r[2]} × {r[3]} × {r[4]}" if r[2] else "", *r[5:]] for r in rows]
 
 
 @dataclass
@@ -426,6 +428,8 @@ def layout_table(device, px: int, header, rows, max_w: float) -> Table | None:
             lines.append([tr(sec.title)])
             kinds.append(("title", False, k))
         head = [tr(h) for h in header]
+        if sec.name_head:
+            head[1] = tr(sec.name_head)
         if sec.merge_qty:
             head[q:q + 2] = [tr("Tổng số lượng"), ""]
             head[-1] = tr("Trọng lượng")
@@ -776,6 +780,7 @@ class AsmDrawing:
 
         def on_page(p):
             return x + (p[0] - x0) * s, y + (p[1] - y0) * s
+        mask = ids[y0:y1, x0:x1] > 0
         best = None
 
         def attempt(columns, page, labels, fit) -> float:
@@ -783,14 +788,14 @@ class AsmDrawing:
             s, x, y = fit.scale, fit.x, fit.y
             items = [Item(w, a) for w, a in zip(labels.widths, self.areas)]
             spots, anchors, messy = place_labels([[(*on_page(p), p[2]) for p in t] for t in tips], items, fit, sides, page.box,
-                                                 labels.height, labels.line, 1 if rough else 6)
+                                                 labels.height, labels.line, 1 if rough else 6, mask)
             worth = s * s * (labels.px / self.pages[0].px) ** 0.5 * _tidy(messy)
             if best is None or worth > best[0]:
                 best = worth, s, x, y, spots, anchors, page, labels, columns, messy
             return messy
 
         s = x = y = 0.0
-        for columns in column_choices(self.areas, tips):
+        for columns in column_choices(self.areas, tips, (x0, x1)):
             if attempt(columns, *choose_page(self.pages, sides, x1 - x0, self.labels_at, self.areas, columns)) < CROSS / 8:
                 break                               # gọn rồi: khỏi thử cách chia 2 lề khác
         *_, page, labels, columns, messy = best
@@ -798,6 +803,12 @@ class AsmDrawing:
             small = fit_picture(sides, x1 - x0, page.box, [Item(w, a) for w, a in zip(labels.widths, self.areas)], labels.height,
                                 columns, 0.25, most)
             if small is not None and small.scale < best[1] and attempt(columns, page, labels, small) < CROSS / 4:
+                break
+        big = labels
+        for k in LABEL_KS[1:] if best[-1] >= CROSS / 2 and not rough and len(tips) <= 20 else ():     # vẫn vướng: chữ chú thích nhỏ hơn chút (đông quá thì thôi, chờ lâu)
+            labels = self.labels_at(round(big.px * k))
+            fit = fit_picture(sides, x1 - x0, page.box, [Item(w, a) for w, a in zip(labels.widths, self.areas)], labels.height, columns, 0.25)
+            if fit is not None and attempt(columns, page, labels, fit) < CROSS / 4:
                 break
         worth, s, x, y, spots, anchors, page, labels, *_ = best
         right, up, _ = view_axes(view)

@@ -756,12 +756,12 @@ def test_assembly_bom_merges_parts_differing_only_in_height(tmp_path):
     from jig2d3d.ui.asm_pdf import bom_rows, extra_rows
     a = build_assembly(_stack(tmp_path, [("GA_Z2", 2, 30, 30, 30, 20), ("GA_Z5", 2, 30, 30, 62, 20),
                                          ("KHAC_Z2", 2, 30, 30, 30, 52)]))
-    rows = {r[1]: r[7] for r in bom_rows(a)}
+    rows = {r[1]: r[6] for r in bom_rows(a)}
     assert rows == {"N": "1", "GA": "2", "KHAC": "1"}
     row = move_to_extra(a, "GA_Z2")
     assert row.qty == 2 and {p.block for p in machined_parts(a)} == {"N_BASE", "KHAC_Z2"}
     assert move_to_extra(a, "GA_Z5") is None
-    assert [r[8] for r in extra_rows(a)] == ["2"]
+    assert [r[7] for r in extra_rows(a)] == ["2"]
 
 
 def test_parse_height_block_name():
@@ -866,10 +866,9 @@ def test_pdf_table_and_codes(tmp_path):
     assert part_code(part["A06_Duoi2_-14"]) == "A06"
     rows = bom_rows(a)
     assert [r[1] for r in rows] == ["A01", "A02", "A03", "A04", "A05", "A06", "P1"]
-    assert rows[0][2:6] == ["", "100", "80", "10"] and rows[0][6] == "Nhôm" and rows[0][9].endswith("g")
-    part["A06_Duoi2_-14"].alias = "定位销"                  # tên thay thế vào cột riêng, mã bản vẽ giữ nguyên
-    row = next(r for r in bom_rows(a) if r[1] == "A06")
-    assert row[2] == "定位销" and part_code(part["A06_Duoi2_-14"]) == "定位销"
+    assert rows[0][2:5] == ["100", "80", "10"] and rows[0][5] == "Nhôm" and rows[0][8].endswith("g")
+    part["A06_Duoi2_-14"].alias = "定位销"                  # có tên thay thế thì bảng và chú thích ghi tên đó, còn lại vẫn mã bản vẽ
+    assert [r[1] for r in bom_rows(a)] == ["A01", "A02", "A03", "A04", "A05", "定位销", "P1"] and part_code(part["A06_Duoi2_-14"]) == "定位销"
 
 
 def test_assembly_step_and_i18n(tmp_path):

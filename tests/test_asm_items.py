@@ -45,7 +45,7 @@ def _app():
 def test_each_item_has_its_own_bom_for_one_unit(tmp_path, spin):
     asm, items = _split(tmp_path, _doc(spin))
     assert [i.tag for i in items] == ["KTD000111", "KTD000222"] == list(asm.overview)
-    first, second = ([(r[1], r[7]) for r in asm_pdf.bom_rows(i)] for i in items)
+    first, second = ([(r[1], r[6]) for r in asm_pdf.bom_rows(i)] for i in items)
     assert first == [("D1", "1"), ("D2", "1")] and second == [("T1", "1"), ("T2", "2")]          # 1 cụm = 1 bộ
     assert [i.qr for i in items] == ["QR-CHINH", "QR-PHU"] and len(asm.parts) == 8
     z = {p.block: (p.z0, p.z1) for p in items[1].parts}

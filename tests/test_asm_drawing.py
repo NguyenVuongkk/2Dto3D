@@ -110,16 +110,41 @@ def test_each_area_stays_in_one_block(areas):
     *_, spots, _ = _place(areas)
     for left in (True, False):
         col = [areas[i] for i in sorted((i for i, p in enumerate(spots) if p.left == left), key=lambda i: spots[i].top)]
-        assert sum(a != b for a, b in zip(col, col[1:])) == len(set(col)) - 1        # trong 1 lề mỗi khu nằm liền 1 khối
+        assert sum(a != b for a, b in zip(col, col[1:])) <= len(set(col))        # mỗi khu nằm liền 1 khối, vướng lắm mới chen 1 lần
 
 
 def test_column_choices_balance_the_two_sides():
     tips = [[(100.0 * k, 0.0, 0.0)] for k in range(11)]
     choices = column_choices([0] * 3 + [1] * 8, tips)
-    assert choices[0] == ([0, 1, 2], list(range(3, 11)))
-    assert any(sorted(a) == [0, 1, 2, 3, 4] for a, _ in choices)                    # nhường linh kiện ở nửa trái sang lề trái
+    assert sorted(choices[0][0]) == [0, 1, 2, 3, 4]                                 # linh kiện ở nửa trái thì ở lề trái
     assert all(sorted(a + b) == list(range(11)) for a, b in choices)
+    right = column_choices([0] * 4 + [1] * 2, [[(x, 0.0, 0.0)] for x in (900, 950, 100, 920, 50, 80)], (0, 1000))
+    assert sorted(right[0][0]) == [2, 4, 5]                                         # gia công ở nửa phải thì ra lề phải, tiêu chuẩn ở nửa trái thì về lề trái
+    assert column_choices([1, 0], [[(0.0, 0, 0), (1000.0, 0, 0)]] * 2)[0] == ([1], [0])       # 2 bên như nhau: gia công bên trái
+    lop = column_choices([0] * 8, [[(10.0 * k, 0.0, 0.0)] for k in range(8)], (0, 1000))
+    assert len(lop[0][0]) == 8 and sorted(lop[-1][0]) == [0, 1, 2, 3]               # dồn hết 1 phía: nhường cái gần giữa nhất
     assert sorted(map(len, column_choices([1] * 5)[0])) == [2, 3] and column_choices([]) == [([], [])]
+
+
+def test_leaders_go_out_on_the_side_of_the_part():
+    """Linh kiện sát mép nào thì chú thích ở lề đó, dù thuộc khu nào; đường dẫn không gạch ngang hình."""
+    ids = np.zeros((500, 1000), int)
+    ids[60:440, 20:980] = 1
+    sides, (x0, y0, x1, y1) = profile(ids)
+    tips = [[(x, y, 0.0)] for x, y in ((930, 50), (40, 330), (935, 320), (30, 60), (45, 200), (940, 180))]
+    items = [Item(300.0, a) for a in (0, 0, 0, 1, 1, 1)]
+    area = (70.0, 200.0, 1960.0, 900.0)
+    columns = column_choices([it.area for it in items], tips, (0, x1 - x0))[0]
+    wrong = ([0, 1, 2], [3, 4, 5])                                                  # chia theo khu như trước: nửa số chú thích ở sai phía
+    for cols in (columns, wrong):
+        fit = fit_picture(sides, x1 - x0, area, items, 80, cols, most=0.6)
+        on_page = [[(fit.x + x * fit.scale, fit.y + y * fit.scale, f) for x, y, f in t] for t in tips]
+        spots, anchors, messy = place_labels(on_page, items, fit, sides, area, 80, 40, mask=ids[y0:y1, x0:x1] > 0)
+        assert [p.left for p in spots] == [False, True, False, True, True, False]
+        for a, b in _leaders(spots, anchors):
+            t = np.linspace(0, 1, 200)
+            u, v = ((a + (b - a) * t).real - fit.x) / fit.scale, ((a + (b - a) * t).imag - fit.y) / fit.scale
+            assert (abs(b - a) * ((u > 0) & (u < x1 - x0) & (v > 0) & (v < y1 - y0)).mean()) < 0.15 * (x1 - x0) * fit.scale
 
 
 def test_picture_shrinks_only_when_labels_need_room():
@@ -169,6 +194,7 @@ def test_chosen_view_is_used_saved_and_previewed(tmp_path):
         dlg.turn.slider.setValue(-30)
         assert dlg.view == (-30.0, 22.0)
         dlg.auto.setChecked(True)
+        dlg._wait.stop()                                                            # kẻo vẽ xen vào test sau
         assert dlg.view is None and (dlg.turn.value(), dlg.tilt.value()) == tuple(round(v) for v in drawing.auto_view())
     finally:
         drawing.close()

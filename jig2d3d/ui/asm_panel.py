@@ -442,7 +442,7 @@ class PartTable(QtWidgets.QTableWidget):
             self.setItem(row, C_TOTAL, total)
             alias = _AliasEdit(p.alias)
             alias.setPlaceholderText(part_code(p))
-            alias.setToolTip((p.alias + "\n" if p.alias else "") + tr("Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ"))
+            alias.setToolTip((p.alias + "\n" if p.alias else "") + tr("Tên ghi ở bảng BOM và chú thích của bản vẽ PDF; để trống thì ghi mã bản vẽ"))
             self.setCellWidget(row, C_ALIAS, alias)
             self.aliases.append(alias)
             mat = MaterialBox(p.material, p.mat_cad, locked=True)

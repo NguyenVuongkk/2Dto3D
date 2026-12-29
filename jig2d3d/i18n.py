@@ -399,7 +399,7 @@ ZH = {
     "Hãy bấm chọn 1 linh kiện trong bảng trước.": "请先在表中选择一个零件。",
     "Tên / mã linh kiện": "零件名称 / 编号",
     "(để trống)": "（留空）", "Thu gọn bảng": "收起面板", "Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều": "点击列标题排序，再次点击反向", "Mở bảng": "展开面板",
-    "Tên ghi ở cột Tên linh kiện và chú thích của bản vẽ PDF; để trống thì chú thích chỉ ghi mã bản vẽ": "填入装配图 PDF 的“零件名称”列和标注；留空时标注只显示图号",
+    "Tên ghi ở bảng BOM và chú thích của bản vẽ PDF; để trống thì ghi mã bản vẽ": "填入装配图 PDF 的 BOM 表和标注；留空时显示图号",
     "Xuất PDF": "导出 PDF",
     "Phóng to": "放大",
     "Thu nhỏ": "收起",

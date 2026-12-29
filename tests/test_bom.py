@@ -51,8 +51,8 @@ def test_totals_multiply_by_sets_and_moved_rows_leave_main_table(tmp_path):
     asm = load(p)
     asm.sets = 10
     main, standard = bom_sections(asm)
-    assert [(r[1], r[7], r[8]) for r in main.rows] == [("KTD1-01", "1", "10"), ("KTD1-02", "2", "20")]
-    assert [(r[1], r[7], r[8]) for r in standard.rows] == [("LOXO", "4", "40")]
+    assert [(r[1], r[6], r[7]) for r in main.rows] == [("KTD1-01", "1", "10"), ("KTD1-02", "2", "20")]
+    assert [(r[1], r[6], r[7]) for r in standard.rows] == [("LOXO", "4", "40")]
 
     row = move_to_extra(asm, "KTD1-02_Tren1_0")
     assert row.qty == 20
@@ -61,7 +61,7 @@ def test_totals_multiply_by_sets_and_moved_rows_leave_main_table(tmp_path):
     asm.sets = 3
     main, standard, extra = bom_sections(asm)
     assert [r[1] for r in main.rows] == ["KTD1-01"]                       # không còn ở bảng chính
-    assert extra.merge_qty and [(r[1], r[8]) for r in extra.rows] == [("KTD1-02", "25"), ("OC M4x8", "7")]
+    assert extra.merge_qty and [(r[1], r[7]) for r in extra.rows] == [("KTD1-02", "25"), ("OC M4x8", "7")]
 
     save_positions(asm)
     again = load(p)
@@ -143,7 +143,7 @@ def test_long_sections_stay_on_one_page():
     import os
     dev = QtGui.QPdfWriter(os.devnull)
     dev.setResolution(254)
-    row = ["1", "KTD1-01", "A", "250", "165", "5", "Nhôm", "1", "10", "400 g"]
+    row = ["1", "KTD1-01", "250", "165", "5", "Nhôm", "1", "10", "400 g"]
     sections = [Section("LINH KIỆN GIA CÔNG", [row] * 40), Section("BẢNG PHỤ", [row] * 40, True)]
     page = page_options(dev, sections, ("BẢN VẼ", [], []))[0]
     assert page.table.height * page.table_scale <= page.size[1] - 2 * M - page.area.height()
