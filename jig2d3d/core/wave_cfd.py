@@ -28,8 +28,8 @@ RAMP = 10.0                 # mm – chiều dài dốc đầu sóng
 POOL = 5.0                  # mm – chiều sâu thiếc dưới jig
 START = -2.5                # mm – mức thiếc trước khi sóng tới (phải >= 4 ô lưới, mỏng hơn thì lớp thiếc chảy hết)
 CELL_SIZES = (0.5, 0.625, 0.8, 1.0)
-COST = 1e-5                 # giây máy cho 1 ô × 1 bước (đo 0.5–1.6e-5 trên máy chủ Linux, chạy song song thì chậm hơn)
-TARGET = 15 * 60            # giây – thời gian chờ mong muốn
+COST = 5e-6                 # giây máy cho 1 ô × 1 bước (đo 3.2–5.6e-6 trên i5-12600KF qua WSL, 6 nhân)
+TARGET = 60                 # giây – thời gian chờ mong muốn
 FOAM_DIR = "/usr/share/openfoam"
 
 
@@ -111,9 +111,9 @@ def _case(jig: WaveJig, win: Window, setup: Setup, cell: float) -> Case:
     pins = free & (Z > low[None]) & (Z < seat) & ~column[None]
     size = (gx * cell, gy * cell)
     speed = setup.speed * 1000 / 60
-    end = (size[0] + RAMP) / speed + 0.4
+    end = (size[0] - MARGIN + RAMP) / speed + 0.4            # đầu sóng xuất phát ngay mép cửa hàn, khỏi chờ sóng tới
     return Case(cell, dz, free.shape, free & ~pins, window, k_pool + n_seat - 1, size, -k_pool * dz,
-                (n_seat + k_up) * dz, end, 4e-4 * (min(cell, dz) / 0.625) ** 1.5, pins, under, (jj[at], ii[at]))
+                (n_seat + k_up) * dz, end, 6.4e-4 * (min(cell, dz) / 0.625) ** 1.5, pins, under, (jj[at], ii[at]))
 
 
 def plan(jig: WaveJig, win: Window, setup: Setup) -> Case:
@@ -202,9 +202,9 @@ snGradSchemes { default corrected; }""")
 "alpha.solder.*" { nAlphaCorr 2; nAlphaSubCycles 1; cAlpha 1; MULESCorr no; }
 "pcorr.*" { solver PCG; preconditioner DIC; tolerance 1e-5; relTol 0; }
 p_rgh { solver PCG; preconditioner DIC; tolerance 1e-6; relTol 0.02; }
-p_rghFinal { solver PCG; preconditioner DIC; tolerance 1e-6; relTol 0; }
+p_rghFinal { solver PCG; preconditioner DIC; tolerance 1e-5; relTol 0; }
 U { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-7; relTol 0; } }
-PIMPLE { momentumPredictor no; nOuterCorrectors 1; nCorrectors 3; nNonOrthogonalCorrectors 0; }""")
+PIMPLE { momentumPredictor no; nOuterCorrectors 1; nCorrectors 2; nNonOrthogonalCorrectors 0; }""")
     _put(folder, "system/decomposeParDict", "dictionary",
          f"numberOfSubdomains {setup.cores}; method simple; simpleCoeffs {{ n ({setup.cores} 1 1); delta 0.001; }}")
     _put(folder, "system/setFieldsDict", "dictionary", f"""defaultFieldValues (volScalarFieldValue alpha.solder 0);
@@ -229,7 +229,7 @@ boundaryField {{ "bottom|top" {{ type pressureInletOutletVelocity; value uniform
     speed = setup.speed * 1000 / 60
     # lỗ thoát khí: áp suất THẬT bằng 0 (prghPressure). Đặt p_rgh = 0 thì thiếc chạm lỗ sẽ bị hút lên giả tạo
     # mức thiếc theo vị trí và thời gian; -3000·Uz… là sức cản để thiếc không vọt quá mức sóng
-    wave = (f"{w:.5f}*({START}+{setup.level - START:.5g}*min(1,max(0,({speed:.6g}*time()-{lx:.6g}"
+    wave = (f"{w:.5f}*({START}+{setup.level - START:.5g}*min(1,max(0,({speed:.6g}*time()-{lx - MARGIN:.6g}"
             f"+1000*pos().x())/{RAMP:g})))-3000*U.z()-{RHO / 2:g}*sqr(max(0,U.z()))")
     _put(folder, "0/p_rgh", "volScalarField", f"""dimensions [1 -1 -2 0 0 0 0]; internalField uniform 0;
 boundaryField {{ bottom {{ type exprFixedValue; value uniform {w * START:.3f}; valueExpr "{wave}"; }}
@@ -247,7 +247,8 @@ top {{ type fixedValue; value uniform 0; }} "sides|jig|pcb|pin" {{ type fixedFlu
     solve = "interFoam"
     if setup.cores > 1:
         steps.append("decomposePar")
-        solve = f"mpirun --allow-run-as-root --oversubscribe -np {setup.cores} interFoam -parallel"
+        # ghim mỗi tiến trình vào 1 nhân thật: để trôi thì chậm hơn khoảng 1/4
+        solve = f"mpirun --allow-run-as-root --bind-to core --map-by core -np {setup.cores} interFoam -parallel"
     done = "reconstructPar -fields '(alpha.solder)'\n" if setup.cores > 1 else ":\n"
     script = f"""#!/bin/bash
 # tham số: thư mục nhận kết quả (Windows); tính trong thư mục tạm của Linux cho nhanh

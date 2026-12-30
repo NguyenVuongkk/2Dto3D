@@ -42,7 +42,9 @@ thật để biết bên nào đúng hơn, nên cửa đỏ / vàng hãy chạy 
 CFD coi PCB phẳng ép sát jig; chưa xét nhiệt, flux, thiếc đông đặc, bắc cầu và lúc jig rời sóng.
 
 CFD cần **OpenFOAM** (miễn phí): chạy `cai_openfoam.bat` 1 lần (cài WSL + Ubuntu 24.04, có thể phải khởi động lại máy). Cỡ lưới
-tự chọn để thời gian ước tính không quá 15 phút 1 cửa; ước tính có thể lệch tuỳ máy.
+(0.5 – 1 mm) tự chọn để thời gian ước tính không quá 1 phút 1 cửa; cửa lớn dùng lưới thô nhất mà vẫn lâu hơn. Đo trên
+i5-12600KF với jig thật: cửa 50 – 120 mm² dưới 1 phút, 350 mm² khoảng 1 phút, 900 mm² gần 3 phút. Lưới thô thường cho kết quả
+**lạc quan hơn** khoảng 10 – 20 điểm % so với lưới 0.625 mm: dùng để so các cửa với nhau, không lấy làm con số chính xác.
 
 ## Chỉ xuất những bản vẽ cần (khung `xuatbanve`)
 Giữ một bản vẽ tổng, không cần tách file: vẽ một **hình chữ nhật** trên layer `xuatbanve` (không phân biệt hoa/thường,
