@@ -35,8 +35,10 @@ ZH_HAN_SONG = {
         "面积",
     "Đánh giá":
         "评估",
-    "Chạm PCB":
-        "接触 PCB",
+    "Chạm sát thành":
+        "靠壁接触",
+    "Phần mặt PCB trong dải 3 mm sát thành cửa có thiếc chạm tới.":
+        "窗口壁内侧 3 mm 带状区域中锡接触到的 PCB 面比例。",
     "Chân":
         "引脚",
     "Đạt":
@@ -95,8 +97,8 @@ ZH_HAN_SONG = {
         "约剩 {m} 分钟。",
     "CFD không chạy xong: {e}":
         "CFD 未完成：{e}",
-    "{w}: CFD xong. Thiếc chạm {t}% mặt PCB, lấp đầy {f}% cửa hàn.":
-        "{w}：CFD 完成。锡接触 {t}% 的 PCB 面，填充 {f}% 的窗口。",
+    "{w}: CFD xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.":
+        "{w}：CFD 完成。锡接触靠壁 3 mm 带状 PCB 面的 {t}%，填充 {f}% 的窗口。",
     "Đang dừng CFD...":
         "正在停止 CFD...",
     "Đã dừng CFD.":

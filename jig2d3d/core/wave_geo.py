@@ -10,6 +10,7 @@ Chỉ là cân bằng tĩnh: chưa xét khí kẹt, dòng chảy, nhiệt, flux 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 
@@ -19,6 +20,7 @@ JIG_ANGLE = 135.0           # góc thấm ướt của thiếc trên vật liệ
 QUICK_ANGLE = 105.0         # riêng kiểm tra nhanh: 135 thì khắt khe hơn CFD nhiều; người dùng chọn 105, chờ ảnh hàn thật để chỉnh
 A2 = SIGMA / (RHO * G) * 1e6               # bình phương chiều dài mao dẫn, mm²
 MIN_WINDOW = 20.0           # mm² – lỗ nhỏ hơn không phải cửa hàn
+RIM = 3.0                   # mm – chỉ chấm dải sát thành cửa: ở đó đạt thì giữa cửa cũng đạt (người dùng yêu cầu)
 PCB_THICKNESS = 1.6
 PIN_LENGTH = 1.5            # mm – chân nhô khỏi mặt dưới PCB khi không có file PCB
 MAX_PIN_AREA = 40.0         # mm² – phần nhô dưới PCB lớn hơn là linh kiện dán, không phải chân
@@ -35,8 +37,13 @@ class Window:
     box: tuple                                # xmin, ymin, xmax, ymax
     reach: np.ndarray | None = None           # mặt thiếc dâng tới (mm từ đáy jig)
     status: str = BAD
-    touch: float = 0.0                        # phần diện tích thiếc chạm được PCB
+    touch: float = 0.0                        # phần dải sát thành (`rim`) thiếc chạm được PCB
     pins: list = field(default_factory=list)
+
+    @cached_property
+    def rim(self) -> np.ndarray:
+        """Phần cửa cách thành không quá RIM."""
+        return near_wall(self.mask, RIM / GRID)
 
 
 @dataclass
@@ -147,6 +154,26 @@ def grow(mask, n):
         g[:, :-1] |= m[:, 1:]
         m = g
     return m
+
+
+def near_wall(mask, r):
+    """Các ô của `mask` có ô ngoài `mask` trong bán kính r ô (khoảng cách thẳng, không theo ô vuông)."""
+    out = np.zeros(mask.shape, bool)
+    j, i = np.nonzero(mask)
+    if not len(j):
+        return out
+    n = int(r) + 1
+    s = np.s_[j.min():j.max() + 1, i.min():i.max() + 1]
+    m = np.pad(mask[s], n)
+    count = np.pad(np.cumsum(~m, axis=1), ((0, 0), (1, 0)))              # số ô ngoài cửa cộng dồn theo hàng
+    h, w = mask[s].shape
+    hit = np.zeros((h, w), bool)
+    for dy in range(-int(r), int(r) + 1):
+        k = int((r * r - dy * dy) ** 0.5)
+        rows = count[n + dy:n + dy + h]
+        hit |= rows[:, n + k + 1:n + k + 1 + w] > rows[:, n - k:n - k + w]
+    out[s] = hit & mask[s]
+    return out
 
 
 # ------------------------------------------------------------------ đọc jig
@@ -367,7 +394,8 @@ def check(jig: WaveJig, level: float) -> None:
         u = np.full(w.mask.shape, np.nan)
         u[s] = np.where(w.mask[s], solder_surface(w.mask[s], level), np.nan)
         w.reach = u
-        w.touch = float((u[w.mask] >= w.seat).mean())
+        rim = u[w.rim]
+        w.touch = float((rim >= w.seat).mean())
         for p in w.pins:
             z = float(np.nanmax(np.where(p.mask & w.mask, u, np.nan)))
             p.status = GOOD if z >= w.seat else WARN if z >= p.tip else BAD
@@ -375,7 +403,7 @@ def check(jig: WaveJig, level: float) -> None:
             seen = {p.status for p in w.pins}
             w.status = BAD if BAD in seen else WARN if WARN in seen else GOOD
         else:
-            w.status = GOOD if w.touch >= 0.8 else WARN if (u[w.mask] >= w.seat - PIN_LENGTH).mean() >= 0.5 else BAD
+            w.status = GOOD if w.touch >= 0.8 else WARN if (rim >= w.seat - PIN_LENGTH).mean() >= 0.5 else BAD
 
 
 def cell_status(w: Window) -> np.ndarray:

@@ -24,7 +24,7 @@ APP = "Jig 2D → 3D"
 COLORS = {1: "#e5484d", 2: "#f5b700", 3: "#2fa84f"}              # đỏ, vàng, xanh
 STATUS = {geo.GOOD: ("Đạt", COLORS[3]), geo.WARN: ("Cần xem", COLORS[2]), geo.BAD: ("Nguy cơ", COLORS[1])}
 JIG_COLOR, PICK_COLOR = "#b9a27a", "#3b82f6"
-HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chạm PCB", "Chân", "CFD")
+HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chạm sát thành", "Chân", "CFD")
 
 
 def cells_mesh(jig, state, z):
@@ -100,6 +100,7 @@ class WaveWindow(QtWidgets.QWidget):
 
         self.table = QtWidgets.QTableWidget(0, len(HEAD))
         self.table.setHorizontalHeaderLabels([tr(h) for h in HEAD])
+        self.table.horizontalHeaderItem(3).setToolTip(tr("Phần mặt PCB trong dải 3 mm sát thành cửa có thiếc chạm tới."))
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -374,7 +375,7 @@ class WaveWindow(QtWidgets.QWidget):
 
     def show_result(self, res):
         self.results[self.run_window] = res
-        self.lbl_info.setText(tr("{w}: CFD xong. Thiếc chạm {t}% mặt PCB, lấp đầy {f}% cửa hàn.", w=self.run_window,
+        self.lbl_info.setText(tr("{w}: CFD xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.", w=self.run_window,
                                  t=round(res.touch[-1] * 100), f=round(res.fill[-1] * 100)))
         self.fill_table()
         i = self.cb_show.findData("cfd")

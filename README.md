@@ -36,6 +36,9 @@ Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ đ
 | Vàng | Thiếc chỉ tới tầm đầu chân linh kiện (chân phải kéo thiếc lên) |
 | Đỏ | Thiếc không tới |
 
+Đánh giá và số % (cả kiểm tra nhanh lẫn CFD) chỉ tính **dải 3 mm sát thành cửa**: chỗ đó khó lên thiếc nhất, đạt thì giữa cửa cũng
+đạt. Hình 3D vẫn tô màu cả cửa.
+
 Kiểm tra nhanh tính mặt thiếc cân bằng: vách jig không thấm thiếc nên cửa càng hẹp thiếc càng bị ghìm xuống; chưa xét khí kẹt.
 Mức vách đẩy thiếc (góc thấm ướt 105°) được chọn cho gần với CFD, chưa theo jig hàn thật: nếu vách đẩy mạnh hơn thì cửa báo xanh
 vẫn có thể thiếu thiếc. Cửa đỏ / vàng hãy chạy CFD hoặc hàn thử.

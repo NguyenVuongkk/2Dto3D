@@ -93,6 +93,21 @@ def test_cfd_grid_x_axis_follows_travel(jig, direction, dx, dy):
     assert c.window.sum() == pytest.approx(w.area, rel=0.1)
 
 
+def test_score_counts_only_rim(jig):
+    """Đánh giá chỉ tính dải 3 mm sát thành, giữa cửa không kéo số % lên."""
+    big = max(jig.windows, key=lambda w: w.area)
+    assert big.rim.sum() * geo.GRID ** 2 == pytest.approx(30 * 40 - 24 * 34, rel=0.03)
+    assert not (big.rim & ~big.mask).any()
+    hole = np.ones((41, 41), bool)
+    hole[20, 20] = False
+    j, i = np.indices(hole.shape) - 20
+    d = np.hypot(j, i)
+    inner = np.s_[8:-8, 8:-8]                              # xa mép ngoài: chỉ còn khoảng cách tới ô thủng ở giữa
+    assert ((d <= 5) & hole)[inner].tolist() == geo.near_wall(hole, 5)[inner].tolist()
+    geo.check(jig, 3.5)
+    assert big.touch < (big.reach[big.mask] >= big.seat).mean()
+
+
 def test_wsl_path():
     assert cfd.linux_path(r"C:\Users\A B\x\chay.sh") == "/mnt/c/Users/A B/x/chay.sh"
     assert cfd.linux_path("/tmp/x") == "/tmp/x"

@@ -59,6 +59,7 @@ class Case:
     pins: np.ndarray                # ô bị chân linh kiện chiếm
     under_jig: np.ndarray           # ô nằm dưới mặt PCB (chưa trừ jig)
     index: tuple                    # chỉ số đổi từ lưới CFD sang lưới của WaveJig
+    rim: np.ndarray                 # (ny, nx) phần cửa hàn sát thành (`Window.rim`)
 
     @property
     def cells(self) -> int:
@@ -113,7 +114,8 @@ def _case(jig: WaveJig, win: Window, setup: Setup, cell: float) -> Case:
     speed = setup.speed * 1000 / 60
     end = (size[0] - MARGIN + RAMP) / speed + 0.4            # đầu sóng xuất phát ngay mép cửa hàn, khỏi chờ sóng tới
     return Case(cell, dz, free.shape, free & ~pins, window, k_pool + n_seat - 1, size, -k_pool * dz,
-                (n_seat + k_up) * dz, end, 6.4e-4 * (min(cell, dz) / 0.625) ** 1.5, pins, under, (jj[at], ii[at]))
+                (n_seat + k_up) * dz, end, 6.4e-4 * (min(cell, dz) / 0.625) ** 1.5, pins, under, (jj[at], ii[at]),
+                rot(win.rim)[at] & window)
 
 
 def plan(jig: WaveJig, win: Window, setup: Setup) -> Case:
@@ -357,7 +359,7 @@ class Run:
 @dataclass
 class Result:
     times: list
-    touch: list                     # phần PCB trong cửa hàn chạm thiếc theo thời gian
+    touch: list                     # phần dải PCB sát thành cửa chạm thiếc theo thời gian
     fill: list                      # phần thể tích cửa hàn có thiếc
     state: np.ndarray               # (ny, nx): 1 chưa bao giờ chạm, 2 chạm rồi tuột, 3 chạm ở cuối
     case: Case
@@ -396,6 +398,7 @@ def read_result(case: Case, folder: str) -> Result:
     if not times:
         raise RuntimeError("CFD không có kết quả.")
     at_pcb = case.window & case.fluid[case.seat_k]
+    rim = at_pcb & case.rim
     k0 = round(-case.z0 / case.dz)
     inside = case.fluid.copy()
     inside[:k0] = False
@@ -408,7 +411,7 @@ def read_result(case: Case, folder: str) -> Result:
         full[case.fluid] = _read_alpha(os.path.join(folder, t, "alpha.solder"), case.cells)
         now = at_pcb & (full[case.seat_k] > 0.5)
         ever |= now
-        touch.append(float(now.sum() / max(at_pcb.sum(), 1)))
+        touch.append(float((now & rim).sum() / max(rim.sum(), 1)))
         fill.append(float(np.clip(full[inside], 0, 1).mean()))
     state = np.where(now, 3, np.where(ever, 2, 1)).astype(np.int8)
     return Result([float(t) for t in times], touch, fill, state, case)
