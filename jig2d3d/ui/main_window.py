@@ -2056,8 +2056,8 @@ class MainWindow(QtWidgets.QMainWindow):
         box.setIcon(QtWidgets.QMessageBox.Question)
         box.setText(tr("Bản vẽ có đường dao vát V. Chọn kiểu file STEP:"))
         box.setInformativeText(tr(
-            "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; mặt cong được chia thành nhiều mặt phẳng nhỏ, "
-            "file lớn hơn.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V."))
+            "• Đầy đủ vát V: có đủ mọi chi tiết, kể cả vát V; lỗ, góc bo, vát theo cung là mặt cong thật, "
+            "vài chỗ giao phức tạp có thể còn mặt phẳng nhỏ.\n• Chính xác: cung tròn thật, đo được bán kính; KHÔNG có phần vát V."))
         b_full = box.addButton(tr("Đầy đủ vát V"), QtWidgets.QMessageBox.AcceptRole)
         b_exact = box.addButton(tr("Chính xác (không vát V)"), QtWidgets.QMessageBox.AcceptRole)
         box.addButton(tr("Huỷ"), QtWidgets.QMessageBox.RejectRole)

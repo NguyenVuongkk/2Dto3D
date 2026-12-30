@@ -1253,7 +1253,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
     Trả về thể tích (mm³). shapes: {id(model): khối đã dựng} từ lượt xuất từng linh kiện (batch.export_asm_part).
     notes: nhận thêm (tên, ghi chú) của các khối dựng ở đây."""
     from .step import _fn, build_step_shape, save_step, shape_volume
-    from .step_mesh import mesh_shape, save_step_assembly
+    from .step_mesh import round_shape, save_step_assembly
     from .step_surfaces import arc_centers
     asm = asm.only_shown()
 
@@ -1300,7 +1300,7 @@ def save_assembly_step(asm: Assembly, path: str, name: str = "LAPGHEP", shapes: 
         shape = p.shape
         if shape is None:
             if id(p.model) not in cache:
-                cache[id(p.model)] = (mesh_shape(*meshes[id(p.model)]) if id(p.model) in meshes
+                cache[id(p.model)] = (round_shape(*meshes[id(p.model)], centers[id(p.model)]) if id(p.model) in meshes
                                       else build(p))
             shape = cache[id(p.model)]
         if id(shape) not in part_vol:

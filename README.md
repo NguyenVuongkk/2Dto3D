@@ -618,6 +618,7 @@ Quy tắc nét kín cùng layer:
 4. **Lưu STEP**: khối đặc mở được bằng SolidWorks, Inventor, NX, Creo, Fusion... Chữ / nét laser khắc chìm 0.1 mm vào khối.
    - Bản vẽ không có dao vát V: STEP chính xác, cung tròn thật.
    - Có dao vát V thì chọn 1 trong 2:
-     - **Đầy đủ vát V**: có đủ mọi chi tiết; mặt cong chia thành nhiều mặt phẳng nhỏ, file lớn hơn.
+     - **Đầy đủ vát V**: có đủ mọi chi tiết; lỗ, góc bo, vát theo cung là mặt cong thật (vài chỗ giao phức tạp có thể còn mặt phẳng nhỏ).
      - **Chính xác**: cung tròn thật nhưng không có vát V.
+   - Elip và spline được ghi thành chuỗi cung tròn nối trơn, lệch nét gốc không quá 0.003 mm.
 5. **Xuất hàng loạt** (nút riêng): xem mục dưới.

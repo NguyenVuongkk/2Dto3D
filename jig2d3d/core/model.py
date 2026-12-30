@@ -22,6 +22,7 @@ from .bigfont import find_bigfont, find_unifont
 from .cad_text import cjk_text_paths, has_cjk
 from . import ignored, light_read
 from .naming_config import is_frame_block
+from .curve_arcs import curve_segs, segs_points
 from .rules import CLOSED_KINDS, CUT_KINDS, LayerRule, fmt, is_cnc_engrave_layer, is_gerber_layer, parse_layer
 
 FLATTEN = 0.01      # sai số chia cung tròn (mm)
@@ -161,6 +162,11 @@ def _entity_shapes(e, layer_override: str | None = None):
     for pts in paths:
         if len(pts) < 2:
             continue
+        arcs = None
+        if single and t in ("ELLIPSE", "SPLINE") and parse_layer(layer).kind not in ("IGNORE", "LASER"):
+            arcs = curve_segs(e)            # chuỗi cung tròn: STEP ra mặt cong thật thay vì hàng trăm mặt phẳng nhỏ
+            if arcs:
+                pts = segs_points(arcs, FLATTEN)
         closed = bool(np.linalg.norm(pts[0] - pts[-1]) < 1e-6)
         if t == "CIRCLE" or (t in ("LWPOLYLINE", "POLYLINE")
                              and (getattr(e, "closed", False) or getattr(e, "is_closed", False))):
@@ -169,7 +175,7 @@ def _entity_shapes(e, layer_override: str | None = None):
             closed = True
         if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
             pts = np.vstack([pts, pts[:1]])
-        segs = _native_segs(e, closed) if single else None
+        segs = arcs or (_native_segs(e, closed) if single else None)
         yield Shape(layer, pts, closed, t, handle, segs)
 
 

@@ -16,7 +16,7 @@ from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from .step_surfaces import Body, build_body, closed
+from .step_surfaces import Body, build_body, closed, open_facets
 
 
 log = logging.getLogger("jig2d3d")
@@ -349,6 +349,32 @@ def mesh_shape(verts: np.ndarray, tris: np.ndarray):
         return r.OneShape()
 
 
+def round_shape(verts: np.ndarray, tris: np.ndarray, centers):
+    """Như `mesh_shape` nhưng thành lỗ, góc bo, vát theo cung là mặt trụ / côn thật; khối không hợp lệ hoặc lệch thể tích
+    so với lưới thì trả về khối toàn mặt phẳng."""
+    import os
+    import tempfile
+
+    from OCP.STEPControl import STEPControl_Reader
+
+    from .solid import mesh_volume
+    from .step import _valid, shape_volume
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "part.step")
+            if save_step_assembly(path, [(verts, tris, "JIG", None, centers)], [(0, (0.0, 0.0, 0.0))], "JIG"):
+                r = STEPControl_Reader()
+                r.ReadFile(path)
+                r.TransferRoots()
+                shape, vol = r.OneShape(), mesh_volume(verts, tris)
+                # lưới chia cung thành dây cung nên thể tích vốn lệch chút ít
+                if _valid(shape) and abs(shape_volume(shape) - vol) < 0.02 * vol:
+                    return shape
+    except Exception:
+        log.warning("Không dựng được mặt cong cho khối lưới, dùng mặt phẳng.", exc_info=True)
+    return mesh_shape(verts, tris)
+
+
 def _text(s: str) -> str:
     """Chuỗi trong file STEP: ký tự ngoài ASCII (tiếng Việt, tiếng Trung) mã hoá \\X2\\....\\X0\\."""
     out, wide = [], []
@@ -533,15 +559,25 @@ class _StepFile:
             fh.write("\n".join(head + self.lines + ["ENDSEC;", "END-ISO-10303-21;", ""]))
 
 
+RETRY = 6             # số lần thử trả bớt mặt cong về mặt phẳng khi khối ghép không kín
+
+
 def _solid_body(verts, faces, centers) -> Body:
-    """`Body` của 1 khối rời: nhận mặt cong theo tâm cung; ghép không kín thì giữ toàn mặt phẳng."""
+    """`Body` của 1 khối rời: nhận mặt cong theo tâm cung. Ghép không kín thì chỉ các mặt cong sát chỗ hở bị trả về mặt
+    phẳng, các chỗ khác vẫn là mặt cong; hết cách mới để cả khối toàn mặt phẳng."""
     normals = [_loop_normal(verts, f[0]) for f in faces]
     faces = [f for f, n in zip(faces, normals) if n is not None]
     normals = [n for n in normals if n is not None]
     if centers is not None and len(centers):
-        body = build_body(verts, faces, normals, centers)
-        if closed(body):
-            return body
+        skip: set = set()
+        for _ in range(RETRY):
+            body = build_body(verts, faces, normals, centers, skip)
+            if closed(body):
+                return body
+            more = open_facets(body) - skip
+            if not more:
+                break
+            skip |= more
         log.warning("Ghép mặt cong không kín, ghi khối này bằng mặt phẳng.")
     return build_body(verts, faces, normals, np.zeros((0, 2)))
 

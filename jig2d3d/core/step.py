@@ -281,7 +281,7 @@ def build_step_shape(model: JigModel, log=None):
         at = f"X {worst.center[0]:.1f}, Y {worst.center[1]:.1f} mm tính từ góc phôi"
         solid = _from_mesh(model)
         if solid is not None:
-            log(f"Khối chính xác bị sai ở quanh {at}: đã thay bằng khối dựng từ hình 3D (mặt cong chia nhỏ)")
+            log(f"Khối chính xác bị sai ở quanh {at}: đã thay bằng khối dựng từ hình 3D")
             return solid
         log(f"File STEP khác hình 3D ở quanh {at}")
     shape = _engrave(o, model, shape, T)          # sau cùng để không làm lệch việc tìm cạnh vát
@@ -542,10 +542,11 @@ def _sound(before: float, shape, most: float) -> bool:
 def _from_mesh(model: JigModel):
     """Khối B-rep dựng từ khối lưới của solid.py (có cả dao V, chữ khắc): dùng khi OpenCascade dựng khối chính xác bị sai."""
     from .solid import build_solid
-    from .step_mesh import mesh_shape
+    from .step_mesh import round_shape
+    from .step_surfaces import arc_centers
     try:
         v, t, _ = build_solid(model, coarse=0.05)
-        solid = mesh_shape(v, t)
+        solid = round_shape(v, t, arc_centers(model))
         return solid if _valid(solid) else None
     except Exception:
         logging.getLogger("jig2d3d").warning("Không dựng được khối thay thế từ lưới.", exc_info=True)

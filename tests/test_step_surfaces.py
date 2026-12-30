@@ -217,3 +217,113 @@ def test_stitch_t_junction_and_drop_dust():
     assert _closed(fixed)
     dust = [[[5, 6, 7]], [[5, 7, 6]]]
     assert _drop_dust(verts, fixed + dust) == fixed
+
+
+def _single(tmp_path, fill, mode):
+    """Xuất STEP 1 linh kiện: 'mesh' (đầy đủ vát V) hoặc 'exact'."""
+    from jig2d3d.core.batch import export_part_step
+
+    doc = ezdxf.new()
+    fill(doc.modelspace())
+    path, out = tmp_path / "p.dxf", tmp_path / f"{mode}.step"
+    doc.saveas(path)
+    export_part_step(JigModel(str(path)), str(out), "P", mode)
+    return _faces(out)
+
+
+@pytest.mark.parametrize("mode", ["mesh", "exact"])
+@pytest.mark.parametrize("kind", ["ELLIPSE", "SPLINE"])
+def test_ellipse_and_spline_are_curved(tmp_path, mode, kind):
+    """Hốc elip / spline kín tuần hoàn (từng bị báo nhầm nét hở): thành hốc là các mặt trụ nối nhau, không phải hàng chục mặt phẳng dọc."""
+    def fill(m):
+        m.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+        if kind == "ELLIPSE":
+            m.add_ellipse((30, 20), (15, 0), 0.6, dxfattribs={"layer": "F2"})
+        else:
+            ring = [(30 + r * math.cos(a), 20 + r * math.sin(a), 0)
+                    for a, r in ((2 * math.pi * i / 8, (12, 9)[i % 2]) for i in range(8))]
+            m.add_spline(dxfattribs={"layer": "F2"}).set_closed(ring)
+
+    vol, ok, kinds = _single(tmp_path, fill, mode)
+    # chỗ spline đổi chiều cong gần như thẳng nên có thể có 1 mặt phẳng ngắn
+    assert ok and 4 + 3 <= kinds["Plane"] <= 4 + 3 + 4 and 8 <= kinds["Cylinder"] <= 100
+    if kind == "ELLIPSE":
+        assert vol == pytest.approx(60 * 40 * 5 - math.pi * 15 * 9 * 2, abs=0.5)
+
+
+def test_curve_segs_stay_on_curve():
+    """Chuỗi cung thay elip lệch không quá TOL, nối liền và khép kín."""
+    from jig2d3d.core.curve_arcs import TOL, curve_segs, segs_points
+
+    e = ezdxf.new().modelspace().add_ellipse((5, 5), (20, 0), 0.3)
+    segs = curve_segs(e)
+    assert all(math.dist(a[-1], b[1]) < 1e-9 for a, b in zip(segs, segs[1:] + segs[:1]))
+    for x, y in segs_points(segs, 0.001):
+        t = math.atan2((y - 5) / 6, (x - 5) / 20)
+        near = min(math.dist((x, y), (5 + 20 * math.cos(t + d / 1e4), 5 + 6 * math.sin(t + d / 1e4)))
+                   for d in range(-30, 31))
+        assert near < TOL + 0.002
+
+
+def test_closed_spline_with_corner_is_clean(tmp_path):
+    """Spline kín gãy góc ở chỗ khép (vẽ qua các điểm): không báo nhầm nét hở / tự cắt."""
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (60, 0), (60, 40), (0, 40)], close=True, dxfattribs={"layer": "PHOI 5"})
+    ring = [(30 + r * math.cos(a), 20 + r * math.sin(a), 0)
+            for a, r in ((2 * math.pi * i / 8, (12, 9)[i % 2]) for i in range(8))]
+    m.add_spline(ring + ring[:1], dxfattribs={"layer": "F2"})
+    doc.saveas(tmp_path / "a.dxf")
+    model = JigModel(str(tmp_path / "a.dxf"))
+    assert len(model.polys["F2"]) == 1 and not model.errors
+
+
+def test_open_spot_keeps_other_curves(monkeypatch):
+    """Vỏ hở ở 1 chỗ thì chỉ mặt cong ở đó về mặt phẳng, không bỏ mặt cong của cả khối."""
+    import numpy as np
+    from jig2d3d.core import step_mesh
+    from jig2d3d.core.step_surfaces import build_body, closed
+
+    from manifold3d import Manifold
+    solid = Manifold.cube((40, 20, 5))
+    for x in (10, 30):
+        solid -= Manifold.cylinder(7, 4, 4, 48).translate((x, 10, -1))
+    mesh = solid.to_mesh()
+    verts, tris = np.asarray(mesh.vert_properties, float)[:, :3], np.asarray(mesh.tri_verts)
+    calls = []
+
+    def broken(v, faces, normals, centers, skip=frozenset()):
+        body = build_body(v, faces, normals, centers, skip)
+        calls.append(len(skip))
+        if len(calls) == 1:                      # làm hở 1 mặt của lỗ bên trái
+            next(f for f in body.faces if f.kind == "round" and f.surf[0] < 20).loops[0].pop()
+        return body
+
+    monkeypatch.setattr(step_mesh, "build_body", broken)
+    body = step_mesh._solid_body(verts, step_mesh._clean_faces(verts, tris), np.array([(10.0, 10.0), (30.0, 10.0)]))
+    left = [f for f in body.faces if f.kind == "round"]
+    assert closed(body) and calls[1] > 0 and left and all(f.surf[0] > 20 for f in left)
+
+
+def test_fin_faces_cancel():
+    """2 mặt phẳng trùng khít quay lưng vào nhau (vây dày 0 do quét dao V) bị bỏ cả cặp."""
+    from jig2d3d.core.step_surfaces import _drop_fins, Face
+
+    a = Face("plane", [[(0, True), (1, True), (2, True)]])
+    b = Face("plane", [[(2, False), (1, False), (0, False)]])
+    c = Face("plane", [[(0, True), (3, True), (4, True)]])
+    assert _drop_fins([a, c, b]) == [c]
+
+
+def test_replacement_solid_keeps_curves(tmp_path):
+    """Khối thay thế khi OpenCascade dựng sai cũng phải có mặt trụ thật."""
+    from jig2d3d.core.step import _from_mesh, save_step
+
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    _rounded(m, "PHOI 5", 40, 30, 5)
+    m.add_circle((20, 15), 4, dxfattribs={"layer": "THR"})
+    doc.saveas(tmp_path / "a.dxf")
+    save_step(str(tmp_path / "a.step"), _from_mesh(JigModel(str(tmp_path / "a.dxf"))))
+    _, ok, kinds = _faces(tmp_path / "a.step")
+    assert ok and kinds == {"Plane": 6, "Cylinder": 6}

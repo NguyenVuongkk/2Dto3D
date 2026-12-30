@@ -41,6 +41,7 @@ class Face:
     origin: int = -1                      # mặt phẳng: 1 đỉnh trên mặt
     surf: tuple | None = None             # mặt tròn xoay: (cx, cy, r0, k, z_min, z_max) với r(z) = r0 + k·z
     outward: bool = True                  # mặt tròn xoay: pháp tuyến khối hướng ra xa trục
+    facets: list = field(default_factory=list)      # mặt tròn xoay: các mảnh phẳng của lưới làm nên nó
 
 
 @dataclass
@@ -568,8 +569,9 @@ def _shape_comp(c, verts, faces) -> bool:
     return False
 
 
-def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
-    """Khối B-rep từ các mảnh phẳng (vòng đỉnh) + tâm cung của bản vẽ. centers rỗng -> toàn mặt phẳng."""
+def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> Body:
+    """Khối B-rep từ các mảnh phẳng (vòng đỉnh) + tâm cung của bản vẽ. centers rỗng -> toàn mặt phẳng.
+    skip: các mảnh phải để nguyên mặt phẳng."""
     owner = {"edge": {}, "flat": set()}
     for i, f in enumerate(faces):
         if abs(normals[i][2]) > 0.999:
@@ -578,6 +580,7 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
             for a, b in zip(loop, loop[1:] + loop[:1]):
                 owner["edge"][(a, b)] = i
     facet, surfs = _group_facets(verts, faces, normals, centers, owner["edge"])
+    facet = {i: s for i, s in facet.items() if i not in skip}
     owner["loops"] = faces
     verts = _snap_cuts(verts, faces, normals, centers, facet, surfs)
     comps = _components(verts, faces, facet, surfs, centers, owner) if facet else []
@@ -675,9 +678,9 @@ def build_body(verts: np.ndarray, faces, normals, centers) -> Body:
                         lp = [use(tip, one[t]), (one[2 + half], False), use(one[s], tip)]
                 loops_out.append(lp if c.outward else rev(lp))
         if c.patch:
-            body.faces.append(Face("round", loops_out, surf=surf, outward=c.outward))
+            body.faces.append(Face("round", loops_out, surf=surf, outward=c.outward, facets=c.facets))
         else:
-            body.faces.extend(Face("round", [lp], surf=surf, outward=c.outward) for lp in loops_out)
+            body.faces.extend(Face("round", [lp], surf=surf, outward=c.outward, facets=c.facets) for lp in loops_out)
 
     for i, f in enumerate(faces):
         if i in done:
@@ -761,7 +764,23 @@ def _join_points(body: Body):
         if loops:
             f.loops = loops
             faces.append(f)
-    body.faces = faces
+    body.faces = _drop_fins(faces)
+
+
+def _drop_fins(faces):
+    """Bỏ từng cặp mặt phẳng trùng khít quay lưng vào nhau: vây dày 0 còn lại khi gộp đỉnh (lưới sót vây dày vài
+    phần trăm nghìn mm ở chỗ khối quét dao V nối cung với cung). Để lại thì 1 cạnh có 4 mặt, cả khối bị coi là hở."""
+    waiting: dict = defaultdict(list)
+    gone = set()
+    for i, f in enumerate(faces):
+        if f.kind != "plane" or len(f.loops) != 1:
+            continue
+        other = waiting.get(frozenset((e, not fwd) for e, fwd in f.loops[0]))
+        if other:
+            gone.update((i, other.pop()))
+        else:
+            waiting[frozenset(f.loops[0])].append(i)
+    return [f for i, f in enumerate(faces) if i not in gone] if gone else faces
 
 
 def _merge_arcs(body: Body):
@@ -826,6 +845,28 @@ def _merge_arcs(body: Body):
                     first = a if fwd else b
                     out.append((m, body.edges[m][0] == first))
             f.loops[k] = out
+
+
+def open_facets(body: Body) -> set:
+    """Các mảnh lưới của những mặt cong nằm sát chỗ vỏ bị hở."""
+    count = defaultdict(int)
+    bad = set()                                       # đỉnh ở chỗ hở
+    for f in body.faces:
+        for lp in f.loops:
+            prev = None
+            for e, fwd in [*lp, lp[0]]:
+                a, b, _ = body.edges[e]
+                s, t = (a, b) if fwd else (b, a)
+                if prev is not None and prev != s:
+                    bad.update((prev, s))
+                prev = t
+            for h in lp:
+                count[h] += 1
+    for (e, fwd), n in count.items():
+        if n != 1 or count.get((e, not fwd)) != 1:
+            bad.update(body.edges[e][:2])
+    return {i for f in body.faces if f.kind == "round"
+            and any(v in bad for lp in f.loops for e, _ in lp for v in body.edges[e][:2]) for i in f.facets}
 
 
 def closed(body: Body) -> bool:
