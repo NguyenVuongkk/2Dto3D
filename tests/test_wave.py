@@ -44,11 +44,11 @@ def test_narrow_slot_matches_capillary_formula():
     w = 6.0
     u = geo.solder_surface(np.ones((400, int(w / geo.GRID)), bool), 10.0)
     drop = 10.0 - u[180:220].mean()
-    assert drop == pytest.approx(2 * geo.A2 * abs(np.cos(np.radians(geo.JIG_ANGLE))) / w, rel=0.02)
+    assert drop == pytest.approx(2 * geo.A2 * abs(np.cos(np.radians(geo.QUICK_ANGLE))) / w, rel=0.02)
 
 
 def test_wide_window_wets_narrow_does_not(jig):
-    geo.check(jig, 4.1)
+    geo.check(jig, 3.5)
     big, small = sorted(jig.windows, key=lambda w: -w.area)
     assert big.touch > 0.6 and small.touch == 0
     assert set(np.unique(geo.cell_status(big))) <= {0, 1, 2, 3}

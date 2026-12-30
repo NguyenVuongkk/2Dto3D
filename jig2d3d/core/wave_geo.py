@@ -15,7 +15,8 @@ import numpy as np
 
 GRID = 0.25                 # mm – ô bản đồ độ cao
 SIGMA, RHO, G = 0.5, 7400.0, 9.81          # thiếc lỏng: sức căng bề mặt N/m, khối lượng riêng kg/m³
-JIG_ANGLE = 135.0           # góc thấm ướt của thiếc trên vật liệu jig (độ)
+JIG_ANGLE = 135.0           # góc thấm ướt của thiếc trên vật liệu jig (độ), dùng cho CFD
+QUICK_ANGLE = 105.0         # riêng kiểm tra nhanh: 135 thì khắt khe hơn CFD nhiều; người dùng chọn 105, chờ ảnh hàn thật để chỉnh
 A2 = SIGMA / (RHO * G) * 1e6               # bình phương chiều dài mao dẫn, mm²
 MIN_WINDOW = 20.0           # mm² – lỗ nhỏ hơn không phải cửa hàn
 PCB_THICKNESS = 1.6
@@ -329,7 +330,7 @@ def _assign_pins(jig, drop):
 
 
 # ------------------------------------------------------------------ tính mặt thiếc
-def solder_surface(mask, level, angle=JIG_ANGLE, step=GRID):
+def solder_surface(mask, level, angle=QUICK_ANGLE, step=GRID):
     """Mặt thiếc cân bằng (mm) trong vùng `mask`, xa vách bằng `level`."""
     r = A2 / step ** 2
     pull = r * step * np.cos(np.radians(angle))        # < 0: vách không thấm, ghìm thiếc xuống
