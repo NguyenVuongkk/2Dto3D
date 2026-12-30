@@ -3,8 +3,8 @@
 ZH_HAN_SONG = {
     "Hàn sóng":
         "波峰焊",
-    "Mô phỏng khả năng lên thiếc của jig hàn sóng: kiểm tra nhanh cả jig, chạy CFD từng cửa hàn":
-        "模拟波峰焊治具的上锡能力：快速检查整个治具，并对单个焊接窗口运行 CFD",
+    "Mô phỏng khả năng lên thiếc của jig hàn sóng: đánh giá ngay cả jig, mô phỏng dòng thiếc từng cửa hàn":
+        "模拟波峰焊治具的上锡能力：快速检查整个治具，并模拟单个焊接窗口的锡流",
     "Mô phỏng hàn sóng":
         "波峰焊模拟",
     "1. Chọn STEP jig...":
@@ -19,10 +19,10 @@ ZH_HAN_SONG = {
         "从治具底面算起的锡面高度。默认 = PCB 底面 + 1.6 mm 板厚的 2/3。",
     " m/phút":
         " m/min",
-    "Chỉ dùng cho CFD. Thường dùng 0.8 – 1.5 m/phút.":
-        "仅用于 CFD。常用 0.8 – 1.5 m/min。",
-    "Hướng jig chạy qua sóng theo trục của file STEP. Chỉ dùng cho CFD.":
-        "治具过波峰的方向（按 STEP 文件坐标轴）。仅用于 CFD。",
+    "Chỉ dùng cho mô phỏng dòng thiếc. Thường dùng 0.8 – 1.5 m/phút.":
+        "仅用于锡流模拟。常用 0.8 – 1.5 m/min。",
+    "Hướng jig chạy qua sóng theo trục của file STEP. Chỉ dùng cho mô phỏng dòng thiếc.":
+        "治具过波峰的方向（按 STEP 文件坐标轴）。仅用于锡流模拟。",
     "Độ ngập (từ đáy jig)":
         "浸锡高度（从治具底面）",
     "Tốc độ băng tải":
@@ -37,6 +37,8 @@ ZH_HAN_SONG = {
         "评估",
     "Chắc lên thiếc":
         "确定上锡率",
+    "Mô phỏng":
+        "模拟",
     "Chân":
         "引脚",
     "Đạt":
@@ -49,16 +51,16 @@ ZH_HAN_SONG = {
         "焊接窗口内 PCB 有排气孔",
     "Lỗ chân linh kiện cho khí thoát lên. Bỏ tích = PCB kín, khí bị nhốt trong cửa (trường hợp xấu nhất).":
         "元件引脚孔可排气。取消勾选 = PCB 密封，气体困在窗口内（最坏情况）。",
-    "Chạy CFD cửa đang chọn":
-        "对所选窗口运行 CFD",
+    "Mô phỏng dòng thiếc cửa đang chọn":
+        "模拟所选窗口的锡流",
     "Dừng":
         "停止",
     "Kết quả để tham khảo, chưa đối chiếu với jig hàn thật. Không dùng thay cho hàn thử.":
         "结果仅供参考，尚未与实际焊接对照，不能代替试焊。",
-    "Hiện kết quả kiểm tra nhanh":
+    "Hiện kết quả đánh giá ngay":
         "显示快速检查结果",
-    "Hiện kết quả CFD (cửa đã chạy)":
-        "显示 CFD 结果（已运行的窗口）",
+    "Hiện kết quả mô phỏng dòng thiếc (cửa đã chạy)":
+        "显示锡流模拟结果（已运行的窗口）",
     "Chọn STEP jig":
         "选择治具 STEP",
     "Chọn STEP PCB":
@@ -81,22 +83,22 @@ ZH_HAN_SONG = {
         "尚未安装 OpenFOAM。请关闭软件，运行软件目录中的 cai_openfoam.bat 后重新打开。",
     "Chưa cài OpenFOAM (không tìm thấy lệnh interFoam).":
         "尚未安装 OpenFOAM（找不到 interFoam 命令）。",
-    "Đang tạo lưới CFD...":
-        "正在生成 CFD 网格...",
+    "Đang tạo lưới mô phỏng...":
+        "正在生成模拟网格...",
     "{w}: lưới {c} mm, {n} ô, ước tính {m} phút.":
         "{w}：网格 {c} mm，{n} 个单元，预计 {m} 分钟。",
     "Còn khoảng {m} phút.":
         "约剩 {m} 分钟。",
-    "CFD không chạy xong: {e}":
-        "CFD 未完成：{e}",
-    "{w}: CFD xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.":
-        "{w}：CFD 完成。锡接触靠壁 3 mm 带状 PCB 面的 {t}%，填充 {f}% 的窗口。",
-    "Đang dừng CFD...":
-        "正在停止 CFD...",
-    "Đã dừng CFD.":
-        "CFD 已停止。",
-    "CFD đang chạy. Dừng và đóng cửa sổ?":
-        "CFD 正在运行。停止并关闭窗口？",
+    "Mô phỏng không chạy xong: {e}":
+        "模拟未完成：{e}",
+    "{w}: mô phỏng xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.":
+        "{w}：模拟完成。锡接触靠壁 3 mm 带状 PCB 面的 {t}%，填充 {f}% 的窗口。",
+    "Đang dừng mô phỏng...":
+        "正在停止模拟...",
+    "Đã dừng mô phỏng.":
+        "模拟已停止。",
+    "Mô phỏng đang chạy. Dừng và đóng cửa sổ?":
+        "模拟正在运行。停止并关闭窗口？",
     "Không tìm thấy tấm đáy jig nằm ngang trong file STEP.":
         "STEP 文件中找不到水平的治具底板。",
     "Không tìm thấy cửa hàn nào trên tấm đáy jig.":
@@ -105,12 +107,12 @@ ZH_HAN_SONG = {
         "PCB STEP 文件中找不到水平的电路板。",
     "Độ ngập hoặc tốc độ không hợp lệ.":
         "浸锡高度或速度无效。",
-    "CFD dừng giữa chừng.":
-        "CFD 中途停止。",
-    "CFD không có kết quả.":
-        "CFD 没有结果。",
-    "Kết quả CFD không khớp lưới.":
-        "CFD 结果与网格不匹配。",
+    "Mô phỏng dừng giữa chừng.":
+        "模拟中途停止。",
+    "Mô phỏng không có kết quả.":
+        "模拟没有结果。",
+    "Kết quả mô phỏng không khớp lưới.":
+        "模拟结果与网格不匹配。",
     "Phần dải 3 mm sát thành cửa mà thiếc vẫn tới được cả khi sóng thấp hơn 0.5 mm và vách jig đẩy thiếc mạnh hơn.":
         "窗口靠壁 3 mm 带状区域中，即使波峰低 0.5 mm 且治具壁排斥锡更强，锡仍能到达的比例。",
     "{w}: rộng {a} mm, sâu {b} mm tới PCB.":

@@ -28,7 +28,8 @@ Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ đ
 2. **Chọn STEP PCB có linh kiện** (không bắt buộc; mặt hàn quay xuống -Z): PCB được tự đặt vào từng hốc (thử 4 góc xoay), chân
    linh kiện nhô xuống dưới bo được tô màu riêng. Khớp hốc dưới 90% thì báo và không gán chân.
 3. Sửa **Độ ngập** (tính từ đáy jig; mặc định = mặt dưới PCB + 2/3 bề dày PCB 1.6 mm), màu đổi theo.
-4. Bấm từng cửa trong bảng để xem bề rộng, chiều sâu và **lý do** bị hạ mức. Không bắt buộc: **Chạy CFD cửa đang chọn**.
+4. Bấm từng cửa trong bảng để xem bề rộng, chiều sâu và **lý do** bị hạ mức. Không bắt buộc: **Mô phỏng dòng thiếc cửa đang chọn** (CFD: máy tính
+   dòng thiếc và khí chảy trong cửa).
 
 | Màu | Ý nghĩa |
 |---|---|
@@ -50,6 +51,7 @@ trong khối 3D của cửa, có trần PCB và mặt vát đáy jig. Nguồn c�
 - Góc thấm của thiếc trên vật liệu jig (135°, xấu 150°): **giả định**, không tìm được số đo công bố. Cần ảnh hàn thật để chỉnh.
 
 Kiểm tra nhanh chưa tính khí kẹt (chỉ cảnh báo khi bỏ tích "PCB có lỗ thoát khí"), nhiệt, flux, lực đẩy của sóng.
+Hình mô phỏng dòng thiếc: đỏ = thiếc không chạm, vàng = chạm rồi tuột hoặc vệt chỉ dày 1 ô lưới (chưa chắc).
 Số % của CFD cũng chỉ tính dải 3 mm sát thành. CFD không phải chuẩn: kết quả đổi nhiều theo cỡ lưới và hướng vách.
 CFD coi PCB phẳng ép sát jig; chưa xét nhiệt, flux, thiếc đông đặc, bắc cầu và lúc jig rời sóng.
 

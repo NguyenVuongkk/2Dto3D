@@ -365,7 +365,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.act_wave = tb.addAction(load_icon("wave"), "", self.open_wave)
         self.tx.add(self.act_wave.setText, "Hàn sóng")
         self.tx.add(self.act_wave.setToolTip,
-                    "Mô phỏng khả năng lên thiếc của jig hàn sóng: kiểm tra nhanh cả jig, chạy CFD từng cửa hàn")
+                    "Mô phỏng khả năng lên thiếc của jig hàn sóng: đánh giá ngay cả jig, mô phỏng dòng thiếc từng cửa hàn")
         self._wave = None
         tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)

@@ -161,6 +161,29 @@ def test_score_counts_only_rim(jig):
     assert big.touch == (big.state[big.rim] == 3).mean()
 
 
+def test_one_cell_streak_is_only_doubtful():
+    m = np.zeros((8, 8), bool)
+    m[1, 1:6] = m[4:6, 4:6] = True
+    got = cfd._thick(m)
+    assert got[4:6, 4:6].all() and got.sum() == 4
+
+
+def test_thin_miss_shown_yellow_thick_shown_red(jig, tmp_path):
+    w = max(jig.windows, key=lambda w: w.area)
+    c = cfd.plan(jig, w, cfd.Setup(4.1, cell=1.0))
+    j, i = np.nonzero(c.window)
+    a = np.ones(c.shape)
+    a[:, j.min() + 5, i.min():i.min() + 6] = 0                       # vệt dày 1 ô
+    a[:, j.min() + 12:j.min() + 15, i.min():i.min() + 6] = 0         # vùng dày 3 ô
+    d = tmp_path / "1.5"
+    d.mkdir()
+    v = a[c.fluid]
+    (d / "alpha.solder").write_text(f"internalField   nonuniform List<scalar> \n{len(v)}\n(\n" + "\n".join(map(str, v)) + "\n)\n;")
+    s = cfd.read_result(c, str(tmp_path)).state
+    x = i.min() + 2
+    assert (s[j.min() + 5, x], s[j.min() + 13, x], s[j.min() + 9, x]) == (2, 1, 3)
+
+
 def test_wsl_path():
     assert cfd.linux_path(r"C:\Users\A B\x\chay.sh") == "/mnt/c/Users/A B/x/chay.sh"
     assert cfd.linux_path("/tmp/x") == "/tmp/x"

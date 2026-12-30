@@ -351,7 +351,7 @@ class Run:
 
     def result(self) -> "Result":
         if not os.path.isfile(os.path.join(self.folder, "xong")):
-            raise RuntimeError("CFD dừng giữa chừng.")
+            raise RuntimeError("Mô phỏng dừng giữa chừng.")
         return read_result(self.case, os.path.join(self.folder, "ketqua"))
 
 
@@ -361,7 +361,7 @@ class Result:
     times: list
     touch: list                     # phần dải PCB sát thành cửa chạm thiếc theo thời gian
     fill: list                      # phần thể tích cửa hàn có thiếc
-    state: np.ndarray               # (ny, nx): 1 chưa bao giờ chạm, 2 chạm rồi tuột, 3 chạm ở cuối
+    state: np.ndarray               # (ny, nx): 1 không chạm, 2 chưa chắc (chạm rồi tuột, hoặc vệt chỉ dày 1 ô), 3 chạm ở cuối
     case: Case
 
     def on_grid(self, jig: WaveJig, win: Window) -> np.ndarray:
@@ -389,14 +389,21 @@ def _read_alpha(path, n):
         return np.full(n, float(re.search(r"internalField\s+uniform\s+([\d.e+-]+)", text)[1]))
     v = np.array(text[m.end():text.index(")", m.end())].split(), float)
     if len(v) != n:
-        raise RuntimeError("Kết quả CFD không khớp lưới.")
+        raise RuntimeError("Kết quả mô phỏng không khớp lưới.")
     return v
+
+
+def _thick(mask):
+    """Các ô thuộc 1 khối 2×2 trong `mask`. Vệt chỉ dày 1 ô thì đổi chỗ theo lưới và lỗ thoát khí giả định: không tin được."""
+    m = np.pad(mask, 1)
+    full = m[:-1, :-1] & m[1:, :-1] & m[:-1, 1:] & m[1:, 1:]
+    return (full[:-1, :-1] | full[1:, :-1] | full[:-1, 1:] | full[1:, 1:]) & mask
 
 
 def read_result(case: Case, folder: str) -> Result:
     times = sorted((d for d in os.listdir(folder) if re.fullmatch(r"[\d.e+-]+", d) and float(d) > 0), key=float)
     if not times:
-        raise RuntimeError("CFD không có kết quả.")
+        raise RuntimeError("Mô phỏng không có kết quả.")
     at_pcb = case.window & case.fluid[case.seat_k]
     rim = at_pcb & case.rim
     k0 = round(-case.z0 / case.dz)
@@ -413,5 +420,6 @@ def read_result(case: Case, folder: str) -> Result:
         ever |= now
         touch.append(float((now & rim).sum() / max(rim.sum(), 1)))
         fill.append(float(np.clip(full[inside], 0, 1).mean()))
-    state = np.where(now, 3, np.where(ever, 2, 1)).astype(np.int8)
+    miss = at_pcb & ~ever
+    state = np.where(now, 3, np.where(ever | (miss & ~_thick(miss)), 2, 1)).astype(np.int8)
     return Result([float(t) for t in times], touch, fill, state, case)

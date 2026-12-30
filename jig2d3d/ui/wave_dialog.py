@@ -24,7 +24,7 @@ APP = "Jig 2D → 3D"
 COLORS = {1: "#e5484d", 2: "#f5b700", 3: "#2fa84f"}              # đỏ, vàng, xanh
 STATUS = {geo.GOOD: ("Đạt", COLORS[3]), geo.WARN: ("Cần xem", COLORS[2]), geo.BAD: ("Nguy cơ", COLORS[1])}
 JIG_COLOR, PICK_COLOR = "#b9a27a", "#3b82f6"
-HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chắc lên thiếc", "Chân", "CFD")
+HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chắc lên thiếc", "Chân", "Mô phỏng")
 
 
 def cells_mesh(jig, state, z):
@@ -87,10 +87,10 @@ class WaveWindow(QtWidgets.QWidget):
         self.sp_level = self._spin(0.5, 30, 4.8, " mm", 1)
         self.sp_level.setToolTip(tr("Mức thiếc tính từ đáy jig. Mặc định = mặt dưới PCB + 2/3 chiều dày PCB 1.6 mm."))
         self.sp_speed = self._spin(0.3, 3.0, 1.2, tr(" m/phút"), 2)
-        self.sp_speed.setToolTip(tr("Chỉ dùng cho CFD. Thường dùng 0.8 – 1.5 m/phút."))
+        self.sp_speed.setToolTip(tr("Chỉ dùng cho mô phỏng dòng thiếc. Thường dùng 0.8 – 1.5 m/phút."))
         self.cb_dir = NoWheelCombo()
         self.cb_dir.addItems(list(cfd.DIRECTIONS))
-        self.cb_dir.setToolTip(tr("Hướng jig chạy qua sóng theo trục của file STEP. Chỉ dùng cho CFD."))
+        self.cb_dir.setToolTip(tr("Hướng jig chạy qua sóng theo trục của file STEP. Chỉ dùng cho mô phỏng dòng thiếc."))
         form.addRow(tr("Độ ngập (từ đáy jig)"), self.sp_level)
         form.addRow(tr("Tốc độ băng tải"), self.sp_speed)
         form.addRow(tr("Hướng jig chạy"), self.cb_dir)
@@ -119,7 +119,7 @@ class WaveWindow(QtWidgets.QWidget):
         self.ck_vent.toggled.connect(lambda *_: self.recheck())
         lay.addWidget(self.ck_vent)
         row = QtWidgets.QHBoxLayout()
-        self.b_run = QtWidgets.QPushButton(tr("Chạy CFD cửa đang chọn"))
+        self.b_run = QtWidgets.QPushButton(tr("Mô phỏng dòng thiếc cửa đang chọn"))
         self.b_run.setEnabled(False)
         self.b_run.clicked.connect(self.start_cfd)
         self.b_stop = QtWidgets.QPushButton(tr("Dừng"))
@@ -149,8 +149,8 @@ class WaveWindow(QtWidgets.QWidget):
         self.center = np.zeros(3)
         self.plotter, self.nav = make_plotter(self.view_box, lambda: self.center)
         self.cb_show = NoWheelCombo()
-        self.cb_show.addItem(tr("Hiện kết quả kiểm tra nhanh"), "quick")
-        self.cb_show.addItem(tr("Hiện kết quả CFD (cửa đã chạy)"), "cfd")
+        self.cb_show.addItem(tr("Hiện kết quả đánh giá ngay"), "quick")
+        self.cb_show.addItem(tr("Hiện kết quả mô phỏng dòng thiếc (cửa đã chạy)"), "cfd")
         self.cb_show.currentIndexChanged.connect(lambda *_: self.redraw(False))
         top = QtWidgets.QHBoxLayout()
         top.addWidget(make_view_bar(self.plotter), 1)
@@ -342,7 +342,7 @@ class WaveWindow(QtWidgets.QWidget):
             def begin():
                 case = cfd.plan(self.jig, w, setup)
                 return cfd.Run(case, setup, os.path.join(self.folder, "case"))
-            self.run = busy.run(self, tr("Đang tạo lưới CFD..."), begin)
+            self.run = busy.run(self, tr("Đang tạo lưới mô phỏng..."), begin)
         except Exception as e:
             self._error(e)
             return
@@ -380,7 +380,7 @@ class WaveWindow(QtWidgets.QWidget):
             self.bar.setValue(0)
             self.lbl_info.clear()
             LOG.error("CFD lỗi: %s", run.error())
-            self._error(tr("CFD không chạy xong: {e}", e=(run.error() or tr(str(e)))[:400]))
+            self._error(tr("Mô phỏng không chạy xong: {e}", e=(run.error() or tr(str(e)))[:400]))
             return
         self.bar.setValue(100)
         self.show_result(res)
@@ -388,7 +388,7 @@ class WaveWindow(QtWidgets.QWidget):
 
     def show_result(self, res):
         self.results[self.run_window] = res
-        self.lbl_info.setText(tr("{w}: CFD xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.", w=self.run_window,
+        self.lbl_info.setText(tr("{w}: mô phỏng xong. Thiếc chạm {t}% dải PCB 3 mm sát thành, lấp đầy {f}% cửa hàn.", w=self.run_window,
                                  t=round(res.touch[-1] * 100), f=round(res.fill[-1] * 100)))
         self.fill_table()
         i = self.cb_show.findData("cfd")
@@ -402,10 +402,10 @@ class WaveWindow(QtWidgets.QWidget):
             return
         run, self.run = self.run, None
         self.timer.stop()
-        busy.run(self, tr("Đang dừng CFD..."), run.stop)
+        busy.run(self, tr("Đang dừng mô phỏng..."), run.stop)
         self._lock(False)
         self.bar.setValue(0)
-        self.lbl_info.setText(tr("Đã dừng CFD."))
+        self.lbl_info.setText(tr("Đã dừng mô phỏng."))
         self._clean()
 
     def _clean(self):
@@ -415,7 +415,7 @@ class WaveWindow(QtWidgets.QWidget):
 
     def closeEvent(self, ev):
         if self.run is not None:
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, APP, tr("CFD đang chạy. Dừng và đóng cửa sổ?"),
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, APP, tr("Mô phỏng đang chạy. Dừng và đóng cửa sổ?"),
                                         parent=self)
             yes = box.addButton(tr("Có"), QtWidgets.QMessageBox.YesRole)
             box.addButton(tr("Không"), QtWidgets.QMessageBox.NoRole)
