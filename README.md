@@ -386,6 +386,10 @@ phóng bằng chuột) với:
 - **Thông tin đơn hàng** (tab Lắp ghép): tích **Ngày khách đặt đơn** / **Ngày giao hàng** rồi chọn ngày
   (dd/mm/yyyy, có lịch). Ngày đã điền được in ở đầu bản vẽ PDF và nhớ trong `<tên DXF>.lapghep.json`; ngày giao
   sớm hơn ngày đặt thì có cảnh báo;
+- **Nội dung QR** (tab Lắp ghép, cạnh ngày giao hàng): gõ nội dung khắc QR, in ngay trên bảng BOM của PDF, không cần ghi
+  trong CAD. Để trống (bấm ✕) thì lấy thuộc tính `QR` của block trong CAD, đang lấy chữ nào hiện mờ trong ô; cả 2 chỗ
+  đều không có thì ô ghi "Chưa có – gõ vào đây". Gõ khác với CAD thì **chữ gõ thắng** và có cảnh báo. Nhớ trong
+  `<tên DXF>.lapghep.json` (khoá `_qr`), bản vẽ nhiều bộ thì mỗi bộ ghi riêng;
 - tab **Lắp ghép**: bảng tên thay thế, số lượng, **vật liệu**, khối lượng. Bảng không đổi vị trí lắp: chỉnh chiều
   cao bằng hình chiếu đứng (mục trên) hoặc tên block (tên không ghi vị trí thì tạm đặt lên trên tấm nền). Bấm vào dòng
   lỗi **chạm nhau** để thu về 0%, bật nhìn xuyên và tô đỏ đúng vùng giao cắt trên 3D. Vật liệu, màu, tên thay thế lưu ở

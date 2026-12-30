@@ -114,6 +114,39 @@ def test_qr_line_above_table(tmp_path):
     assert out.read_bytes().startswith(b"%PDF")
 
 
+def test_qr_typed_on_screen(tmp_path):
+    """Gõ QR trên giao diện: nhớ theo bản vẽ, in ra PDF, thắng QR trong CAD (có cảnh báo); xoá trống thì theo CAD."""
+    from jig2d3d.core.assembly import build_assembly, positions_path
+    from jig2d3d.core.model import JigModel
+    from jig2d3d.ui.asm_pdf import AsmDrawing
+    from jig2d3d.ui.asm_panel import AssemblyEditor, AssemblyView
+    _device()
+    asm = build_asm(tmp_path, 3)
+
+    def warned(ed):
+        return any("khác trong CAD" in ed.issues.item(k).text() for k in range(ed.issues.count()))
+    view = AssemblyView(asm, "qr")
+    ed = AssemblyEditor(asm, view)
+    ed.qr.setText(" LITEON-001 ")
+    assert not warned(ed)
+    view.close_plotter()
+
+    doc = ezdxf.readfile(asm.source)
+    next(e for e in doc.modelspace() if e.dxftype() == "INSERT").add_attrib("QR", "TU-CAD", (0, 0))
+    doc.saveas(asm.source)
+    again = build_assembly(JigModel(asm.source))
+    assert (again.qr, again.qr_typed, again.qr_text) == ("TU-CAD", "LITEON-001", "LITEON-001")
+    drawing = AsmDrawing(again, "qr", ["#6fa8dc"] * 3, 0.6)
+    assert drawing.pages[0].qr == "LITEON-001"
+    drawing.close()
+    view = AssemblyView(again, "qr")
+    ed = AssemblyEditor(again, view)
+    assert ed.qr.text() == "LITEON-001" and "TU-CAD" in ed.qr.placeholderText() and warned(ed)
+    ed.qr.clear()
+    assert again.qr_text == "TU-CAD" and not warned(ed) and not os.path.exists(positions_path(again))
+    view.close_plotter()
+
+
 def test_order_dates_saved_and_printed(tmp_path):
     from jig2d3d.core.assembly import build_assembly, positions_path, save_positions
     from jig2d3d.core.model import JigModel

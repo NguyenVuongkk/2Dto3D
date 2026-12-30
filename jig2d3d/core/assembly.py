@@ -187,6 +187,7 @@ class Assembly:
     extra: list[ExtraRow] = field(default_factory=list)       # bảng phụ (xem core/bom.py)
     unread: str = ""                                          # file thông số đang bị chương trình khác giữ, chưa đọc được
     qr: str = ""                                              # nội dung khắc QR (thuộc tính 'QR' của block), '' = không có
+    qr_typed: str = ""                                        # nội dung QR gõ trên giao diện, thắng chữ trong CAD; '' = theo CAD
     pdf_auto: bool = False            # bản vẽ này cố ý tự chọn góc, không lấy góc đã lưu chung (ui/pdf_style.saved_view)
     pdf_view: tuple | None = None     # góc nhìn hình trong PDF (xoay, nhìn từ trên xuống[, nghiêng hình] – độ), None = tự chọn
     pdf_notes: tuple[PdfNote, ...] = ()                       # chữ ghi thêm trên trang PDF
@@ -202,6 +203,11 @@ class Assembly:
     @property
     def errors(self):
         return [i for i in self.issues if i.level == "error"]
+
+    @property
+    def qr_text(self) -> str:
+        """Nội dung QR đang dùng (in ra PDF): chữ gõ trên giao diện, để trống thì theo CAD."""
+        return self.qr_typed or self.qr
 
     def only_shown(self) -> "Assembly":
         """Bản chỉ gồm linh kiện còn tích chọn (dùng khi xuất PDF / STEP); không ai bỏ tích thì trả chính nó."""
@@ -982,7 +988,7 @@ def set_row_order(asm: Assembly, parts: list, manual: bool = True):
 
 
 def save_positions(asm: Assembly):
-    """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, mã hạng mục, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
+    """Lưu vật liệu chọn khác mặc định (kèm chữ CAD lúc chọn), màu, tên thay thế, số bộ, mã hạng mục, nội dung QR, ngày đơn hàng và bảng phụ; không còn gì khác mặc định thì xoá file."""
     if asm.unread:
         raise safe_file.NotReadYet(asm.unread)
     data = {}
@@ -1012,6 +1018,8 @@ def save_positions(asm: Assembly):
         data["_sets"] = asm.sets
     if asm.item_code:
         data["_item"] = asm.item_code
+    if asm.qr_typed:
+        data["_qr"] = asm.qr_typed
     if asm.ordered or asm.delivery:
         data["_order"] = {"ordered": asm.ordered, "delivery": asm.delivery}
     if asm.extra:
@@ -1058,6 +1066,12 @@ def load_positions(asm: Assembly):
         # file chung (ghi lúc bản vẽ còn 1 bộ): chỉ bộ có linh kiện mang mã đó mới giữ, bộ khác vẫn tự lấy mã của nó
         if not shared or any(code.casefold() in p.block.casefold() for p in asm.parts):
             asm.item_code = code
+        qr = str(data.get("_qr", ""))
+        if qr and (not shared or asm.main_item):
+            asm.qr_typed = qr
+            if shared:                               # file chung không ghi QR là của bộ nào: khắc nhầm là hỏng hàng
+                asm.read_issues.append(Issue("warning", f"Nội dung QR '{qr}' gõ từ lúc bản vẽ chưa chia nhiều bộ, "
+                                                        "kiểm tra lại có đúng của bộ này không."))
         dates = data.get("_order", {})
         for attr in ("ordered", "delivery"):
             value = str(dates.get(attr, ""))

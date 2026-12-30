@@ -388,6 +388,11 @@ ZH = {
     "Ngày khách đặt đơn:": "客户下单日期：", "Ngày giao hàng:": "交货日期：",
     "Ngày khách đặt đơn: {d}": "客户下单日期：{d}", "Ngày giao hàng: {d}": "交货日期：{d}",
     "Tích để điền ngày; ngày đã điền được in ở đầu bản vẽ PDF": "勾选后填写日期；已填日期会打印在 PDF 图纸顶部",
+    "Nội dung QR:": "二维码内容：", "Theo CAD: {q}": "按 CAD：{q}", "Chưa có – gõ vào đây": "尚未填写，请在此输入",
+    "Nội dung khắc QR, in ngay trên bảng BOM của PDF. Để trống thì lấy thuộc tính QR của block trong CAD":
+        "二维码雕刻内容，打印在 PDF 的 BOM 表上方。留空则取 CAD 图块的 QR 属性",
+    "Nội dung QR gõ ở đây khác trong CAD ('{q}'): PDF in theo chữ gõ ở đây.":
+        "此处输入的二维码内容与 CAD 中的（'{q}'）不同：PDF 按此处输入的内容打印。",
     "Ngày giao hàng đang sớm hơn ngày khách đặt đơn.": "交货日期早于客户下单日期。",
     "Bộ lắp ráp:": "装配组：",
     "Bản vẽ có {n} linh kiện và {s} bộ lắp ghép (mỗi khung 'lapghep' 1 bộ).\nBạn có muốn xuất hàng loạt 3D (gồm cả lắp ghép) không?":
@@ -772,6 +777,8 @@ PATTERNS = [
     ("{n} linh kiện không đọc được hình dạng nên bị bỏ qua.", "{n} 个零件无法读取形状，已跳过。"),
     ("Lỗi xuất khung:\n{e}", "导出图框出错：\n{e}"),
     ("{n} bản vẽ", "{n} 张图纸"),
+    ("Nội dung QR '{q}' gõ từ lúc bản vẽ chưa chia nhiều bộ, kiểm tra lại có đúng của bộ này không.",
+     "二维码内容 '{q}' 是在图纸尚未分为多套时输入的，请确认是否属于本套。"),
     ("Bảng phụ: bản vẽ không còn block '{b}', đã bỏ dòng này.", "附加表：图纸中已没有图块 '{b}'，该行已删除。"),
     ("Block '{b}': không tìm thấy file 3D '{f}', dựng tạm theo hình 2D.",
      "块 '{b}'：找不到 3D 文件 '{f}'，暂按 2D 图形生成。"),

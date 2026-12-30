@@ -148,7 +148,7 @@ def test_preview_lists_items_then_overview(tmp_path, monkeypatch):
     assert names == ["KTD000111", "KTD000222", "Tổng thể"] and items == []
     dlg = BatchDialog(None, "s", [], asms[2], base=base, sets=names, current=2)
     ed = dlg.editor
-    hidden = (ed.btn_excel, ed.sets, ed.item_code, ed.store, ed.btn_move, ed.dates["ordered"][0])
+    hidden = (ed.btn_excel, ed.sets, ed.item_code, ed.store, ed.btn_move, ed.dates["ordered"][0], ed.qr)
     assert all(w.isHidden() for w in hidden) and not ed.btn_show_all.isHidden() and not ed.tier_height.isHidden()
     assert not ed.table.rows[0].isEnabled() and ed.table.aliases[0].isReadOnly()
     dlg.reject()

@@ -1357,7 +1357,16 @@ class AssemblyEditor(QtWidgets.QWidget):
             row.addWidget(edit)
             row.addSpacing(16)
             self.dates[attr] = (check, edit)
-        row.addStretch(1)
+        row.addWidget(QtWidgets.QLabel(tr("Nội dung QR:")))
+        self.qr = QtWidgets.QLineEdit(asm.qr_typed)
+        self.qr.setClearButtonEnabled(True)              # bấm ✕ là trở về theo CAD
+        self.qr.setPlaceholderText(tr("Theo CAD: {q}", q=asm.qr) if asm.qr else tr("Chưa có – gõ vào đây"))
+        self.qr.setToolTip(tr("Nội dung khắc QR, in ngay trên bảng BOM của PDF. Để trống thì lấy thuộc tính QR của block "
+                              "trong CAD"))
+        self.qr.setMinimumWidth(120)
+        self.qr.setCursorPosition(0)
+        self.qr.textChanged.connect(self._qr_changed)
+        row.addWidget(self.qr, 1)
         v.addLayout(row)
         order_rows.append(row)
         self.tier_height = TierHeight(asm)
@@ -1640,6 +1649,10 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.asm.item_code = text.strip()
         self._material_changed()
 
+    def _qr_changed(self, text: str):
+        self.asm.qr_typed = text.strip()
+        self._material_changed()
+
     def _date_changed(self, attr: str):
         check, edit = self.dates[attr]
         edit.setEnabled(check.isChecked())
@@ -1763,7 +1776,7 @@ class AssemblyEditor(QtWidgets.QWidget):
         self.btn_show_all.setText(tr("Hiện tất cả ({n} đang ẩn)", n=hidden) if hidden else tr("Hiện tất cả"))
         self.btn_show_all.setEnabled(hidden > 0)
         self.item_code.show_auto(project_code(self.asm.only_shown().parts) or self.view.name)
-        key = (get_lang(), self.save_error, self.asm.ordered, self.asm.delivery,
+        key = (get_lang(), self.save_error, self.asm.ordered, self.asm.delivery, self.asm.qr_typed,
                [tuple(x[:3]) for x in self.asm.interferences],
                [(i.level, i.message) for i in self.asm.issues])
         if key == self._issues_key:             # không đổi thì để yên: giữ chỗ đang cuộn, dòng đang chọn
@@ -1779,6 +1792,12 @@ class AssemblyEditor(QtWidgets.QWidget):
             late.setForeground(QtGui.QColor(theme.WARNING))
             late.setData(KIND_ROLE, WARN)
             self.issues.addItem(late)
+        if self.asm.qr and self.asm.qr_typed and self.asm.qr_typed != self.asm.qr:
+            other = QtWidgets.QListWidgetItem("⚠ " + tr("Nội dung QR gõ ở đây khác trong CAD ('{q}'): PDF in theo chữ gõ ở đây.",
+                                                       q=self.asm.qr))
+            other.setForeground(QtGui.QColor(theme.WARNING))
+            other.setData(KIND_ROLE, WARN)
+            self.issues.addItem(other)
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         same: dict[tuple, list[int]] = {}             # cùng 1 câu (14 con ốc cùng chạm đai ốc) -> 1 dòng kèm số lần
         for row, i in enumerate(self.asm.issues):

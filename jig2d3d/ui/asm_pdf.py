@@ -683,7 +683,7 @@ class AsmDrawing:
         self._buffer.open(QtCore.QIODevice.WriteOnly)
         self.device = QtGui.QPdfWriter(self._buffer)                # chỉ để đo chữ
         _setup(self.device, title)
-        self._heading = (*heading_text(asm, title), [] if asm.overview else order_info(asm), "" if asm.overview else asm.qr)
+        self._heading = (*heading_text(asm, title), [] if asm.overview else order_info(asm), "" if asm.overview else asm.qr_text)
         self._sections = bom_sections(asm)
         self.table = bool(self._sections)           # đang in bảng BOM (tắt / bật bằng show_table)
         self.pages = page_options(self.device, self._sections, self._heading)
