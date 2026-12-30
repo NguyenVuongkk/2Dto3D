@@ -3,12 +3,15 @@
 Đọc STEP jig (đáy jig nằm ở phía Z nhỏ), đổi tấm đáy thành bản đồ độ cao, tìm các cửa hàn, đặt PCB vào hốc rồi tính
 mặt thiếc dâng tới đâu trong từng cửa.
 
-Cách tính: mặt thiếc u(x, y) trong cửa hàn theo phương trình mao dẫn tuyến tính `u - a²∇²u = H`, ở vách jig (không
-thấm thiếc) `a²·∂u/∂n = a²·cosθ`. Cửa càng hẹp thì thiếc càng bị vách ghìm xuống. H là mức sóng tính từ đáy jig.
-Chỉ là cân bằng tĩnh: chưa xét khí kẹt, dòng chảy, nhiệt, flux – các phần đó cần CFD (`wave_cfd`) hoặc hàn thử.
+Cách tính: hình cân bằng của thiếc trong từng cửa (`solder_reach`: sức căng mặt ngoài + trọng lượng, có trần PCB và vát đáy
+jig), tính 2 lần: trường hợp thường và trường hợp xấu (sóng thấp hơn, vách đẩy thiếc mạnh hơn). Cả 2 đều tới = chắc tới.
+Thêm quy tắc của nhà làm jig: bề rộng cửa so với chiều sâu, khoảng cách chân tới thành (nguồn ghi trong README).
+Chỉ là cân bằng tĩnh: chưa xét khí kẹt, dòng chảy, nhiệt, flux – hàn thử mới biết chắc.
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -16,13 +19,23 @@ import numpy as np
 
 GRID = 0.25                 # mm – ô bản đồ độ cao
 SIGMA, RHO, G = 0.5, 7400.0, 9.81          # thiếc lỏng: sức căng bề mặt N/m, khối lượng riêng kg/m³
-JIG_ANGLE = 135.0           # góc thấm ướt của thiếc trên vật liệu jig (độ), dùng cho CFD
-QUICK_ANGLE = 105.0         # riêng kiểm tra nhanh: 135 thì khắt khe hơn CFD nhiều; người dùng chọn 105, chờ ảnh hàn thật để chỉnh
+JIG_ANGLE = 135.0           # góc thấm ướt của thiếc trên vật liệu jig (độ) – không tìm được số đo công bố
+BAD_ANGLE, LEVEL_DROP = 150.0, 0.5         # trường hợp xấu: vách đẩy thiếc mạnh hơn, sóng thấp hơn (mm)
+PCB_ANGLE = 120.0           # góc thấm trên lớp phủ xanh của PCB
+NARROW, WIDE = 1.0, 1.7     # bề rộng cửa / chiều sâu tới PCB: dưới 1 là khe hẹp, từ 1.7 là đủ rộng cho thiếc không chì
+PIN_WALL = 2.5              # mm – chân gần thành hơn thì lỗi hàn tăng rõ (có đo, thiếc không chì)
+# lý do hạ mức đánh giá (hiện cho người dùng, phải có bản dịch)
+NO_REACH = "Thiếc không vào tới PCB."
+EDGE = "Mức sóng sát giới hạn: sóng thấp đi một chút là thiếc không tới."
+SLIM = "Cửa hẹp so với chiều sâu: nên mở rộng cửa."
+CORNER = "Có góc / khe hẹp thiếc khó vào."
+GAS = "PCB kín, khí dễ bị kẹt trong cửa."
+EASY = "Dễ lên thiếc."
+PIN_NEAR = "Có chân cách thành cửa dưới 2.5 mm."
 A2 = SIGMA / (RHO * G) * 1e6               # bình phương chiều dài mao dẫn, mm²
 MIN_WINDOW = 20.0           # mm² – lỗ nhỏ hơn không phải cửa hàn
 RIM = 3.0                   # mm – chỉ chấm dải sát thành cửa: ở đó đạt thì giữa cửa cũng đạt (người dùng yêu cầu)
 PCB_THICKNESS = 1.6
-PIN_LENGTH = 1.5            # mm – chân nhô khỏi mặt dưới PCB khi không có file PCB
 MAX_PIN_AREA = 40.0         # mm² – phần nhô dưới PCB lớn hơn là linh kiện dán, không phải chân
 GOOD, WARN, BAD = "dat", "canh_bao", "loi"
 
@@ -35,9 +48,11 @@ class Window:
     seat: float                               # cao độ mặt dưới PCB tính từ đáy jig
     area: float
     box: tuple                                # xmin, ymin, xmax, ymax
-    reach: np.ndarray | None = None           # mặt thiếc dâng tới (mm từ đáy jig)
+    state: np.ndarray | None = None           # 0 ngoài cửa, 1 thiếc không tới, 2 chưa chắc, 3 chắc tới
+    width: float = 0.0                        # đường kính vòng tròn lớn nhất lọt trong cửa, mm
+    why: list = field(default_factory=list)   # lý do hạ mức đánh giá
     status: str = BAD
-    touch: float = 0.0                        # phần dải sát thành (`rim`) thiếc chạm được PCB
+    touch: float = 0.0                        # phần dải sát thành (`rim`) chắc có thiếc
     pins: list = field(default_factory=list)
 
     @cached_property
@@ -75,38 +90,48 @@ class WaveJig:
 
 # ------------------------------------------------------------------ bản đồ độ cao
 def height_map(verts, tris, x0, y0, nx, ny, step=GRID):
-    """(cao nhất, thấp nhất, có vật liệu) tại tâm từng ô: chiếu tia thẳng đứng qua lưới tam giác."""
+    """(cao nhất, thấp nhất, có vật liệu) tại tâm từng ô: chiếu tia thẳng đứng, quét từng tam giác theo hàng ô."""
     top, bot = np.full(nx * ny, -np.inf), np.full(nx * ny, np.inf)
     p = np.asarray(verts, float)[np.asarray(tris)]
     # lệch rất nhỏ khỏi tâm ô để tia không trúng đúng cạnh tam giác
-    q = np.stack([(p[:, :, 0] - x0) / step - 0.50013, (p[:, :, 1] - y0) / step - 0.50017], axis=2)
-    det = ((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1]) - (q[:, 1, 1] - q[:, 0, 1]) * (q[:, 2, 0] - q[:, 0, 0]))
-    lo, hi = np.ceil(q.min(axis=1)).astype(int), np.floor(q.max(axis=1)).astype(int)
-    lo, hi = np.maximum(lo, 0), np.minimum(hi, [nx - 1, ny - 1])
-    size = hi - lo + 1
-    ok = (np.abs(det) > 1e-12) & (size > 0).all(axis=1)
-    span = np.where(ok, size.max(axis=1), 0)
-    k = 1
-    while k < 2 * max(nx, ny):
-        ids = np.nonzero((span > k // 2) & (span <= k))[0]
-        chunk = max(1, 2_000_000 // (k * k))
-        g = np.arange(k)
-        for s in range(0, len(ids), chunk):
-            t = ids[s:s + chunk]
-            I, J = lo[t, 0, None, None] + g[None, None, :], lo[t, 1, None, None] + g[None, :, None]
-            a, b, c = (q[t, n][:, None, None, :] for n in range(3))
-            d = det[t][:, None, None]
-            w0 = ((b[..., 0] - I) * (c[..., 1] - J) - (b[..., 1] - J) * (c[..., 0] - I)) / d
-            w1 = ((c[..., 0] - I) * (a[..., 1] - J) - (c[..., 1] - J) * (a[..., 0] - I)) / d
-            w2 = 1 - w0 - w1
-            hit = (w0 >= 0) & (w1 >= 0) & (w2 >= 0) & (I <= hi[t, 0, None, None]) & (J <= hi[t, 1, None, None])
-            z = (w0 * p[t, 0, 2][:, None, None] + w1 * p[t, 1, 2][:, None, None] + w2 * p[t, 2, 2][:, None, None])[hit]
-            at = np.broadcast_to(J * nx + I, hit.shape)[hit]
-            np.maximum.at(top, at, z)
-            np.minimum.at(bot, at, z)
-        k *= 2
+    X, Y, Z = (p[:, :, 0] - x0) / step - 0.50013, (p[:, :, 1] - y0) / step - 0.50017, p[:, :, 2]
+    det = (X[:, 1] - X[:, 0]) * (Y[:, 2] - Y[:, 0]) - (Y[:, 1] - Y[:, 0]) * (X[:, 2] - X[:, 0])
+    lo = np.maximum(np.ceil(Y.min(axis=1)).astype(int), 0)
+    hi = np.minimum(np.floor(Y.max(axis=1)).astype(int), ny - 1)
+    ok = (np.abs(det) > 1e-12) & (hi >= lo)
+    X, Y, Z, det, lo, hi = (a[ok] for a in (X, Y, Z, det, lo, hi))
+    gx = ((Z[:, 1] - Z[:, 0]) * (Y[:, 2] - Y[:, 0]) - (Z[:, 2] - Z[:, 0]) * (Y[:, 1] - Y[:, 0])) / det
+    gy = ((Z[:, 2] - Z[:, 0]) * (X[:, 1] - X[:, 0]) - (Z[:, 1] - Z[:, 0]) * (X[:, 2] - X[:, 0])) / det
+    for tri, k in _spans(hi - lo + 1, 1_000_000):
+        row = lo[tri] + k
+        a, b = np.full(len(tri), np.inf), np.full(len(tri), -np.inf)
+        for u, v in ((0, 1), (1, 2), (2, 0)):
+            y1, y2 = Y[tri, u], Y[tri, v]
+            on = (np.minimum(y1, y2) <= row) & (np.maximum(y1, y2) >= row) & (y1 != y2)
+            x = X[tri, u] + (row - y1) * (X[tri, v] - X[tri, u]) / np.where(on, y2 - y1, 1.0)
+            a, b = np.where(on, np.minimum(a, x), a), np.where(on, np.maximum(b, x), b)
+        good = b >= a
+        tri, row = tri[good], row[good]
+        i0 = np.maximum(np.ceil(a[good]).astype(int), 0)
+        count = np.maximum(np.minimum(np.floor(b[good]).astype(int), nx - 1) - i0 + 1, 0)
+        for r, k in _spans(count, 4_000_000):
+            i, t = i0[r] + k, tri[r]
+            z = Z[t, 0] + gx[t] * (i - X[t, 0]) + gy[t] * (row[r] - Y[t, 0])
+            np.maximum.at(top, row[r] * nx + i, z)
+            np.minimum.at(bot, row[r] * nx + i, z)
     top, bot = top.reshape(ny, nx), bot.reshape(ny, nx)
     return top, bot, np.isfinite(top)
+
+
+def _spans(count, most):
+    """Mỗi mục n có count[n] phần tử: trả từng mẻ (số thứ tự mục, thứ tự trong mục), mỗi mẻ khoảng `most` phần tử."""
+    total = np.concatenate([[0], np.cumsum(count)])
+    s = 0
+    while s < len(count):
+        e = max(s + 1, int(np.searchsorted(total, total[s] + most, "right")) - 1)
+        n = np.repeat(np.arange(s, e), count[s:e])
+        yield n, np.arange(len(n)) - (total[n] - total[s])
+        s = e
 
 
 def label(mask):
@@ -209,14 +234,35 @@ def _flat_plate(solids, lowest: bool):
     return min(near, key=lambda i: boxes[i][0][2]) if lowest else int(area.argmax())
 
 
+def _read_plate(path: str, lowest: bool):
+    """(các khối, số thứ tự tấm phẳng, lưới tấm đó). Đọc nhanh (không vá hình) trước; lưới hở thì đọc lại có vá."""
+    from .step_part import _mesh, read_step_shape
+    for heal in (False, True):
+        try:
+            solids = _solids(read_step_shape(path, heal))
+            k = _flat_plate(solids, lowest)
+            mesh = _mesh(solids[k]) if k is not None else None
+        except Exception:
+            if heal:
+                raise
+            continue
+        if heal or (mesh is not None and _closed(mesh[1])):
+            return solids, k, mesh
+
+
+def _closed(tris) -> bool:
+    """Lưới kín: mỗi cạnh có đúng 2 tam giác, ngược chiều nhau."""
+    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]).astype(np.int64)
+    n = int(e.max()) + 1
+    return np.array_equal(np.sort(e[:, 0] * n + e[:, 1]), np.sort(e[:, 1] * n + e[:, 0]))
+
+
 def load_jig(path: str) -> WaveJig:
     """File STEP jig (1 tấm hoặc cả bộ lắp ghép) -> WaveJig."""
-    from .step_part import _mesh, read_step_shape
-    solids = _solids(read_step_shape(path))
-    k = _flat_plate(solids, lowest=True)
+    _, k, mesh = _read_plate(path, lowest=True)
     if k is None:
         raise ValueError("Không tìm thấy tấm đáy jig nằm ngang trong file STEP.")
-    return jig_from_mesh(*_mesh(solids[k]))
+    return jig_from_mesh(*mesh)
 
 
 def jig_from_mesh(verts, tris) -> WaveJig:
@@ -262,12 +308,11 @@ def _find_windows(jig, thick) -> list:
 # ------------------------------------------------------------------ PCB
 def load_pcb(path: str):
     """File STEP PCB có linh kiện (mặt hàn quay xuống -Z) -> (bản đồ bo, bản đồ phần nhô dưới bo theo mm), lưới GRID."""
-    from .step_part import _mesh, read_step_shape
-    solids = _solids(read_step_shape(path))
-    k = _flat_plate(solids, lowest=False)
+    from .step_part import _mesh
+    solids, k, mesh = _read_plate(path, lowest=False)
     if k is None:
         raise ValueError("Không tìm thấy bo mạch nằm ngang trong file STEP PCB.")
-    bv, bt = _mesh(solids[k])
+    bv, bt = mesh
     lo, hi = bv.min(axis=0), bv.max(axis=0)
     under, m = [], 0
     for i, s in enumerate(solids):
@@ -357,28 +402,124 @@ def _assign_pins(jig, drop):
 
 
 # ------------------------------------------------------------------ tính mặt thiếc
-def solder_surface(mask, level, angle=QUICK_ANGLE, step=GRID):
-    """Mặt thiếc cân bằng (mm) trong vùng `mask`, xa vách bằng `level`."""
-    r = A2 / step ** 2
-    pull = r * step * np.cos(np.radians(angle))        # < 0: vách không thấm, ghìm thiếc xuống
-    m = np.pad(mask, 1)
-    nb = [np.roll(m, s, ax) & m for s, ax in ((1, 0), (-1, 0), (1, 1), (-1, 1))]
-    walls = m * (4 - sum(n.astype(int) for n in nb))
-    diag = 1 + r * sum(n.astype(float) for n in nb)
-    rhs = np.where(m, level + pull * walls, 0.0)
-    u = np.where(m, float(level), 0.0)
-    red = (np.indices(m.shape).sum(axis=0) % 2 == 0) & m
-    black = m & ~red
-    for _ in range(4000):                                   # lặp đỏ–đen có gia tốc (SOR)
-        worst = 0.0
-        for part in (red, black):
-            s = sum(np.where(n, np.roll(u, sh, ax), 0.0) for n, (sh, ax) in zip(nb, ((1, 0), (-1, 0), (1, 1), (-1, 1))))
-            d = np.where(part, (rhs + r * s) / diag - u, 0.0)
-            u += 1.8 * d
-            worst = max(worst, float(np.abs(d).max()))
-        if worst < 1e-4:
+VOXEL = 2                   # ô GRID cho 1 ô khối (0.5 mm)
+POOL = 1.5                  # mm thiếc dưới đáy jig đưa vào khối tính
+
+
+def _block(jig: WaveJig, win: Window):
+    """Khối ô quanh 1 cửa: (ô chất lỏng [z, y, x], cao độ tâm ô, cột thuộc cửa, trần từng cột, ô gốc trên lưới GRID)."""
+    n, h = VOXEL, VOXEL * GRID
+    J, I = np.nonzero(win.mask)
+    pad = int(4 / GRID)
+    a, b = J.min() - pad, I.min() - pad
+    ny, nx = int(np.ceil((J.max() + 1 + pad - a) / n)), int(np.ceil((I.max() + 1 + pad - b) / n))
+    at = np.ix_(np.clip(a + np.arange(ny * n), 0, jig.solid.shape[0] - 1),
+                np.clip(b + np.arange(nx * n), 0, jig.solid.shape[1] - 1))
+    allwin = np.zeros(jig.solid.shape, bool)
+    for w in jig.windows:
+        allwin |= w.mask
+    # đáy jig kể cả vát / hốc hạ bậc quanh cửa; lỗ ốc coi như đã lắp ốc
+    roof = np.where(allwin, win.seat, np.where(jig.solid, np.minimum(jig.bot, win.seat), 0.0))[at]
+    split = lambda m: m.reshape(ny, n, nx, n).transpose(0, 2, 1, 3).reshape(ny, nx, -1)       # noqa: E731
+    part = split(win.mask[at].astype(float)).mean(axis=2)
+    own = part >= 0.5
+    top = np.where(own, win.seat, np.median(split(roof), axis=2))
+    top = np.where(~own & (part > 0), np.minimum(top, win.seat - 0.05), top)
+    nz = max(4, round((win.seat + POOL) / h))
+    z = (np.arange(nz) + 0.5) * (win.seat + POOL) / nz - POOL
+    return z[:, None, None] < np.maximum(top, 0)[None], z, own, top, (a, b)
+
+
+def _wall_area(own):
+    """Vách xiên bị cắt thành bậc thang có diện tích lớn hơn thật: hệ số sửa 1/(|nx|+|ny|) theo hướng vách."""
+    a = np.pad(own.astype(float), 3, mode="edge")
+    for _ in range(3):
+        a = (np.roll(a, 1, 0) + np.roll(a, -1, 0) + 2 * a) / 4
+        a = (np.roll(a, 1, 1) + np.roll(a, -1, 1) + 2 * a) / 4
+    y, x = (g[3:-3, 3:-3] for g in np.gradient(a))
+    size = np.hypot(x, y)
+    return np.where(size > 1e-6, size / np.maximum(np.abs(x) + np.abs(y), 1e-9), 1.0)
+
+
+def solder_reach(block, level, angle, seat):
+    """Cột nào của cửa có thiếc chạm PCB khi cân bằng ở mức sóng `level` (mm), góc thấm vách jig `angle` (độ).
+
+    Cực tiểu năng lượng mặt ngoài + thế năng của khối thiếc X (0..1 mỗi ô), có trần PCB và vát đáy jig:
+    Σ|∇X| + Σ_vách(-cosθ)·X + Σ(z - level)·h/a²·X. Bài toán lồi, giải bằng lặp primal–dual (Chambolle–Pock).
+    Phép tính tìm trạng thái bền nhất, coi như sóng đủ động để thiếc tới được trạng thái đó. Sóng thấp hơn PCB thì trạng
+    thái "chạm" vẫn có thể bền nhưng thiếc không tự tới được: phải chặn riêng."""
+    if level < seat:
+        return np.zeros(block[2].shape, bool)
+    fl, z, own, top, _ = block
+    h, one = VOXEL * GRID, np.float32
+    cj, cp = -np.cos(np.radians(angle)), -np.cos(np.radians(PCB_ANGLE))
+    gx, gy, gz = ((fl[:, :, 1:] & fl[:, :, :-1]).astype(one), (fl[:, 1:] & fl[:, :-1]).astype(one),
+                  (fl[1:] & fl[:-1]).astype(one))
+    side = np.zeros(fl.shape, one)
+    side[:, :, :-1] += fl[:, :, :-1] & ~fl[:, :, 1:]
+    side[:, :, 1:] += fl[:, :, 1:] & ~fl[:, :, :-1]
+    side[:, :-1] += fl[:, :-1] & ~fl[:, 1:]
+    side[:, 1:] += fl[:, 1:] & ~fl[:, :-1]
+    side *= np.where(own, _wall_area(own), 1.0)[None]
+    up = fl.copy()
+    up[:-1] &= ~fl[1:]
+    sy, sx = np.gradient(top, h)
+    slope = np.hypot(sx, sy)
+    bevel = np.where((slope < 2.5) & ~own, np.sqrt(1 + slope ** 2) - np.abs(sx) - np.abs(sy), 1.0)    # mặt vát, như trên
+    F = ((cj * side + up * np.where(own, cp, cj * bevel)[None] + ((z - level) * h / A2)[:, None, None]) * fl).astype(one)
+    X = (fl & (z[:, None, None] < 0)).astype(one)
+    bar, px, py, pz = X.copy(), np.zeros_like(gx), np.zeros_like(gy), np.zeros_like(gz)
+    f, step = fl.astype(one), one(0.28)
+    for _ in range(3000):
+        px += step * gx * (bar[:, :, 1:] - bar[:, :, :-1])
+        py += step * gy * (bar[:, 1:] - bar[:, :-1])
+        pz += step * gz * (bar[1:] - bar[:-1])
+        q = np.zeros_like(X)
+        q[:, :, :-1] += px ** 2
+        q[:, :-1] += py ** 2
+        q[:-1] += pz ** 2
+        q = 1 / np.maximum(1, np.sqrt(q))
+        px *= q[:, :, :-1]
+        py *= q[:, :-1]
+        pz *= q[:-1]
+        d = np.zeros_like(X)
+        d[:, :, :-1] += px
+        d[:, :, 1:] -= px
+        d[:, :-1] += py
+        d[:, 1:] -= py
+        d[:-1] += pz
+        d[1:] -= pz
+        new = np.clip(X + step * (d - F), 0, 1) * f
+        new[0] = f[0]
+        bar, move, X = 2 * new - X, float(np.abs(new - X).max()), new
+        if move < 1e-3:
             break
-    return u[1:-1, 1:-1]
+    return (X[-1] > 0.5) & own
+
+
+def _to_grid(jig, win, block, hit):
+    """Kết quả theo cột ô khối -> lưới GRID (ô mép không đủ nửa cột thì lấy theo cột bên cạnh)."""
+    own, (a, b) = block[2], block[4]
+    hit = hit | (grow(hit, 1) & ~own)
+    out = np.zeros(win.mask.shape, bool)
+    J, I = np.nonzero(win.mask)
+    out[J, I] = hit[(J - a) // VOXEL, (I - b) // VOXEL]
+    return out
+
+
+def _widths(win: Window):
+    """(đường kính vòng tròn lớn nhất lọt trong cửa, phần cửa mà vòng tròn đường kính `seat` không lọt tới)."""
+    J, I = np.nonzero(win.mask)
+    s = np.s_[J.min():J.max() + 1, I.min():I.max() + 1]
+    m = np.pad(win.mask[s], 2)
+    r = 1
+    while (m & ~near_wall(m, r)).any():
+        r += 1
+    k = NARROW * win.seat / 2 / GRID
+    core = m & ~near_wall(m, k)
+    tight = np.zeros(win.mask.shape, bool)
+    tight[s] = (m & ~core & ~near_wall(~core, k + 1))[2:-2, 2:-2]
+    return 2 * r * GRID, tight
 
 
 def default_level(jig: WaveJig) -> float:
@@ -386,27 +527,32 @@ def default_level(jig: WaveJig) -> float:
     return round(max(w.seat for w in jig.windows) + PCB_THICKNESS * 2 / 3, 1)
 
 
-def check(jig: WaveJig, level: float) -> None:
-    """Tính `reach`, `touch`, `status` cho mọi cửa hàn và chân linh kiện."""
-    for w in jig.windows:
-        j, i = np.nonzero(w.mask)
-        s = np.s_[j.min():j.max() + 1, i.min():i.max() + 1]
-        u = np.full(w.mask.shape, np.nan)
-        u[s] = np.where(w.mask[s], solder_surface(w.mask[s], level), np.nan)
-        w.reach = u
-        rim = u[w.rim]
-        w.touch = float((rim >= w.seat).mean())
+def check(jig: WaveJig, level: float, vent: bool = True) -> None:
+    """Đánh giá mọi cửa hàn: `state` (0 ngoài cửa, 1 không tới, 2 chưa chắc, 3 chắc tới), `touch`, `status`, `why`."""
+    blocks = [_block(jig, w) for w in jig.windows]
+    keys = [(b[0].shape, b[0].tobytes(), b[2].tobytes(), round(w.seat, 3)) for b, w in zip(blocks, jig.windows)]
+    todo = {k: (b, w.seat) for k, b, w in zip(keys, blocks, jig.windows)}           # jig nhiều ổ: cửa giống nhau tính 1 lần
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:                   # numpy nhả khoá nên chạy song song được
+        jobs = {k: (pool.submit(solder_reach, b, level, JIG_ANGLE, seat),
+                    pool.submit(solder_reach, b, level - LEVEL_DROP, BAD_ANGLE, seat)) for k, (b, seat) in todo.items()}
+        done = {k: (u.result(), u.result() & s.result()) for k, (u, s) in jobs.items()}
+    for w, block, key in zip(jig.windows, blocks, keys):
+        usual, sure = (_to_grid(jig, w, block, hit) for hit in done[key])
+        w.width, tight = _widths(w)
+        w.state = np.where(w.mask, np.where(sure & ~tight, 3, np.where(usual, 2, 1)), 0).astype(np.int8)
+        rim = w.state[w.rim]
+        w.touch = float((rim == 3).mean())
+        w.why = [name for name, on in (
+            (NO_REACH, (rim >= 2).mean() < 0.5), (EDGE, (rim >= 2).mean() >= 0.5 and (w.mask & usual & ~sure).sum() > 0.2 * w.mask.sum()),
+            (SLIM, w.width < WIDE * w.seat), (CORNER, (tight & w.rim).sum() > 0.2 * w.rim.sum()), (GAS, not vent)) if on]
+        w.status = BAD if NO_REACH in w.why or w.width < NARROW * w.seat else WARN if w.why or w.touch < 0.8 else GOOD
+        near = near_wall(w.mask, PIN_WALL / GRID) if w.pins else None
         for p in w.pins:
-            z = float(np.nanmax(np.where(p.mask & w.mask, u, np.nan)))
-            p.status = GOOD if z >= w.seat else WARN if z >= p.tip else BAD
+            s = w.state[p.mask & w.mask]
+            best = int(s.max()) if len(s) else 1
+            p.status = BAD if best == 1 else GOOD if best == 3 and vent and not near[p.mask].any() else WARN
         if w.pins:
             seen = {p.status for p in w.pins}
-            w.status = BAD if BAD in seen else WARN if WARN in seen else GOOD
-        else:
-            w.status = GOOD if w.touch >= 0.8 else WARN if (rim >= w.seat - PIN_LENGTH).mean() >= 0.5 else BAD
-
-
-def cell_status(w: Window) -> np.ndarray:
-    """0 = ngoài cửa, 1 = đỏ, 2 = vàng (tới tầm chân linh kiện), 3 = xanh (chạm PCB)."""
-    r = np.nan_to_num(w.reach, nan=-1e9)
-    return np.where(~w.mask, 0, np.where(r >= w.seat, 3, np.where(r >= w.seat - PIN_LENGTH, 2, 1)))
+            if WARN in seen and any(near[p.mask].any() for p in w.pins):
+                w.why.append(PIN_NEAR)
+            w.status = BAD if BAD in seen else WARN if WARN in seen or w.status != GOOD else GOOD

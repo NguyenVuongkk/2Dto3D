@@ -35,10 +35,8 @@ ZH_HAN_SONG = {
         "面积",
     "Đánh giá":
         "评估",
-    "Chạm sát thành":
-        "靠壁接触",
-    "Phần mặt PCB trong dải 3 mm sát thành cửa có thiếc chạm tới.":
-        "窗口壁内侧 3 mm 带状区域中锡接触到的 PCB 面比例。",
+    "Chắc lên thiếc":
+        "确定上锡率",
     "Chân":
         "引脚",
     "Đạt":
@@ -55,12 +53,6 @@ ZH_HAN_SONG = {
         "对所选窗口运行 CFD",
     "Dừng":
         "停止",
-    "thiếc chạm PCB":
-        "锡接触 PCB",
-    "tới tầm chân linh kiện":
-        "达到引脚高度",
-    "không tới":
-        "未达到",
     "Kết quả để tham khảo, chưa đối chiếu với jig hàn thật. Không dùng thay cho hàn thử.":
         "结果仅供参考，尚未与实际焊接对照，不能代替试焊。",
     "Hiện kết quả kiểm tra nhanh":
@@ -119,4 +111,28 @@ ZH_HAN_SONG = {
         "CFD 没有结果。",
     "Kết quả CFD không khớp lưới.":
         "CFD 结果与网格不匹配。",
+    "Phần dải 3 mm sát thành cửa mà thiếc vẫn tới được cả khi sóng thấp hơn 0.5 mm và vách jig đẩy thiếc mạnh hơn.":
+        "窗口靠壁 3 mm 带状区域中，即使波峰低 0.5 mm 且治具壁排斥锡更强，锡仍能到达的比例。",
+    "{w}: rộng {a} mm, sâu {b} mm tới PCB.":
+        "{w}：宽 {a} mm，到 PCB 深 {b} mm。",
+    "Dễ lên thiếc.":
+        "容易上锡。",
+    "Thiếc không vào tới PCB.":
+        "锡到不了 PCB。",
+    "Mức sóng sát giới hạn: sóng thấp đi một chút là thiếc không tới.":
+        "波峰高度接近极限：波峰稍低锡就到不了。",
+    "Cửa hẹp so với chiều sâu: nên mở rộng cửa.":
+        "窗口相对深度太窄：建议加宽窗口。",
+    "Có góc / khe hẹp thiếc khó vào.":
+        "有锡难以进入的窄角 / 窄缝。",
+    "PCB kín, khí dễ bị kẹt trong cửa.":
+        "PCB 密封，气体容易困在窗口内。",
+    "Có chân cách thành cửa dưới 2.5 mm.":
+        "有引脚距窗口壁不足 2.5 mm。",
+    "chắc lên thiếc":
+        "确定上锡",
+    "chưa chắc":
+        "不确定",
+    "thiếc không tới":
+        "锡不到",
 }

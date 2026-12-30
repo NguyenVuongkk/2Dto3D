@@ -24,7 +24,7 @@ APP = "Jig 2D → 3D"
 COLORS = {1: "#e5484d", 2: "#f5b700", 3: "#2fa84f"}              # đỏ, vàng, xanh
 STATUS = {geo.GOOD: ("Đạt", COLORS[3]), geo.WARN: ("Cần xem", COLORS[2]), geo.BAD: ("Nguy cơ", COLORS[1])}
 JIG_COLOR, PICK_COLOR = "#b9a27a", "#3b82f6"
-HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chạm sát thành", "Chân", "CFD")
+HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chắc lên thiếc", "Chân", "CFD")
 
 
 def cells_mesh(jig, state, z):
@@ -100,7 +100,7 @@ class WaveWindow(QtWidgets.QWidget):
 
         self.table = QtWidgets.QTableWidget(0, len(HEAD))
         self.table.setHorizontalHeaderLabels([tr(h) for h in HEAD])
-        self.table.horizontalHeaderItem(3).setToolTip(tr("Phần mặt PCB trong dải 3 mm sát thành cửa có thiếc chạm tới."))
+        self.table.horizontalHeaderItem(3).setToolTip(tr("Phần dải 3 mm sát thành cửa mà thiếc vẫn tới được cả khi sóng thấp hơn 0.5 mm và vách jig đẩy thiếc mạnh hơn."))
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -109,10 +109,14 @@ class WaveWindow(QtWidgets.QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self._selected)
         lay.addWidget(self.table, 1)
+        self.lbl_why = QtWidgets.QLabel()                  # vì sao cửa đang chọn bị hạ mức
+        self.lbl_why.setWordWrap(True)
+        lay.addWidget(self.lbl_why)
 
         self.ck_vent = QtWidgets.QCheckBox(tr("PCB có lỗ thoát khí trong cửa hàn"))
         self.ck_vent.setChecked(True)
         self.ck_vent.setToolTip(tr("Lỗ chân linh kiện cho khí thoát lên. Bỏ tích = PCB kín, khí bị nhốt trong cửa (trường hợp xấu nhất)."))
+        self.ck_vent.toggled.connect(lambda *_: self.recheck())
         lay.addWidget(self.ck_vent)
         row = QtWidgets.QHBoxLayout()
         self.b_run = QtWidgets.QPushButton(tr("Chạy CFD cửa đang chọn"))
@@ -132,7 +136,7 @@ class WaveWindow(QtWidgets.QWidget):
         self.lbl_info.setWordWrap(True)
         lay.addWidget(self.lbl_info)
         legend = QtWidgets.QLabel("  ".join(f'<span style="color:{COLORS[k]}">■</span> {tr(t)}' for k, t in (
-            (3, "thiếc chạm PCB"), (2, "tới tầm chân linh kiện"), (1, "không tới"))))
+            (3, "chắc lên thiếc"), (2, "chưa chắc"), (1, "thiếc không tới"))))
         lay.addWidget(legend)
         note = QtWidgets.QLabel(tr("Kết quả để tham khảo, chưa đối chiếu với jig hàn thật. Không dùng thay cho hàn thử."))
         note.setWordWrap(True)
@@ -233,8 +237,8 @@ class WaveWindow(QtWidgets.QWidget):
     def recheck(self, reset=False):
         if self.jig is None:
             return
-        level = self.sp_level.value()
-        busy.run(self, tr("Đang tính..."), lambda: geo.check(self.jig, level))
+        level, vent = self.sp_level.value(), self.ck_vent.isChecked()
+        busy.run(self, tr("Đang tính..."), lambda: geo.check(self.jig, level, vent))
         self.fill_table()
         self.redraw(reset)
 
@@ -256,12 +260,21 @@ class WaveWindow(QtWidgets.QWidget):
                 self.table.setItem(r, c, it)
         self.table.blockSignals(False)
         self.table.selectRow(old if 0 <= old < len(self.jig.windows) else 0)
+        self._show_why()
 
     def current(self):
         r = self.table.currentRow()
         return self.jig.windows[r] if self.jig is not None and 0 <= r < len(self.jig.windows) else None
 
+    def _show_why(self):
+        w = self.current()
+        if w is None:
+            return
+        text = tr("{w}: rộng {a} mm, sâu {b} mm tới PCB.", w=w.name, a=f"{w.width:.1f}", b=f"{w.seat:.1f}")
+        self.lbl_why.setText(" ".join([text] + [tr(t) for t in w.why or [geo.EASY]]))
+
     def _selected(self):
+        self._show_why()
         self.redraw(False)
 
     def redraw(self, reset=False):
@@ -279,7 +292,7 @@ class WaveWindow(QtWidgets.QWidget):
         show_cfd = self.cb_show.currentData() == "cfd"
         for w in jig.windows:
             res = self.results.get(w.name) if show_cfd else None
-            state = res.on_grid(jig, w) if res else geo.cell_status(w)
+            state = res.on_grid(jig, w) if res else w.state
             pl.add_mesh(cells_mesh(jig, state, w.seat), scalars="mau", rgb=True, lighting=False, render=False,
                         opacity=0.35 if show_cfd and not res else 1.0, reset_camera=False)
             for p in w.pins:

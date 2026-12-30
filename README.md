@@ -28,20 +28,29 @@ Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ đ
 2. **Chọn STEP PCB có linh kiện** (không bắt buộc; mặt hàn quay xuống -Z): PCB được tự đặt vào từng hốc (thử 4 góc xoay), chân
    linh kiện nhô xuống dưới bo được tô màu riêng. Khớp hốc dưới 90% thì báo và không gán chân.
 3. Sửa **Độ ngập** (tính từ đáy jig; mặc định = mặt dưới PCB + 2/3 bề dày PCB 1.6 mm), màu đổi theo.
-4. Chọn 1 cửa hàn trong bảng → **Chạy CFD cửa đang chọn** để xem có tính khí kẹt, dòng chảy, tốc độ và hướng chạy.
+4. Bấm từng cửa trong bảng để xem bề rộng, chiều sâu và **lý do** bị hạ mức. Không bắt buộc: **Chạy CFD cửa đang chọn**.
 
 | Màu | Ý nghĩa |
 |---|---|
-| Xanh | Thiếc chạm mặt dưới PCB |
-| Vàng | Thiếc chỉ tới tầm đầu chân linh kiện (chân phải kéo thiếc lên) |
+| Xanh | Chắc lên thiếc: vẫn tới PCB cả khi sóng thấp hơn 0.5 mm và vách jig đẩy thiếc mạnh hơn |
+| Vàng | Chưa chắc: bình thường thì tới, gặp trường hợp xấu thì không; hoặc góc / khe hẹp hơn chiều sâu |
 | Đỏ | Thiếc không tới |
 
-Đánh giá và số % (cả kiểm tra nhanh lẫn CFD) chỉ tính **dải 3 mm sát thành cửa**: chỗ đó khó lên thiếc nhất, đạt thì giữa cửa cũng
-đạt. Hình 3D vẫn tô màu cả cửa.
+| Đánh giá | Khi nào |
+|---|---|
+| Đạt | Rộng từ 1.7 lần chiều sâu (đáy jig → mặt dưới PCB) và ít nhất 80% dải 3 mm sát thành xanh |
+| Cần xem | Rộng 1.0 – 1.7 lần chiều sâu, mức sóng sát giới hạn, nhiều góc hẹp, PCB kín khí, hoặc chân cách thành dưới 2.5 mm |
+| Nguy cơ | Thiếc không vào tới PCB, hoặc cửa hẹp hơn chiều sâu |
 
-Kiểm tra nhanh tính mặt thiếc cân bằng: vách jig không thấm thiếc nên cửa càng hẹp thiếc càng bị ghìm xuống; chưa xét khí kẹt.
-Mức vách đẩy thiếc (góc thấm ướt 105°) được chọn cho gần với CFD, chưa theo jig hàn thật: nếu vách đẩy mạnh hơn thì cửa báo xanh
-vẫn có thể thiếu thiếc. Cửa đỏ / vàng hãy chạy CFD hoặc hàn thử.
+"Rộng" = đường kính vòng tròn lớn nhất lọt trong cửa. Cách tính: hình cân bằng của thiếc lỏng (sức căng mặt ngoài + trọng lượng)
+trong khối 3D của cửa, có trần PCB và mặt vát đáy jig. Nguồn các ngưỡng (thiếc không chì):
+- Bề rộng / chiều sâu 1.0 và 1.7: quy tắc của nhà làm jig ([Macaos/Elprint](https://manuals.macaos.com/modules/pallet/guidelines)).
+- Chân cách thành 2.5 mm: cùng nhà trên; thí nghiệm của
+  [Celestica](https://www.electronics.org/system/files/technical_resource/E5%26S17_02.pdf) cho thấy càng gần thành càng nhiều lỗi.
+- Góc thấm của thiếc trên vật liệu jig (135°, xấu 150°): **giả định**, không tìm được số đo công bố. Cần ảnh hàn thật để chỉnh.
+
+Kiểm tra nhanh chưa tính khí kẹt (chỉ cảnh báo khi bỏ tích "PCB có lỗ thoát khí"), nhiệt, flux, lực đẩy của sóng.
+Số % của CFD cũng chỉ tính dải 3 mm sát thành. CFD không phải chuẩn: kết quả đổi nhiều theo cỡ lưới và hướng vách.
 CFD coi PCB phẳng ép sát jig; chưa xét nhiệt, flux, thiếc đông đặc, bắc cầu và lúc jig rời sóng.
 
 CFD cần **OpenFOAM** (miễn phí): chạy `cai_openfoam.bat` 1 lần (cài WSL + Ubuntu 24.04, có thể phải khởi động lại máy). Cỡ lưới

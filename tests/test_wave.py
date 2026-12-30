@@ -39,22 +39,75 @@ def test_finds_windows_and_seat(jig):
     assert geo.default_level(jig) == pytest.approx(4.1)
 
 
-def test_narrow_slot_matches_capillary_formula():
-    """Rãnh dài rộng w: lực vách cân bằng cột thiếc -> mức trung bình thấp hơn sóng 2·a²·|cosθ|/w."""
-    w = 6.0
-    u = geo.solder_surface(np.ones((400, int(w / geo.GRID)), bool), 10.0)
-    drop = 10.0 - u[180:220].mean()
-    assert drop == pytest.approx(2 * geo.A2 * abs(np.cos(np.radians(geo.QUICK_ANGLE))) / w, rel=0.02)
+def slots(depth, widths, turn=0):
+    """Các khe dài (vách đứng) sâu `depth` tới PCB, xếp theo bề rộng."""
+    m = box(0, 0, 0, 160, 60, depth + 2) - box(5, 5, depth, 155, 55, depth + 3)
+    x = 10
+    for w in widths:
+        m -= box(x, 14, -1, x + w, 46, depth + 1).translate((-x - w / 2, -30, 0)).rotate((0, 0, turn)).translate((x + w / 2, 30, 0))
+        x += w + (10 if not turn else 30)
+    return sorted(geo.jig_from_mesh(*mesh(m)).windows, key=lambda w: w.box[0]), m
 
 
-def test_wide_window_wets_narrow_does_not(jig):
-    geo.check(jig, 3.5)
+def test_slot_width_rule_and_capillarity():
+    """Khe đủ rộng (>= 1.7 lần chiều sâu) đạt, khe hẹp bị cảnh báo, khe quá hẹp thiếc không vào."""
+    _, m = slots(5.0, (2, 5, 8.5, 11))
+    jig = geo.jig_from_mesh(*mesh(m))
+    geo.check(jig, 6.1)
+    got = [w.status for w in sorted(jig.windows, key=lambda w: w.box[0])]
+    assert got == [geo.BAD, geo.WARN, geo.GOOD, geo.GOOD]
+    tiny = min(jig.windows, key=lambda w: w.area)
+    assert geo.NO_REACH in tiny.why and set(np.unique(tiny.state)) == {0, 1}
+
+
+def test_slanted_wall_same_as_straight():
+    """Vách xiên bị cắt bậc thang trên lưới: khe xoay 45° phải cho cùng kết quả với khe thẳng."""
+    res = []
+    for turn in (0, 45):
+        _, m = slots(4.0, (6,), turn)
+        jig = geo.jig_from_mesh(*mesh(m))
+        w = jig.windows[0]
+        res.append([geo.solder_reach(geo._block(jig, w), level, 135, w.seat).any() for level in (4.05, 4.6, 5.1)])
+    assert res[0] == res[1]
+
+
+def test_wave_below_pcb_never_wets(jig):
+    geo.check(jig, 2.9)
+    assert all(w.status == geo.BAD and w.touch == 0 and w.state.max() == 1 for w in jig.windows)
+
+
+def test_levels_and_vent(jig):
     big, small = sorted(jig.windows, key=lambda w: -w.area)
-    assert big.touch > 0.6 and small.touch == 0
-    assert set(np.unique(geo.cell_status(big))) <= {0, 1, 2, 3}
-    before = small.touch
-    geo.check(jig, 8.0)
-    assert small.touch > before and small.status == geo.GOOD
+    geo.check(jig, 4.1)
+    assert big.status == geo.GOOD and big.why == [] and small.status == geo.WARN and geo.SLIM in small.why
+    assert big.width == pytest.approx(30, abs=0.6) and small.width == pytest.approx(5, abs=0.3)
+    geo.check(jig, 3.2)                                                  # sóng chỉ nhỉnh hơn PCB: hết phần dư
+    assert big.status == geo.WARN and geo.EDGE in big.why
+    geo.check(jig, 4.1, vent=False)
+    assert big.status == geo.WARN and big.why == [geo.GAS]
+
+
+def test_height_map_matches_exact_heights():
+    top, bot, solid = geo.height_map(*mesh(box(0, 0, 1, 10, 10, 4) - box(3, 3, 3, 7, 7, 5)), -1, -1, 48, 48)
+    assert solid.sum() == 1600 and np.allclose(bot[solid], 1)
+    assert (np.isclose(top[solid], 3)).sum() == 256 and np.isclose(top[solid], 4).sum() == 1344
+
+
+def test_step_reads_fast_and_falls_back(tmp_path, monkeypatch):
+    """Đọc không vá hình trước; lưới hở thì tự đọc lại có vá."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from jig2d3d.core import step_part
+    path = str(tmp_path / "a.step")
+    wr = STEPControl_Writer()
+    wr.Transfer(BRepPrimAPI_MakeBox(50.0, 40.0, 5.0).Shape(), STEPControl_AsIs)
+    wr.Write(path)
+    asked, real = [], step_part.read_step_shape
+    monkeypatch.setattr(step_part, "read_step_shape", lambda p, heal=True: asked.append(heal) or real(p, heal))
+    assert geo._read_plate(path, True)[1] == 0 and asked == [False]
+    asked.clear()
+    monkeypatch.setattr(geo, "_closed", lambda t: False)
+    assert geo._read_plate(path, True)[1] == 0 and asked == [False, True]
 
 
 def test_pcb_is_rotated_into_pocket_and_pins_assigned(jig):
@@ -104,8 +157,8 @@ def test_score_counts_only_rim(jig):
     d = np.hypot(j, i)
     inner = np.s_[8:-8, 8:-8]                              # xa mép ngoài: chỉ còn khoảng cách tới ô thủng ở giữa
     assert ((d <= 5) & hole)[inner].tolist() == geo.near_wall(hole, 5)[inner].tolist()
-    geo.check(jig, 3.5)
-    assert big.touch < (big.reach[big.mask] >= big.seat).mean()
+    geo.check(jig, 3.2)
+    assert big.touch == (big.state[big.rim] == 3).mean()
 
 
 def test_wsl_path():
