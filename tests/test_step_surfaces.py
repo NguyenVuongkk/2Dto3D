@@ -412,3 +412,57 @@ def test_fins_are_cut_before_finding_curves():
     half = [e for f in out for lp in f for e in zip(lp, lp[1:] + lp[:1])]
     assert len(out) == 6 and all((b, a) in half for a, b in half)
     assert len({v for e in half for v in e}) == 5
+
+
+def _edge_gap(body) -> float:
+    """Chỗ cạnh lệch xa mặt nhất (mm). SolidWorks chỉ khâu được thành khối đặc khi mọi cạnh nằm khít trên 2 mặt kề."""
+    import numpy as np
+    pts, worst = np.array(body.points), 0.0
+    for f in body.faces:
+        for e, _ in (h for lp in f.loops for h in lp):
+            a, b, arc = body.edges[e]
+            for t in np.linspace(0, 1, 7):
+                if arc:
+                    cx, cy, r, sweep = arc
+                    w = math.atan2(pts[a][1] - cy, pts[a][0] - cx) + math.radians(sweep) * t
+                    p = np.array([cx + r * math.cos(w), cy + r * math.sin(w), pts[a][2]])
+                elif e in body.curves:
+                    c = np.array(body.curves[e])
+                    n = len(c) - 1
+                    p = sum(math.comb(n, k) * t ** k * (1 - t) ** (n - k) * c[k] for k in range(n + 1))
+                else:
+                    p = pts[a] * (1 - t) + pts[b] * t
+                if f.kind == "plane":
+                    d = f.normal @ (p - pts[f.origin])
+                else:
+                    cx, cy, r0, k, *_ = f.surf
+                    d = (math.hypot(p[0] - cx, p[1] - cy) - r0 - k * p[2]) / math.hypot(1, k)
+                worst = max(worst, abs(float(d)))
+    return worst
+
+
+def test_edges_lie_on_their_faces(tmp_path):
+    """Đỉnh giao khối lệch vài phần trăm mm, giao tuyến mặt côn ghi thành đoạn thẳng: SolidWorks nhập tấm thành hàng
+    nghìn mặt rời, mọi cạnh hiện xanh."""
+    from jig2d3d.core import step_mesh
+    from jig2d3d.core.solid import build_solid
+    from jig2d3d.core.step_surfaces import arc_centers, closed
+
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (143.7, 0), (143.7, 141.3), (0, 141.3)], close=True, dxfattribs={"layer": "PHOI 5"})
+    for y in (20.13, 73.47):
+        _wavy(m, "THR", 21.37, y, 100, 46)
+        _wavy(m, "BOT V120 sau 2.6", 21.37, y, 100, 46, 0.2)
+    for k in range(4):                                      # nét khắc nhỏ cắt chéo nhau như nét chữ
+        x = 30.03 + 7.1 * k
+        for pts in ([(x, 5.01), (x + 1.3, 9.2), (x + 2.9, 5.4)], [(x + .4, 6.7), (x + 2.6, 7.1)], [(x + 1.2, 4.6), (x + 1.9, 9.6)]):
+            m.add_lwpolyline(pts, dxfattribs={"layer": "TOP V90 sau 0.15"})
+    doc.saveas(tmp_path / "a.dxf")
+    model = JigModel(str(tmp_path / "a.dxf"))
+    verts, tris, _ = build_solid(model, coarse=0.05)
+    body = step_mesh._solid_body(verts, step_mesh._clean_faces(verts, tris), arc_centers(model))
+    assert closed(body) and body.curves
+    assert _edge_gap(body) < 1e-3
+    step_mesh.save_step_mesh(str(tmp_path / "a.step"), verts, tris, centers=arc_centers(model))
+    assert _faces(tmp_path / "a.step")[1]

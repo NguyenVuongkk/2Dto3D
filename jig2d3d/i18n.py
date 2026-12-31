@@ -334,6 +334,14 @@ ZH = {
     "Mặt trên tấm BASE bộ phụ so với mặt trên tấm BASE bộ chính: dương là cao hơn, âm là thấp hơn. "
     "Cả bộ phụ dời theo, bản vẽ DXF không bị sửa":
         "副组 BASE 底板上表面相对主组 BASE 上表面：正数更高，负数更低。整个副组随之移动，不会修改 DXF 图纸",
+    "Ẩn tiêu chuẩn": "隐藏标准件", "Hiện tiêu chuẩn": "显示标准件", "Ẩn tất cả": "全部隐藏",
+    "Ẩn va chạm": "隐藏干涉", "Hiện va chạm ({n})": "显示干涉（{n}）",
+    "Ẩn / hiện tất cả linh kiện tiêu chuẩn. Linh kiện ẩn cũng không vào PDF, Excel, STEP":
+        "隐藏 / 显示所有标准件。隐藏的零件也不会输出到 PDF、Excel、STEP",
+    "Ẩn tất cả linh kiện, rồi tích lại trong bảng những cái cần xem. Linh kiện ẩn cũng không vào PDF, Excel, STEP":
+        "隐藏所有零件，再在表中勾选需要查看的。隐藏的零件也不会输出到 PDF、Excel、STEP",
+    "Ẩn / hiện tất cả kết quả kiểm tra va chạm: vùng đỏ trên hình 3D và các dòng báo chạm nhau":
+        "隐藏 / 显示所有干涉检查结果：3D 中的红色区域和干涉提示",
     "Ẩn": "隐藏", "Ẩn cả {n} cái giống nhau": "隐藏全部 {n} 个相同零件",
     "Hiện tất cả": "全部显示", "Hiện tất cả ({n} đang ẩn)": "全部显示（已隐藏 {n} 个）",
     "Hiện lại mọi linh kiện đã ẩn (bấm Ẩn trên hình 3D hoặc bỏ tích trong bảng)": "重新显示所有已隐藏的零件（在 3D 中点“隐藏”或在表中取消勾选的）",

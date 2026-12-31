@@ -16,7 +16,7 @@ from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from .step_surfaces import Body, build_body, closed, cut_fins, open_facets
+from .step_surfaces import Body, build_body, closed, cut_fins, open_facets, split_joints
 
 
 log = logging.getLogger("jig2d3d")
@@ -447,7 +447,14 @@ class _StepFile:
         edge_ids = {}
         for e in used_edges:
             a, b, arc = body.edges[e]
-            if arc is None:
+            if e in body.curves:
+                ctrl = body.curves[e]
+                ids = [pid[a], *(ent(f"CARTESIAN_POINT('',({x:.6f},{y:.6f},{z:.6f}))") for x, y, z in ctrl[1:-1]), pid[b]]
+                n = len(ids)
+                curve = ent(f"B_SPLINE_CURVE_WITH_KNOTS('',{n - 1},({','.join(f'#{i}' for i in ids)}),.UNSPECIFIED.,"
+                            f".F.,.F.,({n},{n}),(0.,1.),.UNSPECIFIED.)")
+                edge_ids[e] = ent(f"EDGE_CURVE('',#{vid[a]},#{vid[b]},#{curve},.T.)")
+            elif arc is None:
                 dx, dy, dz = (q - p for p, q in zip(pts[a], pts[b]))
                 L = (dx * dx + dy * dy + dz * dz) ** 0.5 or 1e-9
                 vec = ent(f"VECTOR('',#{direction(dx / L, dy / L, dz / L)},{L:.6f})")
@@ -559,7 +566,7 @@ class _StepFile:
             fh.write("\n".join(head + self.lines + ["ENDSEC;", "END-ISO-10303-21;", ""]))
 
 
-RETRY = 6             # số lần thử trả bớt mặt cong về mặt phẳng khi khối ghép không kín
+RETRY = 10            # số lần thử trả bớt mặt cong về mặt phẳng khi khối ghép không kín
 
 
 def _solid_body(verts, faces, centers) -> Body:
@@ -570,15 +577,22 @@ def _solid_body(verts, faces, centers) -> Body:
     faces = [f for f, n in zip(faces, normals) if n is not None]
     normals = [n for n in normals if n is not None]
     if centers is not None and len(centers):
+        verts, faces, normals = split_joints(verts, faces, normals, centers)
         skip: set = set()
+        spare = None
         for _ in range(RETRY):
             body = build_body(verts, faces, normals, centers, skip)
-            if closed(body):
+            whole = closed(body)
+            more = (body.stuck if whole else open_facets(body)) - skip
+            if whole and not more:
                 return body
-            more = open_facets(body) - skip
+            if whole:
+                spare = body                    # còn cạnh chưa nằm khít trên mặt cong: vẫn dùng được nếu hết cách
             if not more:
                 break
             skip |= more
+        if spare is not None:
+            return spare
         log.warning("Ghép mặt cong không kín, ghi khối này bằng mặt phẳng.")
     return build_body(verts, faces, normals, np.zeros((0, 2)))
 

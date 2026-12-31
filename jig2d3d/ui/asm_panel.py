@@ -11,7 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..core import alias_memory, extra_store
 from ..core.assembly import Assembly, auto_step, explode_offsets, has_own_step, manual_ranks, move_step, save_positions, set_row_order, set_side, set_tier_height, tier_code
 from ..core.asm_views import SIDES, export_front_view, export_side_views
-from ..core.bom import (ExtraRow, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
+from ..core.bom import (ExtraRow, is_standard, machined_parts, move_to_extra, part_code_of, shape_key, remove_row, row_parts, standard_parts,
                         strip_standard)
 from ..core.materials import material_label
 from ..core.part_colors import PART_COLORS, part_rgb
@@ -1099,6 +1099,7 @@ class AssemblyView(QtWidgets.QWidget):
         self.plotter.interactor.installEventFilter(self)
         self.section.arrow.watch()             # sau cùng: bấm trúng mũi tên thì không chọn linh kiện / mặt đo
         self._active_hit: tuple[str, str] | None = None
+        self.show_hits = True                    # nút Ẩn va chạm ở bảng bên phải
         shapes: dict[int, tuple] = {}                    # ốc, chốt lặp lại dùng chung 1 lưới (toạ độ riêng)
         for p in asm.parts:
             if id(p.verts) not in shapes:
@@ -1254,7 +1255,7 @@ class AssemblyView(QtWidgets.QWidget):
             self.plotter.remove_actor(name, render=False)
         self._hit_actors = []
         self._hits_cut = self.section.axis is not None
-        if self.sl.value() != 0 or not self.asm.interferences:
+        if self.sl.value() != 0 or not self.show_hits or not self.asm.interferences:
             return
         for idx, (ba, bb, _, iv, it) in enumerate(self.asm.interferences):
             if len(it) == 0:
@@ -1295,6 +1296,7 @@ class AssemblyView(QtWidgets.QWidget):
             pass
 
 
+HIT_TEXT = "chạm nhau"      # có trong mọi báo lỗi của phần kiểm tra va chạm (assembly.py)
 ISSUE_ROWS = 3         # số dòng cảnh báo hiện cùng lúc
 
 
@@ -1399,6 +1401,12 @@ class AssemblyEditor(QtWidgets.QWidget):
         row.addSpacing(12)
         row.addWidget(self.btn_excel)
         row.addWidget(self.btn_show_all)
+        self.btn_hide_std, self.btn_hide_all, self.btn_hits = (QtWidgets.QPushButton() for _ in range(3))
+        for b, fn in ((self.btn_hide_std, self.toggle_standard), (self.btn_hide_all, self.hide_all),
+                      (self.btn_hits, self.toggle_hits)):
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            row.addWidget(b)
         row.addStretch(1)
         row.addWidget(names)
         v.addLayout(row)                                 # ngoài vùng cuộn: bảng dài vẫn thấy nút hiện tất cả
@@ -1584,6 +1592,40 @@ class AssemblyEditor(QtWidgets.QWidget):
             p.shown = False
         self._clicked_3d(None)
         self._sync_shown()
+
+    def hide_all(self):
+        """Ẩn hết để rồi chỉ tích lại vài linh kiện cần xem."""
+        self.hide_parts(self.asm.parts)
+
+    def toggle_standard(self):
+        """Ẩn / hiện lại mọi linh kiện tiêu chuẩn (block lktc_…), kể cả cái đã chuyển sang bảng phụ."""
+        parts = [p for p in self.asm.parts if is_standard(p.block)]
+        if any(p.shown for p in parts):
+            self.hide_parts(parts)
+            return
+        for p in parts:
+            p.shown = True
+        self._sync_shown()
+
+    def toggle_hits(self):
+        """Ẩn / hiện kết quả kiểm tra va chạm: vùng đỏ trên 3D và các dòng "chạm nhau". Chỉ là cách xem, mở lại bản vẽ thì hiện đủ."""
+        self.view.show_hits = not self.view.show_hits
+        self.view.focus_interference(None)
+        self.refresh()
+
+    def _show_hide_buttons(self):
+        std = [p for p in self.asm.parts if is_standard(p.block)]
+        off = bool(std) and not any(p.shown for p in std)
+        self.btn_hide_std.setText(tr("Hiện tiêu chuẩn") if off else tr("Ẩn tiêu chuẩn"))
+        self.btn_hide_std.setToolTip(tr("Ẩn / hiện tất cả linh kiện tiêu chuẩn. Linh kiện ẩn cũng không vào PDF, Excel, STEP"))
+        self.btn_hide_std.setEnabled(bool(std))
+        self.btn_hide_all.setText(tr("Ẩn tất cả"))
+        self.btn_hide_all.setToolTip(tr("Ẩn tất cả linh kiện, rồi tích lại trong bảng những cái cần xem. Linh kiện ẩn cũng không vào PDF, Excel, STEP"))
+        self.btn_hide_all.setEnabled(any(p.shown for p in self.asm.parts))
+        n = sum(HIT_TEXT in i.message for i in self.asm.issues)
+        self.btn_hits.setText(tr("Ẩn va chạm") if self.view.show_hits else tr("Hiện va chạm ({n})", n=n))
+        self.btn_hits.setToolTip(tr("Ẩn / hiện tất cả kết quả kiểm tra va chạm: vùng đỏ trên hình 3D và các dòng báo chạm nhau"))
+        self.btn_hits.setEnabled(n > 0)
 
     def show_all(self):
         for p in self.asm.parts:
@@ -1775,8 +1817,9 @@ class AssemblyEditor(QtWidgets.QWidget):
         hidden = sum(not p.shown for p in self.asm.parts)
         self.btn_show_all.setText(tr("Hiện tất cả ({n} đang ẩn)", n=hidden) if hidden else tr("Hiện tất cả"))
         self.btn_show_all.setEnabled(hidden > 0)
+        self._show_hide_buttons()
         self.item_code.show_auto(project_code(self.asm.only_shown().parts) or self.view.name)
-        key = (get_lang(), self.save_error, self.asm.ordered, self.asm.delivery, self.asm.qr_typed,
+        key = (get_lang(), self.view.show_hits, self.save_error, self.asm.ordered, self.asm.delivery, self.asm.qr_typed,
                [tuple(x[:3]) for x in self.asm.interferences],
                [(i.level, i.message) for i in self.asm.issues])
         if key == self._issues_key:             # không đổi thì để yên: giữ chỗ đang cuộn, dòng đang chọn
@@ -1801,6 +1844,8 @@ class AssemblyEditor(QtWidgets.QWidget):
         hit_pairs = {(ba, bb): (ba, bb) for ba, bb, *_ in self.asm.interferences}
         same: dict[tuple, list[int]] = {}             # cùng 1 câu (14 con ốc cùng chạm đai ốc) -> 1 dòng kèm số lần
         for row, i in enumerate(self.asm.issues):
+            if HIT_TEXT in i.message and not self.view.show_hits:
+                continue
             same.setdefault((i.level, i.message), []).append(row)
         for rows in same.values():
             i = self.asm.issues[rows[0]]

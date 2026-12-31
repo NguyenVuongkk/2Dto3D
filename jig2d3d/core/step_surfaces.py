@@ -33,7 +33,10 @@ APEX = 1e-3           # mm – đỉnh nón
 NEAR_TIP = 0.02       # mm – đỉnh sát đỉnh nón (vụn do giao khối)
 TOL_FLAT = 5e-3       # mm – mảnh kề có mọi đỉnh cách mặt phẳng không quá mức này thì thuộc mặt phẳng đó
 SETTLE = 0.06         # mm – đưa đỉnh về đúng các mặt quanh nó, không dời xa hơn thế…
-SLIDE = 0.4           # mm – …trừ khi về được đúng giao tuyến (2 mặt côn gặp nhau rất thoải thì phải trượt xa hơn)
+EXACT = 1e-4          # mm – đỉnh, cạnh lệch khỏi mặt quá mức này thì SolidWorks không khâu được thành khối đặc
+NEAR = 1e-3           # mm – 2 mặt tiếp tuyến lệch nhau chưa tới mức này: đỉnh nằm giữa, SolidWorks vẫn khâu được
+SMALL = 1.0           # mm² – mặt nhỏ hơn (nét khắc) còn lệch thì chia tam giác, mặt lớn thì không để khỏi hiện nan quạt
+SLIDE = 0.8           # mm – …trừ khi về được đúng giao tuyến (2 mặt côn gặp nhau rất thoải thì phải trượt xa hơn)
 
 
 @dataclass
@@ -52,6 +55,8 @@ class Body:
     points: list                                  # [(x, y, z)]
     edges: list = field(default_factory=list)     # [(va, vb, None | (cx, cy, r, sweep))], sweep>0: CCW quanh +Z
     faces: list = field(default_factory=list)
+    curves: dict = field(default_factory=dict)    # cạnh thẳng thực ra cong: chỉ số cạnh -> điểm điều khiển Bézier
+    stuck: set = field(default_factory=set)       # mảnh lưới của mặt cong có cạnh không nằm khít trên mặt
 
 
 class Centers(np.ndarray):
@@ -242,7 +247,7 @@ def _fit(p, normal, centers, cen, known, apexes):
         d_low = sum(d[i] for i in low) / len(low)
         k = ((sum(d[i] for i in high) / len(high) - d_low)
              / (sum(zs[i] for i in high) / len(high) - sum(zs[i] for i in low) / len(low)))
-        if abs(k) < 5e-3:
+        if abs(k) < 0.05:                       # thành trụ bị cắt giữa dây cung, không phải mặt côn (dao V nhọn nhất 10°)
             k = 0.0
         else:
             near = min(SLOPES, key=lambda v: abs(abs(k) - v))
@@ -312,7 +317,7 @@ def _group_facets(verts, faces, normals, centers, edge_owner):
             cand[i] = ids
     facet = {}
     for i, ids in cand.items():
-        best = max(ids, key=lambda s: surfs[s][4])
+        best = max(ids, key=lambda s: (surfs[s][5], surfs[s][4]))      # mặt có thật trong bản vẽ hơn mặt đoán trùng hợp
         if surfs[best][4] >= MIN_FACETS or surfs[best][5]:
             facet[i] = best
     todo = list(facet)
@@ -430,63 +435,253 @@ def _area(verts, face) -> float:
     return float(np.linalg.norm(np.cross(p[1:-1], p[2:]).sum(axis=0))) / 2
 
 
-def _settle(verts, faces, normals, comps):
-    """Toạ độ đỉnh mới: mỗi đỉnh nằm đúng trên mọi mặt phẳng / trụ / côn quanh nó. Đỉnh lưới lệch tới vài phần trăm mm
-    (cung chia dây, mí vát, số float32); để lệch thì cạnh không nằm trên mặt, phần mềm CAD không khâu được thành khối."""
-    around = defaultdict(list)                              # đỉnh -> [(pháp tuyến, d) | mảng cong]
-    done = set()
+def _miss(x, surfs) -> float:
+    """Điểm x lệch khỏi mặt xa nhất trong `surfs` bao nhiêu."""
+    return max(abs(float(s[0] @ x) - s[1]) if isinstance(s, tuple)
+               else abs(math.hypot(x[0] - s.center[0], x[1] - s.center[1]) - s.r0 - s.k * x[2]) / math.hypot(1.0, s.k)
+               for s in surfs)
+
+
+def _move(x0, surfs, limit, near=()):
+    """Điểm gần x0 nằm đúng trên mọi mặt trong `surfs` ((pháp tuyến, d) | mảng cong), hoặc None nếu không có / quá xa.
+    near: các đỉnh kề – được đi xa hơn `limit` nếu về đúng chỗ 1 đỉnh kề (điểm nối 2 cung), 2 đỉnh sẽ nhập làm một.
+    Thử bỏ qua chênh lệch giữa 2 mặt gần song song (tiếp tuyến) trước: cắt đúng giao tuyến thì đỉnh chạy đi rất xa."""
+    tip = next((np.array([s.center[0], s.center[1], -s.r0 / s.k]) for s in surfs
+                if not isinstance(s, tuple) and s.k and np.hypot(*(x0[:2] - s.center)) <= NEAR_TIP), None)
+    if tip is not None and np.linalg.norm(tip - x0) <= APEX_SNAP and _miss(tip, surfs) < NEAR:
+        return tip                                          # đỉnh nón: phương bán kính không xác định, đưa về đúng đỉnh
+    starts = [x0] if tip is None else [x0 + (q - x0) * 0.2 for q in near]
+    for start, rcond in itertools.product(starts, (0.05, 1e-7)):
+        x = _solve(start, surfs, rcond)
+        if x is None:
+            continue
+        far = float(np.linalg.norm(x - x0))
+        if far <= limit:
+            return x
+        if far <= SLIDE:
+            same = next((q for q in near if math.dist(x, q) < SAG and _miss(q, surfs) < NEAR), None)
+            if same is not None:
+                return same.copy()
+    return None
+
+
+def _solve(x0, surfs, rcond):
+    """Lặp Newton từ x0 tới điểm nằm trên mọi mặt trong `surfs`; không tới được thì None."""
+    x = x0.copy()
+    for _ in range(12):
+        rows, off = [], []
+        for s in surfs:
+            if isinstance(s, tuple):
+                rows.append(s[0])
+                off.append(float(s[0] @ x) - s[1])
+                continue
+            rel = x[:2] - s.center
+            r = float(np.hypot(*rel))
+            if r < 1e-6:
+                return None
+            size = math.hypot(1.0, s.k)
+            rows.append(np.array([rel[0] / r, rel[1] / r, -s.k]) / size)
+            off.append((r - s.r0 - s.k * float(x[2])) / size)
+        worst = max(map(abs, off))
+        if worst < 1e-9:
+            break
+        x = x - np.linalg.pinv(np.array(rows), rcond=rcond) @ np.array(off)
+        if np.abs(x - x0).max() > 1.0:
+            return None
+    return x if worst < NEAR else None
+
+
+def _settle(verts, faces, normals, comps, loose):
+    """Đưa mỗi đỉnh về đúng trên mọi mặt phẳng / trụ / côn quanh nó. Đỉnh lưới lệch tới vài phần trăm mm (cung chia dây,
+    mí vát, số float32); để lệch thì cạnh không nằm trên mặt, SolidWorks không khâu được thành khối đặc.
+    loose: các mặt phẳng đã nhả (sẽ chia tam giác nên không ràng buộc đỉnh).
+    Đỉnh có quá nhiều mặt đi qua, không thoả hết được thì nhả mặt nhỏ trước, giữ mặt lớn.
+    Trả (toạ độ mới, các mặt phẳng vừa nhả, các mảnh vừa nhả khỏi mặt cong)."""
+    around = defaultdict(list)                              # đỉnh -> [(độ ưu tiên, thứ tự, mặt)]
+    done, surfaces = set(), []
+    out = verts.copy()
     for c in comps:
         done.update(c.facets)
-        for v in {v for i in c.facets for lp in faces[i] for v in lp}:
-            around[v].append(c)
+        surfaces.append((sum(_area(verts, faces[i]) for i in c.facets), c, c, c.facets))
     for i, f in enumerate(faces):
-        if f and i not in done:
+        if f and i not in done and i not in loose:
             ids = list({v for lp in f for v in lp})
             n = normals[i]
-            plane = (n, float(np.median(verts[ids] @ n)))
-            for v in ids:
-                around[v].append(plane)
+            if abs(n[2]) > 0.999:                           # mặt nằm ngang: đúng 1 cao độ, luôn giữ
+                z = float(np.median(verts[ids, 2]))
+                out[ids, 2] = z
+                surfaces.append((math.inf, (np.array([0.0, 0.0, 1.0]), z), i, [i]))
+            else:
+                surfaces.append((_area(verts, f), (n, float(np.median(verts[ids] @ n))), i, [i]))
+    for rank, (area, surf, name, ids) in enumerate(surfaces):
+        for v in {v for i in ids for lp in faces[i] for v in lp}:
+            around[v].append((-area, rank, surf, name))
     short: dict = {}                                        # đỉnh -> cạnh ngắn nhất chạm vào nó
+    beside = defaultdict(list)                              # đỉnh -> các đỉnh kề
     for f in faces:
         for lp in f:
             for a, b in zip(lp, lp[1:] + lp[:1]):
                 n = math.dist(verts[a], verts[b])
                 short[a], short[b] = min(n, short.get(a, n)), min(n, short.get(b, n))
-    out = verts.copy()
-    for c in comps:                                         # tối thiểu: đưa lên mặt tròn theo phương bán kính
-        for v in {v for i in c.facets for v in faces[i][0]}:
-            rel = verts[v][:2] - c.center
-            d = float(np.hypot(*rel))
-            r = c.r0 + c.k * verts[v][2]
-            if d > APEX and abs(d - r) < (TOL_ON if c.k == 0 else TOL_CONE):
-                out[v, :2] = c.center + rel * (r / d)
-    for v, surfs in around.items():
-        x = verts[v].copy()
-        for _ in range(12):
-            rows, off = [], []
-            for s in surfs:
-                if isinstance(s, tuple):
-                    rows.append(s[0])
-                    off.append(float(s[0] @ x) - s[1])
+                beside[a].append(b)
+    free, gone = set(), set()
+    touch = defaultdict(set)                                # đỉnh -> các mảnh chạm vào nó
+    for i in done:
+        for v in faces[i][0]:
+            touch[v].add(i)
+    for v, items in around.items():
+        items.sort(key=lambda t: t[:2])
+        # nét khắc nhỏ dời quá nửa cạnh kề là biên bị xoắn; cung lượn thì điểm nối nằm đúng giữa 2 đỉnh
+        limit = min(SLIDE, short[v] * (0.55 if short[v] > 0.2 else 0.4))
+        near = [out[w] for w in beside[v]]
+        x = _move(out[v], [t[2] for t in items], limit, near)
+        if x is None:
+            kept, x = [], out[v]
+            # cả mặt côn chụm về đỉnh này thì giữ trước: nhả nó ra là hiện nan quạt
+            items.sort(key=lambda t: (t[0] != -math.inf, not (isinstance(t[3], _Comp) and t[3].k and abs(
+                math.dist(out[v][:2], t[3].center)) <= NEAR_TIP), *t[:2]))
+            for t in items:
+                y = _move(out[v], [*kept, t[2]], limit, near)
+                if y is not None:
+                    kept.append(t[2])
+                    x = y
+                elif t[0] == -math.inf:
                     continue
-                rel = x[:2] - s.center
-                r = float(np.hypot(*rel))
-                if r <= NEAR_TIP:                           # đỉnh nón: phương bán kính không xác định
-                    rows = None
-                    break
-                size = math.hypot(1.0, s.k)
-                rows.append(np.array([rel[0] / r, rel[1] / r, -s.k]) / size)
-                off.append((r - s.r0 - s.k * float(x[2])) / size)
-            if rows is None or max(map(abs, off)) < 1e-9:
-                break
-            # 2 mặt gần song song (tiếp tuyến) coi như 1: cắt đúng giao tuyến thì đỉnh chạy đi rất xa
-            x = x - np.linalg.pinv(np.array(rows), rcond=0.05) @ np.array(off)
-        if rows is not None:
-            step = float(np.linalg.norm(x - verts[v]))
-            # nét chữ khắc chỉ cỡ vài phần trăm mm: dời xa so với cạnh kề thì biên mặt bị xoắn
-            if step <= min(SETTLE if max(map(abs, off)) > 1e-5 else SLIDE, short[v] / 4):
-                out[v] = x
+                elif isinstance(t[3], _Comp):
+                    gone |= touch[v].intersection(t[3].facets)
+                else:
+                    free.add(t[3])
+        out[v] = x
+    return out, free, gone
+
+
+def _bent(points, loops, n) -> bool:
+    d = points[[v for lp in loops for v in lp]] @ n
+    return float(np.ptp(d)) > EXACT / 5
+
+
+def _flat_pieces(points, loops, split=True):
+    """Chia 1 mặt phẳng có đỉnh lệch thành các tam giác (tam giác thì luôn phẳng tuyệt đối). Các đỉnh vẫn nằm trên
+    1 mặt phẳng thì để nguyên; split = False: chỉ chỉnh lại hướng mặt, không chia. Trả [(các vòng, pháp tuyến)]."""
+    ids = [v for lp in loops for v in lp]
+    p = np.array([points[v] for v in ids], float)
+    mid = p.mean(axis=0)
+    n = np.linalg.svd(p - mid)[2][2]
+    ring = p[:len(loops[0])]
+    area = np.cross(ring - mid, np.roll(ring, -1, axis=0) - mid).sum(axis=0)
+    if n @ area < 0:
+        n = -n
+    if len(ids) == 3 or not split or np.abs((p - mid) @ n).max() < EXACT / 2:
+        return [(loops, n)]
+    import manifold3d
+    u = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    flat = np.column_stack([p @ u, p @ np.cross(n, u)])
+    cuts = np.cumsum([len(lp) for lp in loops])[:-1]
+    out = []
+    for t in manifold3d.triangulate(np.split(flat, cuts), 1e-7):
+        q = p[t]
+        m = np.cross(q[1] - q[0], q[2] - q[0])
+        size = float(np.linalg.norm(m))
+        out.append(([[ids[k] for k in t]], m / size if size > 1e-12 else n))
     return out
+
+
+def _bezier(points, degree):
+    """Điểm điều khiển đường Bézier bậc `degree` đi qua `degree` + 1 điểm (tham số nút Chebyshev, xem `_nodes`)."""
+    t = _nodes(degree)
+    m = np.array([[math.comb(degree, k) * x ** k * (1 - x) ** (degree - k) for k in range(degree + 1)] for x in t])
+    return np.linalg.solve(m, points)
+
+
+def _nodes(degree):
+    return (1 - np.cos(np.pi * np.arange(degree + 1) / degree)) / 2
+
+
+def _off(f, points, x):
+    """Khoảng cách từ x tới mặt của `f`."""
+    if f.kind == "plane":
+        return float(f.normal @ (x - points[f.origin]))
+    cx, cy, r0, k, _, _ = f.surf
+    return (math.hypot(x[0] - cx, x[1] - cy) - r0 - k * x[2]) / math.hypot(1.0, k)
+
+
+def _slope(f, x):
+    if f.kind == "plane":
+        return f.normal
+    cx, cy, _, k, _, _ = f.surf
+    r = math.hypot(x[0] - cx, x[1] - cy) or 1.0
+    return np.array([(x[0] - cx) / r, (x[1] - cy) / r, -k]) / math.hypot(1.0, k)
+
+
+def _bend_edges(body: Body, corners):
+    """Cạnh thẳng nối 2 đỉnh trên mặt cong mà không trùng đường sinh: thay bằng giao tuyến thật của 2 mặt kề.
+    corners(i): toạ độ các đỉnh của mảnh lưới i. Cạnh không uốn được thì mảnh cong sát nó vào `body.stuck`."""
+    users = defaultdict(list)
+    for f in body.faces:
+        for lp in f.loops:
+            for e, _ in lp:
+                users[e].append(f)
+    points = np.array(body.points, float)
+
+    def stick(e):
+        ends = points[list(body.edges[e][:2])]
+        for f in users[e]:
+            hit = [i for i in f.facets if all(np.abs(corners(i) - p).max(axis=1).min() < 2 * JOIN for p in ends)]
+            body.stuck.update(hit or f.facets)
+
+    for e, fs in users.items():
+        a, b, arc = body.edges[e]
+        if arc is not None or len(fs) != 2 or all(f.kind == "plane" for f in fs):
+            continue
+        p, q = points[a], points[b]
+        if max(abs(_off(f, points, p + (q - p) * t)) for f in fs for t in (0.25, 0.5, 0.75)) < EXACT / 2:
+            continue
+        if any(f.kind == "round" and min(math.dist(v[:2], f.surf[:2]) for v in (p, q)) < 1e-3 for f in fs):
+            continue                                        # đi từ đỉnh nón: là đường sinh, thẳng sẵn
+        way = q - p
+        for degree in (3, 5, 7):
+            pts = []
+            for t in _nodes(degree)[1:-1]:
+                start = p + way * t
+                x = start.copy()
+                for _ in range(12):
+                    miss = np.array([_off(fs[0], points, x), _off(fs[1], points, x), way @ (x - start)])
+                    if np.abs(miss).max() < 1e-10:
+                        break
+                    x = x - np.linalg.pinv(np.array([_slope(fs[0], x), _slope(fs[1], x), way]), rcond=1e-9) @ miss
+                pts.append(x)
+            ctrl = _bezier(np.array([p, *pts, q]), degree)
+            if np.linalg.norm(ctrl - p, axis=1).max() > 2 * np.linalg.norm(way):
+                break                                       # 2 mặt không cắt nhau dọc cạnh này
+            t = np.linspace(0, 1, 12)[1:-1, None]
+            curve = sum(math.comb(degree, k) * t ** k * (1 - t) ** (degree - k) * ctrl[k] for k in range(degree + 1))
+            if max(abs(_off(f, points, x)) for f in fs for x in curve) < (EXACT / 10 if degree < 7 else NEAR):
+                body.curves[e] = ctrl.tolist()
+                break
+        if e not in body.curves:
+            stick(e)
+    # cạnh cong phình qua cạnh khác của 1 mặt phẳng hẹp: mặt tự cắt, SolidWorks bỏ mặt đó
+    t = np.linspace(0, 1, 9)[:-1, None]
+    for f in body.faces:
+        mine = [e for e, _ in f.loops[0] if e in body.curves]
+        if f.kind != "plane" or not mine:
+            continue
+        ring = []
+        for e, fwd in f.loops[0]:
+            if e in body.curves:
+                ctrl = np.array(body.curves[e] if fwd else body.curves[e][::-1])
+                n = len(ctrl) - 1
+                ring.extend(sum(math.comb(n, k) * t ** k * (1 - t) ** (n - k) * ctrl[k] for k in range(n + 1)))
+            else:
+                ring.append(points[body.edges[e][0 if fwd else 1]])
+        ring = np.array(ring)
+        u = np.cross(f.normal, [1.0, 0.0, 0.0] if abs(f.normal[0]) < 0.9 else [0.0, 1.0, 0.0])
+        u /= np.linalg.norm(u)
+        flat = Polygon(np.column_stack([ring @ u, ring @ np.cross(f.normal, u)]))
+        if not flat.is_valid or not flat.exterior.is_ccw:
+            for e in mine:
+                stick(e)
 
 
 def _connected(ids, owner_edge):
@@ -702,7 +897,17 @@ def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> 
     if facet:                               # mảng cong không ghi được thì về mặt phẳng, gộp nốt
         faces, normals = _merge_flat(verts, faces, normals, {i for c in comps for i in c.facets})
 
-    points = verts.tolist()
+    loose: set = set()
+    while True:
+        moved, free, gone = _settle(verts, faces, normals, comps, loose)
+        if not free and not gone:
+            break
+        loose |= free | gone
+        if gone:                            # mảnh nhả khỏi mặt cong thành tam giác phẳng, phần còn lại vẫn cong
+            facet = {i: s for i, s in facet.items() if i not in gone}
+            comps = _components(verts, faces, facet, surfs, centers, owner)
+
+    points = moved.tolist()
     body = Body(points)
     lines: dict = {}
     arcs: dict = {}          # dây cung -> chỉ số cạnh cung
@@ -721,14 +926,6 @@ def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> 
             e = line(a, b)
         return e, body.edges[e][0] == a
 
-    moved = _settle(verts, faces, normals, comps)
-    # đỉnh sát đỉnh nón (lệch vài phần trăm mm) đưa về đúng đỉnh nón: để lệch thì biên mặt côn bị coi là hở
-    for c in comps:
-        if c.k:
-            tip = np.array([c.center[0], c.center[1], -c.r0 / c.k])
-            used = np.array(sorted({v for i in c.facets for v in faces[i][0]}))
-            moved[used[np.linalg.norm(verts[used] - tip, axis=1) < APEX_SNAP]] = tip
-    body.points = points = moved.tolist()
 
     def arc(a, b, center, r, sweep):
         body.edges.append((a, b, (float(center[0]), float(center[1]), float(r), float(sweep))))
@@ -740,7 +937,7 @@ def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> 
     def ring(loop, center):
         key = frozenset(loop)
         if key not in rings:
-            z = float(verts[loop][:, 2].mean())
+            z = float(moved[loop][:, 2].mean())
             r = float(np.hypot(*(moved[loop][:, :2] - center).T).mean())
             p0, p1 = len(points), len(points) + 1
             points.append([float(center[0]) + r, float(center[1]), z])
@@ -793,6 +990,11 @@ def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> 
     for i, f in enumerate(faces):
         if i in done or not f:
             continue
+        if i in loose or abs(normals[i][2]) <= 0.999 and _bent(moved, f, normals[i]):
+            for loops, n in _flat_pieces(points, f, i in loose or _area(verts, f) < SMALL):
+                body.faces.append(Face("plane", [[use(a, b) for a, b in zip(lp, lp[1:] + lp[:1])] for lp in loops],
+                                       normal=n, origin=loops[0][0]))
+            continue
         loops_out = []
         for loop in f:
             r = rings.get(frozenset(loop))
@@ -801,9 +1003,11 @@ def build_body(verts: np.ndarray, faces, normals, centers, skip=frozenset()) -> 
                 loops_out.append(lp if _sweep(verts, loop, r[5]) > 0 else rev(lp))
             else:
                 loops_out.append([use(a, b) for a, b in zip(loop, loop[1:] + loop[:1])])
-        body.faces.append(Face("plane", loops_out, normal=normals[i], origin=f[0][0]))
+        body.faces.append(Face("plane", loops_out, normal=normals[i] if abs(normals[i][2]) <= 0.999
+                               else np.array([0.0, 0.0, math.copysign(1.0, normals[i][2])]), origin=f[0][0]))
     _join_points(body)
     _merge_arcs(body)
+    _bend_edges(body, lambda i: moved[faces[i][0]])
     return body
 
 
@@ -873,6 +1077,112 @@ def _join_points(body: Body):
             f.loops = loops
             faces.append(f)
     body.faces = _drop_fins(faces)
+
+
+def _joints(centers):
+    """Các chỗ 2 cung của bản vẽ nối chữ S (2 đường tròn tiếp xúc ngoài): (tâm c, tâm d) dạng 2 mảng."""
+    known = getattr(centers, "known", None) or {}
+    rows = [(*np.asarray(centers)[h][:2], r) for h, items in known.items() for k, r in items if k == 0 and r > 0]
+    c, d = [], []
+    if rows:
+        a = np.array(rows, float)
+        for i in range(len(a) - 1):
+            b = a[i + 1:]
+            for m in np.nonzero(np.abs(np.hypot(b[:, 0] - a[i, 0], b[:, 1] - a[i, 1]) - b[:, 2] - a[i, 2]) < TOL_ON)[0]:
+                c.append(a[i, :2])
+                d.append(b[m, :2])
+    return np.array(c).reshape(-1, 2), np.array(d).reshape(-1, 2)
+
+
+def split_joints(verts, faces, normals, centers):
+    """Chỗ 2 cung nối chữ S: mảnh cuối cung này và mảnh đầu cung kia đồng phẳng nên lưới gộp làm 1, không mặt cong nào
+    nhận được. Cắt đôi mảnh đó theo đường nối 2 tâm (điểm nối của tường, vát, đường dao đều nằm trên đường này).
+    Trả (đỉnh, faces, normals)."""
+    if centers is None or not len(centers):
+        return verts, faces, normals
+    c, d = _joints(centers)
+    if not len(c):
+        return verts, faces, normals
+    way = d - c
+    way /= np.hypot(way[:, 0], way[:, 1])[:, None]
+    xyz = verts.tolist()
+    faces, normals = [[list(lp) for lp in f] for f in faces], list(normals)
+    edge = {(a, b): i for i, f in enumerate(faces) for lp in f for a, b in zip(lp, lp[1:] + lp[:1])}
+
+    def side(j, v):
+        """Khoảng cách có dấu từ đỉnh v tới đường nối tâm thứ j (j là số hoặc cả mảng)."""
+        return way[j, ..., 0] * (xyz[v][1] - c[j, ..., 1]) - way[j, ..., 1] * (xyz[v][0] - c[j, ..., 0])
+
+    def crossings(lp, n):
+        """[(chỗ nối, vị trí cạnh, điểm cắt)] của các cạnh có 2 đầu nằm trên mặt trụ / côn của 2 cung khác nhau."""
+        flat = math.hypot(n[0], n[1])
+        for m, (e, g) in enumerate(zip(lp, lp[1:] + lp[:1])):
+            p, q = xyz[e], xyz[g]
+            se, sg = side(slice(None), e), side(slice(None), g)
+            for j in np.nonzero((se * sg < 0) & (np.minimum(abs(se), abs(sg)) > JOIN))[0]:
+                f = se[j] / (se[j] - sg[j])
+                x = [a + (b - a) * f for a, b in zip(p, q)]
+                for u, w in ((c[j], d[j]), (d[j], c[j])):
+                    ru, rw = math.dist(x[:2], u), math.dist(x[:2], w)
+                    # mặt nghiêng: bán kính đổi theo cao độ
+                    k = -n[2] / flat * math.copysign(1.0, n[0] * (x[0] - u[0]) + n[1] * (x[1] - u[1]))
+                    if (abs(math.dist(p[:2], u) - ru - k * (p[2] - x[2])) < TOL_ON
+                            and abs(math.dist(q[:2], w) - rw + k * (q[2] - x[2])) < TOL_ON
+                            and math.dist(p[:2], x[:2]) ** 2 <= 8 * SAG_MESH * ru and math.dist(q[:2], x[:2]) ** 2 <= 8 * SAG_MESH * rw):
+                        yield j, m, x
+                        break
+
+    def insert(i, m, x):
+        """Thêm đỉnh x vào giữa cạnh thứ m của mảnh i và của mảnh kề."""
+        lp = faces[i][0]
+        e, g = lp[m], lp[(m + 1) % len(lp)]
+        j = edge.get((g, e))
+        if j is None or j == i:
+            return None
+        v = len(xyz)
+        xyz.append(x)
+        for loop in faces[j]:
+            for h in range(len(loop)):
+                if loop[h] == g and loop[(h + 1) % len(loop)] == e:
+                    loop.insert(h + 1, v)
+                    break
+        edge[(g, v)] = edge[(v, e)] = j
+        edge[(e, v)] = edge[(v, g)] = i
+        lp.insert(m + 1, v)
+        return v
+
+    todo = [i for i, f in enumerate(faces) if len(f) == 1 and abs(normals[i][2]) < 0.95]
+    while todo:
+        i = todo.pop()
+        lp = faces[i][0]
+        found = list(crossings(lp, normals[i]))
+        if not found:
+            continue
+        j, m, x = found[0]
+        other = next(((n, y) for k, n, y in found[1:] if k == j and abs(y[2] - x[2]) > 10 * TOL_Z), None)
+        far = [v for v in lp if abs(side(j, v)) < JOIN and abs(xyz[v][2] - x[2]) > 10 * TOL_Z]
+        if other is None and not far:
+            continue
+        e = lp[other[0]] if other and not far else None
+        t = insert(i, m, x)
+        if t is None:
+            continue
+        v = far[0] if far else insert(i, lp.index(e), other[1])
+        if v is None:
+            continue
+        s = lp.index(t)
+        ring = lp[s:] + lp[:s]
+        h = ring.index(v)
+        if h < 2 or len(ring) - h < 2:
+            continue
+        faces[i] = [ring[:h + 1]]
+        faces.append([ring[h:] + [t]])
+        normals.append(normals[i])
+        for k in (i, len(faces) - 1):
+            r = faces[k][0]
+            edge.update({(a, b): k for a, b in zip(r, r[1:] + r[:1])})
+            todo.append(k)
+    return np.array(xyz), faces, normals
 
 
 def cut_fins(verts, faces):

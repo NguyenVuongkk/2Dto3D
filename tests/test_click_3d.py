@@ -135,3 +135,42 @@ def test_bar_stays_inside_view(ui):
         view._clicked_at = QtCore.QPoint(*at)
         view.offer_hide(asm.parts[1], asm.parts[1:4])
         assert area.contains(view.hide_bar.geometry())
+
+
+def test_hide_standard_and_hide_all(ui):
+    asm, view, ed = ui
+    ed.btn_hide_std.click()
+    assert [p.shown for p in asm.parts] == [True, True, True, True, False, True]
+    assert not view.actors[4].GetVisibility() and "1" in ed.btn_show_all.text() and "Hiện" in ed.btn_hide_std.text()
+    ed.btn_hide_std.click()
+    assert all(p.shown for p in asm.parts) and "Ẩn" in ed.btn_hide_std.text()
+    ed.btn_hide_all.click()
+    assert not any(p.shown for p in asm.parts) and not ed.btn_hide_all.isEnabled()
+    ed.table.item(ed.table.row_of(asm.parts[1]), 0).setCheckState(Qt.Checked)          # chỉ xem lại đúng 1 dòng
+    assert sum(p.shown for p in asm.parts) == 3 and ed.btn_hide_all.isEnabled()
+    ed.btn_show_all.click()
+    assert all(p.shown for p in asm.parts)
+
+
+def test_hide_collision_results(ui):
+    import numpy as np
+    from jig2d3d.core.model import Issue
+    asm, view, ed = ui
+    assert not ed.btn_hits.isEnabled()                                                  # không chạm: không có gì để ẩn
+    tri = (np.array([[0, 0, 10], [9, 0, 10], [0, 9, 10.0]]), np.array([[0, 1, 2]]))
+    asm.interferences.append(("A_BASE", "B_Z5", 5.0, *tri))
+    asm.issues += [Issue("error", "'A_BASE' và 'B_Z5' chạm nhau (thể tích chồng 5.0 mm³).", kind="hit"), Issue("warning", "khác")]
+    view._draw_hits()
+    ed.refresh()
+
+    def rows():
+        return [ed.issues.item(r).text() for r in range(ed.issues.count())]
+    before = len(rows())
+    assert view._hit_actors and any("chạm nhau" in t for t in rows())
+    ed.btn_hits.click()
+    assert not view._hit_actors and len(rows()) == before - 1 and any("khác" in t for t in rows())
+    assert "1" in ed.btn_hits.text() and len(asm.errors) == 1                           # lỗi vẫn còn đó, chỉ không hiện
+    view.place()
+    assert not view._hit_actors
+    ed.btn_hits.click()
+    assert view._hit_actors and len(rows()) == before
