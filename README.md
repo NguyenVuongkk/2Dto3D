@@ -5,6 +5,8 @@ Phần mềm Windows đọc bản vẽ jig SMT (DXF), tự nhận dạng độ s
 ## Cài và chạy (Windows)
 Cài Python 3.12+ rồi chạy `run_windows.bat`.
 
+**Tự cập nhật:** mỗi lần mở bằng `run_windows.bat`, phần mềm kiểm tra GitHub; có bản sửa mới thì tự kéo về, chạy thử rồi mới dùng và hiện hộp báo đã sửa gì. Mất mạng, bản mới chạy lỗi hoặc trùng chỗ với file đang sửa dở thì giữ nguyên bản đang có và vẫn mở bình thường.
+
 Bản `.exe` không còn được đóng gói tự động: các bản ở mục **Releases** là bản cũ. Cần `.exe` thì chạy tay workflow
 **Build Windows exe** trên GitHub (tab **Actions**).
 
