@@ -19,18 +19,28 @@ def _center_key(c) -> tuple:
     return round(float(c[0]), 3), round(float(c[1]), 3)
 
 
+def _near_keys(c) -> set:
+    """Mọi khoá mà tâm này có thể nhận: tâm nằm đúng ranh làm tròn (vd 64.5625) thì cùng 1 tâm tính từ 2 nơi, lệch nhau
+    1 phần tỉ mm, ra 2 khoá khác nhau – thành hốc và mặt vát chia cung khác bộ góc, mặt côn vỡ thành mảnh phẳng."""
+    return {_center_key((c[0] + dx, c[1] + dy)) for dx in (-1e-4, 0.0, 1e-4) for dy in (-1e-4, 0.0, 1e-4)}
+
+
 def _angle_grid(model: JigModel, circles, tol: float) -> dict:
     """Số điểm / vòng theo từng tâm cung: mọi cung đồng tâm (tường, vát, đường dao V) chia cùng 1 bộ góc nên
     giao tuyến giữa chúng là cung nằm ngang đúng nghĩa (STEP ghi được mặt trụ / côn thật)."""
-    widest: dict = {}
+    widest: dict = {}                                       # khoá -> [bán kính lớn nhất], tâm trùng nhau dùng chung
     reach = 0.0                                             # dao V nới bán kính ngoài thêm chừng này
     for n in model.layers_of("VTOOL"):
         r = model.rule(n)
         if r.angle and r.depth and 10 <= r.angle < 180:
             reach = max(reach, (r.depth + 1.0) * np.tan(np.radians(r.angle / 2)))
     for x, y, r in circles:
-        widest[_center_key((x, y))] = max(widest.get(_center_key((x, y)), 0.0), r)
-    return {c: _turn_steps(r + reach, tol) for c, r in widest.items()}
+        keys = _near_keys((x, y))
+        same = next((widest[k] for k in keys if k in widest), [0.0])
+        same[0] = max(same[0], r)
+        for k in keys:
+            widest.setdefault(k, same)
+    return {c: _turn_steps(r[0] + reach, tol) for c, r in widest.items()}
 
 
 def _circles(model: JigModel) -> list[tuple]:

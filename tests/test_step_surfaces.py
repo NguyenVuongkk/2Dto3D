@@ -327,3 +327,88 @@ def test_replacement_solid_keeps_curves(tmp_path):
     save_step(str(tmp_path / "a.step"), _from_mesh(JigModel(str(tmp_path / "a.dxf"))))
     _, ok, kinds = _faces(tmp_path / "a.step")
     assert ok and kinds == {"Plane": 6, "Cylinder": 6}
+
+
+def _wavy(b, layer, x, y, w, h, gap=0.0):
+    """Cửa sổ có cạnh dưới lượn chữ S vào trong 2 chỗ (cung R3 quét 50° nối tiếp tuyến nhau, giống cửa hàn thật).
+    gap: đường song song nằm lùi vào trong cửa sổ, cung vẫn đồng tâm."""
+    t, q = math.radians(50), math.tan(math.pi / 8)
+    k, sn, cs = math.tan(t / 4), math.sin(t), math.cos(t)
+    low = 3 - gap                                           # cung có tâm phía trong cửa sổ
+    pts = [(x + 3, y + gap, 0)]
+    for x0 in (x + 30, x + 62):
+        x1 = x0 + 12 * sn + 4                               # tâm: (x0, y + 3), (x0 + 6 sin, y + 3 - 6 cos), đối xứng
+        mid, top = y + 3 - low * cs, y + 6 - 6 * cs + gap
+        pts += [(x0, y + gap, k), (x0 + low * sn, mid, -k), (x0 + 6 * sn, top, 0),
+                (x1 - 6 * sn, top, -k), (x1 - low * sn, mid, k), (x1, y + gap, 0)]
+    pts += [(x + w - 3, y + gap, q), (x + w - gap, y + 3, 0), (x + w - gap, y + h - 3, q), (x + w - 3, y + h - gap, 0),
+            (x + 3, y + h - gap, q), (x + gap, y + h - 3, 0), (x + gap, y + 3, q)]
+    b.add_lwpolyline(pts, format="xyb", close=True, dxfattribs={"layer": layer})
+
+
+def test_chamfer_between_windows_has_no_slivers(tmp_path):
+    """2 cửa sổ sát nhau, 2 đường dao V120 cắt vào nhau ở thanh giữa: mỗi đoạn thẳng ra đúng 1 mặt vát phẳng, không
+    vỡ thành nan quạt; các góc lượn chữ S vẫn là mặt côn."""
+    import numpy as np
+    from jig2d3d.core import step_mesh
+    from jig2d3d.core.solid import build_solid
+    from jig2d3d.core.step_surfaces import arc_centers, closed
+
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (143.7, 0), (143.7, 141.3), (0, 141.3)], close=True, dxfattribs={"layer": "PHOI 5"})
+    for y in (20.13, 73.47):
+        _wavy(m, "THR", 21.37, y, 100, 46)
+        _wavy(m, "BOT V120 sau 2.6", 21.37, y, 100, 46, 0.2)
+    doc.saveas(tmp_path / "a.dxf")
+    model = JigModel(str(tmp_path / "a.dxf"))
+    verts, tris, _ = build_solid(model, coarse=0.05)
+    body = step_mesh._solid_body(verts, step_mesh._clean_faces(verts, tris), arc_centers(model))
+    assert closed(body)
+    pts = np.array(body.points)
+    sides = [f for f in body.faces if f.kind == "plane" and 0.02 < abs(f.normal[2]) < 0.999]
+    assert sum(f.kind == "round" and abs(f.surf[3]) > 1 for f in body.faces) >= 24
+    used = {}
+    for i, f in enumerate(sides):
+        for lp in f.loops:
+            for e, _ in lp:
+                used.setdefault(e, []).append(i)
+    for e, both in used.items():
+        if len(both) == 2:
+            a, b = (sides[i] for i in both)
+            ids = [v for lp in b.loops for g, _ in lp for v in body.edges[g][:2]]
+            gap = np.abs((pts[ids] - pts[a.origin]) @ a.normal).max()
+            assert gap > 0.01, "2 mặt vát kề nhau thực ra là 1 mặt phẳng"
+    assert len(sides) == 16                              # 2 cửa sổ × 8 đoạn thẳng
+    step_mesh.save_step_mesh(str(tmp_path / "a.step"), verts, tris, centers=arc_centers(model))
+    assert _faces(tmp_path / "a.step")[1]
+
+
+def test_merge_flat_ignores_vertex_noise():
+    """Đỉnh giữa lệch 2 phần nghìn mm trên mặt dài và hẹp: vẫn gộp thành 1 mặt; mảnh của mặt cong (keep) thì không."""
+    import numpy as np
+    from jig2d3d.core.step_mesh import _loop_normal
+    from jig2d3d.core.step_surfaces import _merge_flat
+
+    v = np.array([(0, 0, 0), (50, 0, 0), (50, 0.05, 0), (25, 0.02, 0.002), (0, 4, 0), (50, 4, 0)], float)
+    faces = [[[0, 1, 3]], [[1, 2, 3]], [[0, 3, 4]], [[3, 2, 5, 4]]]
+    normals = [_loop_normal(v, f[0]) for f in faces]
+    merged, _ = _merge_flat(v, faces, normals, set())
+    assert [set(f[0]) for f in merged if f] == [{0, 1, 2, 5, 4}]
+    kept, _ = _merge_flat(v, faces, normals, {2})
+    assert kept[2] == faces[2]
+
+
+def test_fins_are_cut_before_finding_curves():
+    """Vây dày 0 (đỉnh lệch nhau 1 phần nghìn mm) được bỏ ngay từ lưới, lưới vẫn kín và không còn đỉnh trùng."""
+    import numpy as np
+    from jig2d3d.core.step_surfaces import cut_fins
+
+    # khối chóp 0-1-2-3 bị xẻ theo tam giác 0-3-4 (4 nằm trên cạnh 1-2); 5, 6 là bản sao của 0, 3
+    verts = np.array([(0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10), (5, 5, 0), (0, 0.001, 0), (0, 0.001, 10)], float)
+    faces = [[[0, 1, 3]], [[0, 4, 1]], [[1, 4, 3]], [[0, 3, 4]],
+             [[5, 6, 2]], [[5, 2, 4]], [[2, 6, 4]], [[5, 4, 6]]]
+    out = cut_fins(verts, faces)
+    half = [e for f in out for lp in f for e in zip(lp, lp[1:] + lp[:1])]
+    assert len(out) == 6 and all((b, a) in half for a, b in half)
+    assert len({v for e in half for v in e}) == 5

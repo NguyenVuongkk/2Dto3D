@@ -16,7 +16,7 @@ from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from .step_surfaces import Body, build_body, closed, open_facets
+from .step_surfaces import Body, build_body, closed, cut_fins, open_facets
 
 
 log = logging.getLogger("jig2d3d")
@@ -565,6 +565,7 @@ RETRY = 6             # số lần thử trả bớt mặt cong về mặt phẳ
 def _solid_body(verts, faces, centers) -> Body:
     """`Body` của 1 khối rời: nhận mặt cong theo tâm cung. Ghép không kín thì chỉ các mặt cong sát chỗ hở bị trả về mặt
     phẳng, các chỗ khác vẫn là mặt cong; hết cách mới để cả khối toàn mặt phẳng."""
+    faces = cut_fins(verts, faces)
     normals = [_loop_normal(verts, f[0]) for f in faces]
     faces = [f for f, n in zip(faces, normals) if n is not None]
     normals = [n for n in normals if n is not None]
