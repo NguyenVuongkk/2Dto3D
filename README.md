@@ -89,8 +89,7 @@ chữ còn nằm ngoài mép khung.
 Gộp các linh kiện vào 1 file DXF, **mỗi viền phôi (layer `PHOI <dày>`) là 1 linh kiện** (viền nằm trong viền khác
 hoặc trùng nhau không tính). Mỗi linh kiện tự có layer gia công, vát, laser… nằm trong viền của nó.
 - Mở file bình thường: nếu đếm được **1 linh kiện** thì làm như cũ; **nhiều linh kiện** thì phần mềm hỏi có xuất hàng
-  loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ. Hoặc bấm thẳng nút **Xuất hàng loạt**
-  trên thanh công cụ rồi chọn file.
+  loạt không. Chọn **Không** → về trạng thái ban đầu để bạn xem lại bản vẽ.
 - Chọn **Có** → hiện cửa sổ xem trước: mỗi linh kiện là 1 thẻ nhỏ (hình + ô tích chọn + tên), bấm vào để phóng to; không hiện bản
   vẽ 2D. Thẻ viền đỏ = còn lỗi, viền cam = có cảnh báo. Có thể bỏ tích những linh kiện lỗi (nút **Bỏ chọn lỗi**) để xuất riêng các linh kiện đạt, hoặc **Đóng** để sửa bản vẽ rồi làm lại (thông số đã điền
   vẫn được giữ). Phím Esc chỉ rời ô đang gõ, không đóng cửa sổ này.
@@ -630,4 +629,4 @@ Quy tắc nét kín cùng layer:
      - **Đầy đủ vát V**: có đủ mọi chi tiết; lỗ, góc bo, vát theo cung là mặt cong thật (vài chỗ giao phức tạp có thể còn mặt phẳng nhỏ).
      - **Chính xác**: cung tròn thật nhưng không có vát V.
    - Elip và spline được ghi thành chuỗi cung tròn nối trơn, lệch nét gốc không quá 0.003 mm.
-5. **Xuất hàng loạt** (nút riêng): xem mục dưới.
+5. **Xuất hàng loạt**: mở file có nhiều linh kiện là phần mềm tự hỏi, xem mục dưới.

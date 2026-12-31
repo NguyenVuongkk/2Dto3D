@@ -231,11 +231,6 @@ ZH = {
         "精确 STEP 中暂不含 V 形倒角刀（请使用“含 V 形倒角”类型）",
     "Ghi file STEP thất bại": "写入 STEP 文件失败",
     # --- xuất hàng loạt
-    "Xuất hàng loạt": "批量导出",
-    "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động xuất STEP từng "
-    "linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo ngày + số thứ tự.":
-        "选择包含多个零件的 DXF 文件（每个毛坯轮廓为 1 个零件），预览 3D 后自动逐个导出 STEP。"
-        "文件名取自图纸正下方的文字，没有文字则按 日期 + 序号 命名。",
     "Bản vẽ có {n} linh kiện (mỗi viền phôi là 1 linh kiện).\nBạn có muốn xuất hàng loạt 3D không?":
         "图纸中有 {n} 个零件（每个毛坯轮廓为 1 个零件）。\n是否要批量导出 3D？",
     "Đã huỷ. Xem lại bản vẽ rồi mở lại file.": "已取消。请检查图纸后重新打开文件。",
@@ -259,7 +254,6 @@ ZH = {
     "Chọn linh kiện trong kho rồi bấm (hoặc bấm đúp): thêm 1 dòng vào bảng phụ, không cần chèn vào bản vẽ 2D":
         "在库中选择零件后点击（或双击）：向附加表添加一行，无需插入 2D 图纸",
     "Hãy tích chọn ít nhất 1 bộ.": "请至少勾选 1 套。",
-    "Chọn file DXF nhiều linh kiện": "选择多零件 DXF 文件",
     "Không tìm thấy viền phôi nào (layer 'PHOI <dày>').": "未找到任何毛坯轮廓（图层 'PHOI <厚度>'）。",
     "Lỗi xuất hàng loạt:\n{e}": "批量导出出错：\n{e}",
     "Đang dựng 3D từng linh kiện...": "正在逐个生成零件 3D...",

@@ -336,13 +336,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_step.setText, "Lưu STEP")
         self.tx.add(self.act_step.setToolTip,
                     "Xuất khối đặc STEP (giữ cung tròn thật) để mở bằng SolidWorks, Inventor, NX, Creo...")
-        self.act_batch = tb.addAction(load_icon("batch"), "",
-                                      self.batch_open)
-        self.tx.add(self.act_batch.setText, "Xuất hàng loạt")
-        self.tx.add(self.act_batch.setToolTip,
-                    "Chọn 1 file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện), xem trước 3D rồi tự động "
-                    "xuất STEP từng linh kiện. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo "
-                    "ngày + số thứ tự.")
         tb.addSeparator()
         self.act_import3d = tb.addAction(load_icon("import3d"), "", self.import_3d)
         self.tx.add(self.act_import3d.setText, "Nhập 3D → block 2D")
@@ -1372,37 +1365,6 @@ class MainWindow(QtWidgets.QMainWindow):
             text += "\n\n" + tr("⚠ Có {n} mặt cong hoặc nghiêng (không phải vát 45°) không thể hiện được trên "
                                  "bản vẽ. Hãy kiểm tra lại các vị trí đó.", n=skipped)
         QtWidgets.QMessageBox.information(self, APP, text)
-
-    def batch_open(self):
-        """Nút 'Xuất hàng loạt': chọn file DXF nhiều linh kiện và làm thẳng quy trình hàng loạt."""
-        if self._busy():
-            return
-        d = self.settings.value("last_dir", "")
-        fn, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Chọn file DXF nhiều linh kiện"), d, "DXF (*.dxf)")
-        if not fn:
-            return
-        self.settings.setValue("last_dir", os.path.dirname(fn))
-        self._clear_state()
-        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-        try:
-            base, sel = self._read_drawing(fn)
-            self._add_recent(fn)
-        except Exception as e:
-            LOG.exception("Lỗi mở file hàng loạt: %s", fn)
-            traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, APP, tr("Không đọc được file:\n{e}", e=why(e, reading=True)))
-            return
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-        note = "\n".join(export_notes(base, sel))
-        if not sel.parts and not base.asm_inserts:
-            err = note or tr("Không tìm thấy viền phôi nào (layer 'PHOI <dày>').")
-            QtWidgets.QMessageBox.warning(self, APP, err)
-            self.show_name_check(err, model=base)
-            return
-        self._set_pick = None               # lần mở trước có thể chỉ chọn 1 bộ: ở đây luôn mở đủ
-        self._offer_donor(base)
-        self._run_batch(base, sel.parts, note)
 
     def _wait(self, job):
         """Chạy luồng nền và chờ xong (giao diện vẫn phản hồi nhờ vòng lặp sự kiện cục bộ)."""

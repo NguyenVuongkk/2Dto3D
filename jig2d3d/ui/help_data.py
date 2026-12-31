@@ -362,10 +362,10 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "nghiêm trọng thì phải sửa trước.",
       "点击“保存 STEP”导出实体（保留真圆弧），可用 SolidWorks、Inventor、NX、Creo 等打开。图纸仍有严重错误时需先修正。")),
     (("5. Xuất hàng loạt", "5. 批量导出"),
-     ("Một file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện): bấm Xuất hàng loạt, xem trước 3D từng "
+     ("Một file DXF gồm nhiều linh kiện (mỗi viền phôi là 1 linh kiện): bấm Mở DXF rồi chọn Có khi được hỏi, xem trước 3D từng "
       "linh kiện, chọn vật liệu rồi xuất STEP. Tên file lấy từ chữ ngay dưới bản vẽ, không có thì đặt theo ngày + số "
       "thứ tự. Khung xuatbanve giới hạn phần được xuất.",
-      "1 个 DXF 含多个零件（每个毛坯轮廓为 1 个零件）：点击“批量导出”，预览每个零件的 3D，选择材料后导出 STEP。"
+      "1 个 DXF 含多个零件（每个毛坯轮廓为 1 个零件）：点击“打开 DXF”，提示时选“是”，预览每个零件的 3D，选择材料后导出 STEP。"
       "文件名取自图纸下方的文字，没有则按日期 + 序号命名。xuatbanve 框用于限定导出范围。")),
     (("6. Lắp ghép + PDF", "6. 装配 + PDF"),
      ("Vẽ khung layer lapghep và đặt các block đặt tên theo quy tắc block (BASE / Tren / Duoi / CHOT). Cửa sổ xem trước "
