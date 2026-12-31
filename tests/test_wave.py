@@ -7,6 +7,7 @@ import pytest
 
 from jig2d3d.core import wave_cfd as cfd
 from jig2d3d.core import wave_geo as geo
+from jig2d3d.core import wave_step
 
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -93,21 +94,103 @@ def test_height_map_matches_exact_heights():
     assert (np.isclose(top[solid], 3)).sum() == 256 and np.isclose(top[solid], 4).sum() == 1344
 
 
-def test_step_reads_fast_and_falls_back(tmp_path, monkeypatch):
-    """Đọc không vá hình trước; lưới hở thì tự đọc lại có vá."""
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-    from jig2d3d.core import step_part
-    path = str(tmp_path / "a.step")
-    wr = STEPControl_Writer()
-    wr.Transfer(BRepPrimAPI_MakeBox(50.0, 40.0, 5.0).Shape(), STEPControl_AsIs)
-    wr.Write(path)
-    asked, real = [], step_part.read_step_shape
-    monkeypatch.setattr(step_part, "read_step_shape", lambda p, heal=True: asked.append(heal) or real(p, heal))
-    assert geo._read_plate(path, True)[1] == 0 and asked == [False]
-    asked.clear()
-    monkeypatch.setattr(geo, "_closed", lambda t: False)
-    assert geo._read_plate(path, True)[1] == 0 and asked == [False, True]
+def test_only_holes_inside_zones_are_windows():
+    ring = lambda x0, y0, x1, y1: np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])          # noqa: E731
+    find = lambda *z: geo.jig_from_mesh(*mesh(jig_solid()), list(z)).windows                  # noqa: E731
+    assert len(find(ring(70, 10, 95, 70))) == 1 and find(ring(70, 10, 95, 70))[0].box[0] == pytest.approx(80, abs=0.3)
+    assert len(find(ring(15, 15, 55, 65), ring(70, 10, 95, 70))) == 2
+    assert find(ring(25, 15, 55, 65))[0].area == pytest.approx(1200, rel=0.02)           # khoanh hụt mép: vẫn lấy trọn cửa
+    for bad in (ring(45, 15, 70, 65), ring(1, 1, 9, 9)):                                 # chỉ chạm mép cửa / lỗ ốc
+        with pytest.raises(ValueError, match="vùng đã khoanh"):
+            find(bad)
+
+
+def two_pocket_parts():
+    """Jig 2 hốc giống nhau, PCB (bo + 1 chân) lắp ở hốc bên trái; cả bộ nằm lệch gốc toạ độ."""
+    at = lambda m: mesh(m.translate((500, -200, 30)))                                    # noqa: E731
+    jig = box(0, 0, 0, 100, 60, 5)
+    for x in (0, 50):
+        jig -= box(x + 5, 5, 3, x + 45, 55, 6) + box(x + 10, 10, -1, x + 30, 50, 6)
+    pcb = [at(box(5.2, 5.2, 3, 44.8, 54.8, 4.6)), at(box(20, 30, 1.5, 21, 31, 6)), at(box(10, 10, 4.6, 40, 40, 20))]
+    return at(jig), pcb
+
+
+def test_pcb_keeps_place_and_fills_empty_pocket():
+    plate, pcb = two_pocket_parts()
+    jig = geo.jig_from_mesh(*plate)
+    assert jig.lift == pytest.approx(30)
+    assert geo.seat_pcb(jig, pcb) == pytest.approx(0, abs=0.05)
+    left, right = sorted(jig.windows, key=lambda w: w.box[0])
+    assert [len(left.pins), len(right.pins)] == [1, 1] and jig.pcb_fit[0] > 0.98
+    p, q = left.pins[0], right.pins[0]
+    assert (p.x, p.y, p.tip) == (pytest.approx(520.5, abs=0.2), pytest.approx(-169.5, abs=0.2), pytest.approx(1.5, abs=0.05))
+    assert (q.x - p.x, q.y - p.y) == (pytest.approx(50, abs=0.6), pytest.approx(0, abs=0.6))
+    with pytest.raises(ValueError, match="không nằm trên cửa hàn"):
+        geo.seat_pcb(geo.jig_from_mesh(*plate), [(v + (300, 0, 0), t) for v, t in pcb])
+
+
+def write_assembly(path):
+    """STEP lắp ráp: tấm jig + 2 con ốc cùng 1 chi tiết + cụm PCB (bo, tụ)."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Trsf, gp_Vec
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.TCollection import TCollection_ExtendedString as Text
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+    from jig2d3d.core.step import _fn
+    doc = TDocStd_Document(Text("x"))
+    st = _fn(XCAFDoc_DocumentTool, "ShapeTool")(doc.Main())
+
+    def named(label, text):
+        _fn(TDataStd_Name, "Set")(label, Text(text))
+        return label
+
+    def at(x, y, z):
+        t = gp_Trsf()
+        t.SetTranslation(gp_Vec(x, y, z))
+        return TopLoc_Location(t)
+    top, board = named(st.NewShape(), "BO"), named(st.NewShape(), "PCB")
+    plate = named(st.AddShape(BRepPrimAPI_MakeBox(100.0, 60.0, 5.0).Shape(), False), "TAM-DAY")
+    screw = named(st.AddShape(BRepPrimAPI_MakeCylinder(2.0, 8.0).Shape(), False), "OC")
+    bo = named(st.AddShape(BRepPrimAPI_MakeBox(40.0, 30.0, 1.6).Shape(), False), "BO-MACH")
+    cap = named(st.AddShape(BRepPrimAPI_MakeCylinder(4.0, 12.0).Shape(), False), "TU")
+    st.AddComponent(top, plate, at(0, 0, 0))
+    for x in (5, 95):
+        st.AddComponent(top, screw, at(x, 5, 5))
+    st.AddComponent(board, bo, at(0, 0, 0))
+    st.AddComponent(board, cap, at(20, 15, 1.6))
+    st.AddComponent(top, board, at(10, 20, 5))
+    st.UpdateAssemblies()
+    wr = STEPCAFControl_Writer()
+    wr.Transfer(doc)
+    wr.Write(str(path))
+    return str(path)
+
+
+def test_step_is_read_part_by_part(tmp_path):
+    scene = wave_step.load(write_assembly(tmp_path / "bo.step"))
+    names = [p.name for p in scene.parts]
+    assert sorted(names) == ["BO-MACH", "OC", "OC", "TAM-DAY", "TU"]
+    k = {n: i for i, n in enumerate(names)}
+    v = scene.parts[k["TU"]].mesh()[0]
+    assert v.min(axis=0) == pytest.approx((26, 31, 6.6), abs=0.05)                       # đúng vị trí qua 2 tầng lắp ráp
+    assert sorted(round(p.mesh()[0][:, 0].mean()) for p in scene.parts if p.name == "OC") == [5, 95]
+    assert scene.unit(k["TU"], k["TAM-DAY"]) == {k["TU"], k["BO-MACH"]}                  # bấm tụ = chọn cả cụm PCB
+    assert scene.unit(k["OC"], k["TAM-DAY"]) == {k["OC"]}
+    assert geo._closed(scene.plate(k["TAM-DAY"])[1])
+    with pytest.raises(ValueError, match="không phải tấm phẳng"):
+        scene.plate(k["TU"])
+
+
+def test_open_plate_is_mended_alone(tmp_path, monkeypatch):
+    scene = wave_step.load(write_assembly(tmp_path / "bo.step"))
+    k = next(i for i, p in enumerate(scene.parts) if p.name == "TAM-DAY")
+    v, t = scene.parts[k].solids[0]
+    scene.parts[k].solids[0] = (v, t[1:])                                               # giả mất 1 tam giác
+    v, t = scene.plate(k)
+    assert geo._closed(t) and v.max(axis=0) == pytest.approx((100, 60, 5))
 
 
 def test_pcb_is_rotated_into_pocket_and_pins_assigned(jig):
@@ -228,8 +311,10 @@ def test_all_texts_have_chinese():
     import ast
     from jig2d3d import i18n
     here = os.path.dirname(cfd.__file__)
-    tree = ast.parse(open(os.path.join(here, "..", "ui", "wave_dialog.py"), encoding="utf-8").read())
-    texts = [n.args[0].value for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr"
+    trees = [ast.parse(open(os.path.join(here, "..", "ui", f), encoding="utf-8").read()) for f in ("wave_dialog.py", "wave_pick.py")]
+    from jig2d3d.ui import wave_pick
+    texts = [*wave_pick.TEXTS, "Không có PCB", "Xoá khung vừa khoanh", "Quay lại bước trước", "Hiện lại linh kiện đã ẩn", "Huỷ"]
+    texts += [n.args[0].value for tree in trees for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr"
              and n.args and isinstance(n.args[0], ast.Constant)]
     assert len(texts) > 30
     assert [t for t in texts if t not in i18n.ZH] == []

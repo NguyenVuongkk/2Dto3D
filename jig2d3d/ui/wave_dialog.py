@@ -1,4 +1,4 @@
-"""Cửa sổ "Mô phỏng hàn sóng": đọc STEP jig + PCB, tô màu khả năng lên thiếc trên hình 3D, chạy CFD từng cửa hàn."""
+"""Cửa sổ "Mô phỏng hàn sóng": đọc STEP bộ jig, người dùng chỉ jig / PCB / cửa hàn (`wave_pick`), tô màu khả năng lên thiếc trên hình 3D, chạy CFD từng cửa hàn."""
 from __future__ import annotations
 
 import logging
@@ -12,11 +12,13 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core import wave_cfd as cfd
 from ..core import wave_geo as geo
+from ..core import wave_step
 from ..core.safe_file import why
 from ..i18n import tr
 from . import busy
 from .nav3d import set_view
 from .viewbar import make_view_bar
+from .wave_pick import WavePicker
 from .widgets import NoWheelCombo
 
 LOG = logging.getLogger("jig2d3d")
@@ -24,6 +26,7 @@ APP = "Jig 2D → 3D"
 COLORS = {1: "#e5484d", 2: "#f5b700", 3: "#2fa84f"}              # đỏ, vàng, xanh
 STATUS = {geo.GOOD: ("Đạt", COLORS[3]), geo.WARN: ("Cần xem", COLORS[2]), geo.BAD: ("Nguy cơ", COLORS[1])}
 JIG_COLOR, PICK_COLOR = "#b9a27a", "#3b82f6"
+MAX_GAP = 5.0               # mm – "PCB" cách gờ đỡ xa hơn thì chắc là bấm nhầm linh kiện khác
 HEAD = ("Cửa hàn", "Diện tích", "Đánh giá", "Chắc lên thiếc", "Chân", "Mô phỏng")
 
 
@@ -54,7 +57,8 @@ class WaveWindow(QtWidgets.QWidget):
         super().__init__(parent, QtCore.Qt.Window)
         self.settings = settings
         self.jig = None
-        self.board = None                   # (bản đồ bo, bản đồ phần nhô) của PCB
+        self.scene = None                   # cả bộ jig đọc từ file (wave_step.Scene)
+        self.name = ""
         self.results: dict[str, object] = {}
         self.run = None
         self.run_window = None
@@ -72,15 +76,15 @@ class WaveWindow(QtWidgets.QWidget):
         side = QtWidgets.QWidget()
         side.setFixedWidth(430)
         lay = QtWidgets.QVBoxLayout(side)
-        self.b_jig = QtWidgets.QPushButton(tr("1. Chọn STEP jig..."))
-        self.b_jig.clicked.connect(self.pick_jig)
-        self.b_pcb = QtWidgets.QPushButton(tr("2. Chọn STEP PCB có linh kiện..."))
-        self.b_pcb.setToolTip(tr("Không bắt buộc. PCB nằm ngang, mặt hàn quay xuống (-Z); phần mềm tự đặt vào hốc jig."))
-        self.b_pcb.setEnabled(False)
-        self.b_pcb.clicked.connect(self.pick_pcb)
-        self.lbl_file = QtWidgets.QLabel(tr("Jig: đáy jig phải nằm ở phía dưới (Z nhỏ)."))
+        self.b_open = QtWidgets.QPushButton(tr("Chọn file STEP bộ jig (có PCB)..."))
+        self.b_open.setToolTip(tr("File 3D cả bộ: jig và PCB đã lắp đúng vị trí, đáy jig ở phía dưới (Z nhỏ)."))
+        self.b_open.clicked.connect(self.pick_file)
+        self.b_again = QtWidgets.QPushButton(tr("Chọn lại jig / PCB / cửa hàn"))
+        self.b_again.setEnabled(False)
+        self.b_again.clicked.connect(self.pick_again)
+        self.lbl_file = QtWidgets.QLabel(tr("Mở file 3D cả bộ, sau đó bấm chọn jig, chọn PCB và khoanh chỗ có cửa hàn."))
         self.lbl_file.setWordWrap(True)
-        for w in (self.b_jig, self.b_pcb, self.lbl_file):
+        for w in (self.b_open, self.b_again, self.lbl_file):
             lay.addWidget(w)
 
         form = QtWidgets.QFormLayout()
@@ -156,6 +160,10 @@ class WaveWindow(QtWidgets.QWidget):
         top.addWidget(make_view_bar(self.plotter), 1)
         top.addWidget(self.cb_show)
         box.addLayout(top)
+        self.picker = WavePicker(self.view_box, self.plotter)
+        self.picker.done.connect(self.picked)
+        self.picker.cancelled.connect(self._pick_cancelled)
+        box.addWidget(self.picker)
         box.addWidget(self.plotter.interactor, 1)
         main = QtWidgets.QHBoxLayout(self)
         main.addWidget(side)
@@ -183,59 +191,98 @@ class WaveWindow(QtWidgets.QWidget):
         return path
 
     # ------------------------------------------------------------------ nạp file
-    def pick_jig(self):
-        path = self._ask_file(tr("Chọn STEP jig"))
+    def pick_file(self):
+        path = self._ask_file(tr("Chọn file STEP bộ jig"))
         if path:
-            self.load_jig(path)
+            self.load_file(path)
 
-    def load_jig(self, path):
+    def load_file(self, path):
         try:
-            jig = busy.run(self, tr("Đang đọc jig và tìm cửa hàn..."), lambda: geo.load_jig(path))
+            scene = busy.run(self, tr("Đang đọc file 3D..."), lambda: wave_step.load(path))
         except Exception as e:
             self._error(e)
             return
-        self.set_jig(jig, os.path.basename(path))
+        self.scene, self.name = scene, os.path.basename(path)
+        self.jig, self.results = None, {}
+        self.table.setRowCount(0)
+        self.lbl_why.clear()
+        self.lbl_info.clear()
+        self.lbl_file.setText(tr("{n}: {k} linh kiện.", n=self.name, k=len(scene.parts)))
+        self._start_pick(False)
 
-    def set_jig(self, jig, name=""):
-        self.stop_cfd()
-        self.jig, self.board, self.results = jig, None, {}
-        self.lbl_file.setText(tr("Jig: {n} – {k} cửa hàn. Chưa có PCB: đánh giá theo mặt PCB phẳng.", n=name, k=len(jig.windows)))
-        self.b_pcb.setEnabled(True)
+    def pick_again(self):
+        self._start_pick(True)
+
+    def _start_pick(self, again):
+        pts = np.array([f(v) for p in self.scene.parts for v, _ in p.solids for f in (lambda v: v.min(axis=0), lambda v: v.max(axis=0))])
+        self.center = (pts.min(axis=0) + pts.max(axis=0)) / 2
+        self._lock(True)
+        self.b_stop.setEnabled(False)
+        self.b_open.setEnabled(True)
+        self.cb_show.setEnabled(False)
+        with busy.notice(self, tr("Đang vẽ hình 3D...")):
+            self.picker.start(self.scene, again)
+
+    def _end_pick(self):
+        self._lock(False)
+        self.cb_show.setEnabled(True)
+        self.b_run.setEnabled(self.jig is not None)
+
+    def _pick_cancelled(self):
+        self._end_pick()
+        if self.jig is not None:
+            self._center_jig()
+            self.redraw(True)
+        else:
+            self.plotter.clear_actors()
+            self.plotter.render()
+
+    def picked(self):
+        """Người dùng đã chỉ xong jig, PCB và khoanh cửa hàn."""
+        p, scene = self.picker, self.scene
+
+        def work():
+            jig = geo.jig_from_mesh(*scene.plate(p.jig), p.zones)
+            return jig, geo.seat_pcb(jig, [s for i in sorted(p.pcb) for s in scene.parts[i].solids]) if p.pcb else None
+        try:
+            jig, gap = busy.run(self, tr("Đang tìm cửa hàn và chân linh kiện..."), work)
+        except Exception as e:
+            self._error(e)                              # còn ở bước khoanh: người dùng sửa rồi bấm lại
+            return
+        if gap is not None and abs(gap) > MAX_GAP:
+            self._error(tr("PCB đã chọn nằm cách gờ đỡ của jig {g} mm: có thể bấm nhầm linh kiện. Quay lại bước trước để chọn lại.",
+                           g=f"{gap:.1f}"))
+            return
+        p.stop()
+        self._end_pick()
+        self.set_jig(jig, gap)
+
+    def set_jig(self, jig, gap=None):
+        """gap: khe giữa mặt dưới PCB và gờ đỡ; None = không có PCB."""
+        self.jig, self.results = jig, {}
+        k, n = len(jig.windows), sum(len(w.pins) for w in jig.windows)
+        text = (tr("{n}: {k} cửa hàn. Không có PCB: đánh giá theo mặt PCB phẳng.", n=self.name, k=k) if gap is None else
+                tr("{n}: {k} cửa hàn, {c} chân linh kiện nằm trong cửa.", n=self.name, k=k, c=n))
+        if jig.pcb_fit and min(jig.pcb_fit) < 0.9:
+            text += " " + tr("Có hốc trống không vừa PCB đã chọn nên không có chân linh kiện.")
+        elif jig.pcb_fit:
+            text += " " + tr("Hốc trống được tính như có cùng PCB.")
+        if gap is not None and abs(gap) > 0.3:
+            text += " " + tr("Lưu ý: trong file, mặt dưới PCB lệch gờ đỡ của jig {g} mm; phần mềm tính theo gờ đỡ.", g=f"{gap:.1f}")
+        self.lbl_file.setText(text)
         self.b_run.setEnabled(True)
         self.sp_level.blockSignals(True)
         self.sp_level.setValue(geo.default_level(jig))
         self.sp_level.blockSignals(False)
-        lo, hi = jig.verts.min(axis=0), jig.verts.max(axis=0)
-        self.center = (lo + hi) / 2
+        self._center_jig()
         self.recheck(True)
 
-    def pick_pcb(self):
-        path = self._ask_file(tr("Chọn STEP PCB"))
-        if not path:
-            return
-        try:
-            def work():
-                board = geo.load_pcb(path)
-                geo.place_pcb(self.jig, *board)
-                return board
-            self.board = busy.run(self, tr("Đang đọc PCB và đặt vào jig..."), work)
-        except Exception as e:
-            self._error(e)
-            return
-        self.pcb_placed(os.path.basename(path))
-
-    def pcb_placed(self, name=""):
-        self.results = {}
-        fit, n = min(self.jig.pcb_fit), sum(len(w.pins) for w in self.jig.windows)
-        self.lbl_file.setText(tr("PCB: {n} – khớp hốc {f}%, {k} chân nằm trong cửa hàn.", n=name, f=round(fit * 100), k=n))
-        self.recheck()
-        if fit < 0.9:
-            self._error(tr("PCB chỉ khớp hốc jig {f}%: có thể sai file hoặc PCB đang lật mặt. Các hốc không khớp thì "
-                           "không gán chân linh kiện.", f=round(fit * 100)))
+    def _center_jig(self):
+        self.center = (self.jig.verts.min(axis=0) + self.jig.verts.max(axis=0)) / 2
 
     # ------------------------------------------------------------------ kết quả
     def recheck(self, reset=False):
-        if self.jig is None:
+        if self.jig is None or self.picker.active:
             return
         level, vent = self.sp_level.value(), self.ck_vent.isChecked()
         busy.run(self, tr("Đang tính..."), lambda: geo.check(self.jig, level, vent))
@@ -278,7 +325,7 @@ class WaveWindow(QtWidgets.QWidget):
         self.redraw(False)
 
     def redraw(self, reset=False):
-        if self.jig is None:
+        if self.jig is None or self.picker.active:
             return
         import pyvista as pv
         from .asm_panel import poly_and_edges
@@ -357,7 +404,7 @@ class WaveWindow(QtWidgets.QWidget):
         self.timer.start()
 
     def _lock(self, on):
-        for b in (self.b_jig, self.b_pcb, self.b_run, self.sp_level, self.sp_speed, self.cb_dir, self.ck_vent):
+        for b in (self.b_open, self.b_again, self.b_run, self.sp_level, self.sp_speed, self.cb_dir, self.ck_vent):
             b.setEnabled(not on)
         self.b_stop.setEnabled(on)
 

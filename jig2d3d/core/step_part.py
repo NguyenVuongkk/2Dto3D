@@ -144,22 +144,19 @@ def _union_triangles(tris_xy: np.ndarray):
         return unary_union(list(ex.map(shapely.union_all, chunks)))
 
 
-def read_step_shape(path: str, heal: bool = True):
-    """Đọc khối TopoDS_Shape gốc từ file STEP (chưa chia lưới, chưa xoay).
-
-    heal=False: bỏ bước OpenCascade tự vá hình, nhanh hơn nhiều lần nhưng khối có thể hở – chỗ gọi phải tự kiểm lưới."""
+def read_step_shape(path: str):
+    """Đọc khối TopoDS_Shape gốc từ file STEP (chưa chia lưới, chưa xoay)."""
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
     reader = STEPControl_Reader()
     if reader.ReadFile(path) != IFSelect_RetDone:
         raise ValueError("Không đọc được file STEP.")
-    if not heal:
-        _no_healing(reader)
     reader.TransferRoots()
     return reader.OneShape()
 
 
 def _no_healing(reader) -> None:
+    """Bỏ bước OpenCascade tự vá hình: nhanh hơn nhiều lần nhưng khối có thể hở – chỗ gọi phải tự kiểm lưới."""
     try:
         from OCP.OCP.collections import DataMap_TCollection_AsciiString_TCollection_AsciiString as Map
         from OCP.TCollection import TCollection_AsciiString as Text

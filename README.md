@@ -25,10 +25,16 @@ và **ISO**. Mặc định mở ở **Trên**, chiếu vuông góc; bật nút *
 ## Mô phỏng hàn sóng (nút **Hàn sóng**)
 Kiểm tra khả năng lên thiếc của jig hàn sóng. **Kết quả chỉ để tham khảo**, chưa đối chiếu với jig hàn thật.
 
-1. **Chọn STEP jig** (1 tấm hoặc cả bộ lắp ghép, đáy jig ở phía Z nhỏ): phần mềm lấy tấm đáy, tìm các cửa hàn (lỗ thủng từ
-   20 mm² nằm trong hốc đỡ PCB) và tô màu ngay.
-2. **Chọn STEP PCB có linh kiện** (không bắt buộc; mặt hàn quay xuống -Z): PCB được tự đặt vào từng hốc (thử 4 góc xoay), chân
-   linh kiện nhô xuống dưới bo được tô màu riêng. Khớp hốc dưới 90% thì báo và không gán chân.
+1. **Chọn file STEP bộ jig (có PCB)**: 1 file gồm jig và PCB đã lắp đúng vị trí, đáy jig ở phía Z nhỏ. Phần mềm hiện 3D cả bộ.
+2. Chỉ cho phần mềm, theo dòng hướng dẫn phía trên hình:
+   - **Jig**: bấm vào tấm đáy (tấm có cửa hàn).
+   - **PCB**: bấm vào PCB, phần mềm giữ nguyên vị trí lắp trong file. Bị đồ gá che thì bấm **chuột phải** vào phần che để ẩn cả cụm.
+     Không có PCB thì bấm **Không có PCB** (đánh giá theo mặt PCB phẳng).
+   - **Cửa hàn**: giữ chuột trái kéo khung quanh từng chỗ, khoanh được nhiều khung. Lỗ thủng từ 20 mm² (lỗ không có gờ đỡ PCB: từ
+     40 mm²) nằm trong khung từ một nửa trở lên là cửa hàn, phần mềm bám đúng thành lỗ nên khoanh rộng hơn cũng được.
+
+   Jig nhiều hốc mà file chỉ lắp 1 PCB: hốc trống nào vừa PCB đó (từ 90%) thì được tính như có cùng PCB. Chân linh kiện nhô xuống dưới
+   bo được tô màu riêng. Bấm **Chọn lại jig / PCB / cửa hàn** để sửa lựa chọn mà không phải đọc lại file.
 3. Sửa **Độ ngập** (tính từ đáy jig; mặc định = mặt dưới PCB + 2/3 bề dày PCB 1.6 mm), màu đổi theo.
 4. Bấm từng cửa trong bảng để xem bề rộng, chiều sâu và **lý do** bị hạ mức. Không bắt buộc: **Mô phỏng dòng thiếc cửa đang chọn** (CFD: máy tính
    dòng thiếc và khí chảy trong cửa).
@@ -381,6 +387,7 @@ phóng bằng chuột) với:
 - bảng linh kiện có ô tích ở cột tên: bỏ tích thì linh kiện (cả nhóm giống nhau) ẩn khỏi hình 3D, khối lượng và kích thước tổng, và không vào PDF / STEP lắp ráp
 - **bấm 1 linh kiện trên hình 3D**: linh kiện đổi màu vàng, dòng của nó trong bảng bên phải sáng lên (tự cuộn tới), cạnh chuột hiện nút **Ẩn** (chỉ cái vừa bấm) và **Ẩn cả N cái giống nhau** (cả dòng). Bấm ra ngoài hoặc **Esc** thì bỏ chọn. Ẩn ở đây giống bỏ tích trong bảng: không vào PDF, Excel, STEP lắp ráp; dòng chỉ ẩn bớt vài cái thì ô tích ở trạng thái nửa chừng, cột **SL** đếm số cái còn hiện. Đang bật **Đo mặt** thì bấm là chọn mặt để đo
 - nút **Hiện tất cả** ở đầu bảng linh kiện: hiện lại mọi linh kiện đã ẩn, trên nút ghi số cái đang ẩn
+- cạnh đó có 3 nút: **Ẩn tiêu chuẩn** (ẩn / hiện mọi linh kiện `lktc_`), **Ẩn tất cả** (rồi tích lại trong bảng những cái cần xem), **Ẩn va chạm** (tắt / bật vùng đỏ trên hình 3D và các dòng báo chạm nhau; nút ghi số báo lỗi đang ẩn). Linh kiện ẩn không vào PDF, Excel, STEP; ẩn va chạm chỉ là cách xem, mở lại bản vẽ thì hiện đủ
 - **hình trong PDF là bản vẽ nét**: chỉ có nét thấy, không tô màu; đường bao từng linh kiện đậm (0,3 mm), cạnh bên trong mảnh (0,2 mm), độ nét 600 dpi. Hình dùng hết bề ngang trang; chú thích nằm ở **cả 2 lề**, vào chỗ trống quanh hình, **linh kiện ở nửa nào của hình thì chú thích kéo ra lề đó**, hạn chế đường dẫn gạch ngang qua hình (cần thì hình thu nhỏ lại chút cho đủ chỗ); lề nào đông quá thì nhường bớt cái gần giữa sang lề kia. Trong 1 lề, cố **gom theo khu** (gia công / tiêu chuẩn / bảng phụ), chỉ xen kẽ khi nhờ vậy đường dẫn khỏi gạch qua hình. Trong khu **không theo thứ tự BOM** mà xếp theo vị trí linh kiện trên hình để mũi tên không cắt nhau, không sát nhau, không chạy qua chữ; nhóm giống nhau thì chỉ vào cái dễ chỉ nhất. Đường dẫn có viền trắng nên tách hẳn khỏi nét của hình
 - **góc xoay bộ jig trên PDF**: bấm **Xuất PDF** hiện hộp xem trước nguyên trang. Mặc định **tự chọn góc cho hình to nhất**; hoặc kéo 3 thanh **Xoay** / **Nhìn từ trên xuống** / **Nghiêng hình** (180° = lật ngược), hoặc **Lấy góc đang xem trên hình 3D** (đúng y góc trên màn hình, kể cả khi đang lật úp bộ jig). Góc đã chọn nhớ theo bản vẽ (`.lapghep.json`). Nút **Lưu góc nhìn**: nhớ góc đang chỉnh để dùng luôn cho các lần xuất sau, cả hạng mục / bản vẽ khác chưa chọn góc riêng (đang tích tự chọn góc mà bấm lưu thì trở lại tự chọn)
 - **tắt tạm chú thích trên PDF**: ở hộp xem trước, **bấm vào chữ chú thích trên hình** (rê chuột tới thì chữ sáng đỏ) hoặc bỏ tích trong danh sách **Chú thích trên hình**: mất cả chữ lẫn mũi tên, các chú thích khác giữ nguyên chỗ, bảng BOM không đổi. Bấm nhầm thì **Hoàn tác** (Ctrl+Z, lùi được nhiều bước) hoặc **Hiện tất cả**. Chỉ áp dụng cho lần xuất đó, lần sau mở lại hiện đủ

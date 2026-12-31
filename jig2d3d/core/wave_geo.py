@@ -1,7 +1,7 @@
 """Kiểm tra nhanh khả năng lên thiếc của jig hàn sóng (không chạy CFD).
 
-Đọc STEP jig (đáy jig nằm ở phía Z nhỏ), đổi tấm đáy thành bản đồ độ cao, tìm các cửa hàn, đặt PCB vào hốc rồi tính
-mặt thiếc dâng tới đâu trong từng cửa.
+Nhận lưới tấm đáy jig và PCB người dùng đã chỉ (`wave_step`; đáy jig ở phía Z nhỏ), đổi tấm đáy thành bản đồ độ cao, lấy
+các lỗ thủng trong vùng đã khoanh làm cửa hàn, gán chân linh kiện rồi tính mặt thiếc dâng tới đâu trong từng cửa.
 
 Cách tính: hình cân bằng của thiếc trong từng cửa (`solder_reach`: sức căng mặt ngoài + trọng lượng, có trần PCB và vát đáy
 jig), tính 2 lần: trường hợp thường và trường hợp xấu (sóng thấp hơn, vách đẩy thiếc mạnh hơn). Cả 2 đều tới = chắc tới.
@@ -81,6 +81,7 @@ class WaveJig:
     y0: float
     windows: list
     pcb_fit: list = field(default_factory=list)        # độ khớp PCB với từng hốc (0..1)
+    lift: float = 0.0                         # cao độ đáy jig trong file STEP
 
     def extent(self, mask):
         j, i = np.nonzero(mask)
@@ -212,42 +213,14 @@ def _solids(shape):
     return out
 
 
-def _box(shape):
-    """(min xyz, max xyz) theo hộp bao nhanh."""
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRepBndLib import BRepBndLib
-    from .step import _fn
-    b = Bnd_Box()
-    _fn(BRepBndLib, "Add")(shape, b, False)
-    lo, hi = b.CornerMin(), b.CornerMax()
-    return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
-
-
-def _flat_plate(solids, lowest: bool):
-    """Tấm phẳng nằm ngang lớn nhất; `lowest`: trong các tấm cỡ gần bằng nhau lấy tấm thấp nhất."""
-    boxes = [_box(s) for s in solids]
+def _flat_index(boxes, lowest: bool):
+    """Số thứ tự tấm phẳng nằm ngang lớn nhất; `lowest`: trong các tấm cỡ gần bằng nhau lấy tấm thấp nhất."""
     size = [(h - l) for l, h in boxes]
     area = np.array([d[0] * d[1] if d[2] < 0.4 * min(d[0], d[1]) else 0.0 for d in size])
     if not len(area) or area.max() <= 0:
         return None
-    near = [i for i in range(len(solids)) if area[i] > 0.5 * area.max()]
+    near = [i for i in range(len(boxes)) if area[i] > 0.5 * area.max()]
     return min(near, key=lambda i: boxes[i][0][2]) if lowest else int(area.argmax())
-
-
-def _read_plate(path: str, lowest: bool):
-    """(các khối, số thứ tự tấm phẳng, lưới tấm đó). Đọc nhanh (không vá hình) trước; lưới hở thì đọc lại có vá."""
-    from .step_part import _mesh, read_step_shape
-    for heal in (False, True):
-        try:
-            solids = _solids(read_step_shape(path, heal))
-            k = _flat_plate(solids, lowest)
-            mesh = _mesh(solids[k]) if k is not None else None
-        except Exception:
-            if heal:
-                raise
-            continue
-        if heal or (mesh is not None and _closed(mesh[1])):
-            return solids, k, mesh
 
 
 def _closed(tris) -> bool:
@@ -257,35 +230,45 @@ def _closed(tris) -> bool:
     return np.array_equal(np.sort(e[:, 0] * n + e[:, 1]), np.sort(e[:, 1] * n + e[:, 0]))
 
 
-def load_jig(path: str) -> WaveJig:
-    """File STEP jig (1 tấm hoặc cả bộ lắp ghép) -> WaveJig."""
-    _, k, mesh = _read_plate(path, lowest=True)
-    if k is None:
-        raise ValueError("Không tìm thấy tấm đáy jig nằm ngang trong file STEP.")
-    return jig_from_mesh(*mesh)
-
-
-def jig_from_mesh(verts, tris) -> WaveJig:
+def jig_from_mesh(verts, tris, zones=None) -> WaveJig:
+    """zones: các vùng người dùng khoanh (mỗi vùng 1 dãy điểm XY) – chỉ lấy lỗ thủng nằm trong đó; None = tự tìm."""
     verts = np.array(verts, float)
-    verts[:, 2] -= verts[:, 2].min()
+    lift = float(verts[:, 2].min())
+    verts[:, 2] -= lift
     lo, hi = verts.min(axis=0), verts.max(axis=0)
     x0, y0 = lo[0] - 2 * GRID, lo[1] - 2 * GRID
     nx, ny = (int(np.ceil((hi[i] - lo[i]) / GRID)) + 4 for i in (0, 1))
     top, bot, solid = height_map(verts, tris, x0, y0, nx, ny)
-    jig = WaveJig(verts, np.asarray(tris), top, bot, solid, x0, y0, [])
-    jig.windows = _find_windows(jig, hi[2])
+    jig = WaveJig(verts, np.asarray(tris), top, bot, solid, x0, y0, [], lift=lift)
+    jig.windows = _find_windows(jig, hi[2], zones)
+    if not jig.windows and zones:
+        raise ValueError("Không có lỗ thủng nào nằm trong vùng đã khoanh.")
     if not jig.windows:
         raise ValueError("Không tìm thấy cửa hàn nào trên tấm đáy jig.")
     return jig
 
 
-def _find_windows(jig, thick) -> list:
+def _in_zones(jig, zones):
+    """Ô lưới có tâm nằm trong ít nhất 1 vùng khoanh."""
+    import shapely
+    ny, nx = jig.solid.shape
+    x, y = np.meshgrid(jig.x0 + (np.arange(nx) + 0.5) * GRID, jig.y0 + (np.arange(ny) + 0.5) * GRID)
+    out = np.zeros(jig.solid.shape, bool)
+    for z in zones:
+        out |= shapely.contains_xy(shapely.Polygon(z).buffer(0), x, y)
+    return out
+
+
+def _find_windows(jig, thick, zones=None) -> list:
     lab, n = label(~jig.solid)
+    inside = _in_zones(jig, zones) if zones else None
     found, plain = [], []
     for k in range(1, n + 1):
         j, i = np.nonzero(lab == k)
         area = len(i) * GRID ** 2
         if not i.min() or not j.min() or area < MIN_WINDOW:          # nền ngoài jig, lỗ ốc
+            continue
+        if inside is not None and inside[j, i].mean() < 0.5:         # khoanh lệch một chút vẫn nhận, chỉ chạm mép thì không
             continue
         s = np.s_[max(j.min() - 6, 0):j.max() + 7, max(i.min() - 6, 0):i.max() + 7]
         own = lab[s] == k
@@ -298,7 +281,7 @@ def _find_windows(jig, thick) -> list:
         v, c = np.unique(np.round(low, 1), return_counts=True)
         big = v[c >= 0.25 * c.max()].max()                            # gờ đỡ PCB là bậc cao nhất đáng kể quanh cửa
         found.append((lab == k, float(np.median(low[np.abs(low - big) < 0.11])), area))
-    out = [Window("", m, z, a, jig.extent(m)) for m, z, a in (found or plain)]
+    out = [Window("", m, z, a, jig.extent(m)) for m, z, a in (found + plain if zones else found or plain)]
     out.sort(key=lambda w: (-round(w.box[3] / 20), w.box[0]))
     for k, w in enumerate(out, 1):
         w.name = f"C{k}"
@@ -306,48 +289,67 @@ def _find_windows(jig, thick) -> list:
 
 
 # ------------------------------------------------------------------ PCB
-def load_pcb(path: str):
-    """File STEP PCB có linh kiện (mặt hàn quay xuống -Z) -> (bản đồ bo, bản đồ phần nhô dưới bo theo mm), lưới GRID."""
-    from .step_part import _mesh
-    solids, k, mesh = _read_plate(path, lowest=False)
-    if k is None:
-        raise ValueError("Không tìm thấy bo mạch nằm ngang trong file STEP PCB.")
-    bv, bt = mesh
+def pcb_from_mesh(bv, bt, pv=None, pt=None, grid=None):
+    """(bản đồ bo, bản đồ phần nhô dưới bo theo mm). bv, bt: lưới bo; pv, pt: lưới các khối thò xuống dưới bo.
+    grid: (x0, y0, nx, ny) của lưới cần chiếu lên; None = vừa khít bo."""
     lo, hi = bv.min(axis=0), bv.max(axis=0)
-    under, m = [], 0
-    for i, s in enumerate(solids):
-        if i == k or _box(s)[0][2] > lo[2] - 0.2:
-            continue
-        v, t = _mesh(s)
-        under.append((v, t + m))
-        m += len(v)
-    return pcb_from_mesh(bv, bt, *(map(np.concatenate, zip(*under)) if under else (None, None)))
-
-
-def pcb_from_mesh(bv, bt, pv=None, pt=None):
-    lo, hi = bv.min(axis=0), bv.max(axis=0)
-    nx, ny = (int(np.ceil((hi[i] - lo[i]) / GRID)) for i in (0, 1))
-    board = height_map(bv, bt, lo[0], lo[1], nx, ny)[2]
+    grid = grid or (lo[0], lo[1], *(int(np.ceil((hi[i] - lo[i]) / GRID)) for i in (0, 1)))
+    board = height_map(bv, bt, *grid)[2]
     drop = np.zeros(board.shape)
     if pv is not None:
-        _, low, hit = height_map(pv, pt, lo[0], lo[1], nx, ny)
+        _, low, hit = height_map(pv, pt, *grid)
         drop = np.where(hit & (low < lo[2] - 0.2), lo[2] - np.where(hit, low, 0), 0.0)
     return board, drop
 
 
-def place_pcb(jig: WaveJig, board, drop) -> None:
-    """Đặt PCB vào từng hốc (thử 4 góc xoay, khớp bằng tương quan) rồi gán chân linh kiện cho cửa hàn."""
+def join(solids):
+    """Gộp nhiều lưới (đỉnh, tam giác) thành 1."""
+    shift = np.cumsum([0] + [len(v) for v, _ in solids])
+    return np.concatenate([v for v, _ in solids]), np.concatenate([t + n for (_, t), n in zip(solids, shift)])
+
+
+def seat_pcb(jig: WaveJig, solids) -> float:
+    """PCB đã lắp sẵn trong file: giữ nguyên vị trí, gán chân linh kiện cho cửa hàn nằm dưới nó. Jig nhiều hốc mà file chỉ
+    lắp 1 PCB thì các hốc còn trống dùng cùng PCB đó (`place_pcb`).
+
+    solids: [(đỉnh, tam giác)] các khối của PCB, toạ độ của file. Trả về khe hở (mm) giữa mặt dưới PCB và gờ đỡ của jig."""
+    boxes = [(v.min(axis=0), v.max(axis=0)) for v, _ in solids]
+    k = _flat_index(boxes, lowest=False)
+    if k is None:
+        raise ValueError("Linh kiện chọn làm PCB không có bo mạch nằm ngang.")
+    low = boxes[k][0][2]
+    under = [s for s, (lo, _) in zip(solids, boxes) if lo[2] < low - 0.2]
+    ny, nx = jig.solid.shape
+    board, drop = pcb_from_mesh(*solids[k], *(join(under) if under else (None, None)), (jig.x0, jig.y0, nx, ny))
+    held = [w for w in jig.windows if board[w.mask].mean() > 0.5]
+    if not held:
+        raise ValueError("PCB đã chọn không nằm trên cửa hàn nào.")
+    for w in jig.windows:
+        w.pins = []
+    _assign_pins(jig, _only_pins(drop))
+    j, i = np.nonzero(board)
+    s = np.s_[j.min():j.max() + 1, i.min():i.max() + 1]
+    place_pcb(jig, board[s], drop[s], board)
+    return float(low - jig.lift - np.median([w.seat for w in held]))
+
+
+def place_pcb(jig: WaveJig, board, drop, placed=None) -> None:
+    """Đặt PCB vào từng hốc (thử 4 góc xoay, khớp bằng tương quan) rồi gán chân linh kiện cho cửa hàn.
+    placed: vùng đã có PCB lắp sẵn – hốc chứa vùng đó giữ nguyên."""
     thick = float(jig.top[jig.solid].max())
     allwin = np.zeros(jig.solid.shape, bool)
     for w in jig.windows:
         allwin |= w.mask
-        w.pins = []
+        if placed is None:
+            w.pins = []
     pocket = allwin | (jig.solid & (jig.top < thick - 0.3))
     lab, _ = label(pocket)
     drop = _only_pins(drop)
     jig.pcb_fit = []
     for k in np.unique(lab[allwin]):
         own = lab == k
+        if placed is not None and (placed & own & allwin).any():
+            continue
         x0, y0, x1, y1 = jig.extent(own)
         i0, j0 = round((x0 - jig.x0) / GRID), round((y0 - jig.y0) / GRID)
         i1, j1 = round((x1 - jig.x0) / GRID), round((y1 - jig.y0) / GRID)
