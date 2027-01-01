@@ -173,8 +173,10 @@ def _entity_shapes(e, layer_override: str | None = None):
             closed = True
         if t == "ELLIPSE" and e.dxf.start_param == 0 and abs(e.dxf.end_param - 2 * np.pi) < 1e-9:
             closed = True
-        if closed and np.linalg.norm(pts[0] - pts[-1]) > 1e-9:
-            pts = np.vstack([pts, pts[:1]])
+        gap = np.linalg.norm(pts[0] - pts[-1])
+        if closed and gap > 0:
+            # đoạn cuối là cung thì điểm cuối tính ra lệch điểm đầu cỡ 1e-15: để 2 điểm gần trùng nhau là bị báo nhầm "tự cắt nhau"
+            pts = np.vstack([pts[:-1] if gap < 1e-6 and len(pts) > 3 else pts, pts[:1]])
         segs = arcs or (_native_segs(e, closed) if single else None)
         yield Shape(layer, pts, closed, t, handle, segs)
 

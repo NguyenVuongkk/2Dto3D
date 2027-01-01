@@ -1224,3 +1224,18 @@ def test_layer_names_written_as_dxf_unicode_codes():
     """DXF 2004 trở về trước lưu bằng bảng mã Trung: 'PHÔI 10' nằm trong file là 'PH\\U+00D4I 10'."""
     from jig2d3d.core.rules import parse_layer
     assert parse_layer("PH\\U+00D4I 10") == parse_layer("PHÔI 10") and parse_layer("Th\\U+00F4ng").kind == "THR"
+
+
+@pytest.mark.parametrize("x,y,w,h", [(5.7, 10.7, 20, 10), (5.8, 21.4, 30, 20), (5.7, 8.0, 10, 10), (5.3, 9.5, 10, 20)])
+def test_rounded_pocket_is_not_self_crossing(tmp_path, x, y, w, h):
+    """Hốc bo góc có nét khép lại bằng 1 cung: điểm cuối tính ra lệch điểm đầu cỡ 1e-15, không được báo nhầm 'tự cắt nhau'."""
+    r, b = 2, math.tan(math.pi / 8)
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    rect(msp, "PHOI 6", 0, 0, 100, 80)
+    msp.add_lwpolyline([(x + r, y, 0), (x + w - r, y, b), (x + w, y + r, 0), (x + w, y + h - r, b), (x + w - r, y + h, 0), (x + r, y + h, b),
+                        (x, y + h - r, 0), (x, y + r, b)], format="xyb", close=True, dxfattribs={"layer": "F2"})
+    doc.saveas(tmp_path / "t.dxf")
+    m = JigModel(str(tmp_path / "t.dxf"))
+    assert [i.message for i in m.issues if "tự cắt" in i.message] == []
+    assert m.regions["F2"].area == pytest.approx(w * h - (4 - math.pi) * r * r, abs=0.1)

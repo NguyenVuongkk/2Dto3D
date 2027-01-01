@@ -57,6 +57,17 @@ def _isolated_cost(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_part_sizes(tmp_path_factory):
+    """Kho kích thước linh kiện (core/pcb_store.py) không chạm `~/.jig2d3d/linh_kien_smt.db` thật."""
+    from jig2d3d.core import pcb_store
+    pcb_store.set_store_path(str(tmp_path_factory.mktemp("khosmt") / "linh_kien_smt.db"))
+    try:
+        yield
+    finally:
+        pcb_store.set_store_path(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_step_cache(tmp_path_factory):
     step_cache.set_cache_dir(str(tmp_path_factory.mktemp("stepcache")))
     try:

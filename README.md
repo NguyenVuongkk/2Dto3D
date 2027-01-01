@@ -68,6 +68,41 @@ CFD cần **OpenFOAM** (miễn phí): chạy `cai_openfoam.bat` 1 lần (cài WS
 i5-12600KF với jig thật: cửa 50 – 120 mm² dưới 1 phút, 350 mm² khoảng 1 phút, 900 mm² gần 3 phút. Lưới thô thường cho kết quả
 **lạc quan hơn** khoảng 10 – 20 điểm % so với lưới 0.625 mm: dùng để so các cửa với nhau, không lấy làm con số chính xác.
 
+## Jig từ PCB (nút **Jig từ PCB**)
+Nạp file mạch của khách, phần mềm tự khoét hốc tránh linh kiện cho jig in thiếc và jig SMT, xuất DXF đúng quy ước layer bên dưới và dựng luôn 3D.
+
+1. **Chọn file** (hoặc kéo thả vào cửa sổ):
+   - **ODB++** (.tgz, .zip, thư mục): có sẵn viền, vị trí, chiều cao linh kiện. Nhiều bước thì mặc định lấy panel.
+   - Không có ODB++: chọn cùng lúc Gerber **viền panel**, Gerber **kem hàn TOP / BOT**, file **khoan**, **BOM**, **pick and place** (để chung
+     trong 1 file .zip cũng được). Pick and place chỉ có 1 bo, khác gốc toạ độ với Gerber: phần mềm tự tìm đủ các bo trong panel.
+     File bị nhận sai loại thì đổi ở cột **Loại**.
+2. Chọn **loại jig**. Mặt úp xuống jig mặc định là mặt ít linh kiện; úp mặt TOP thì hình tự lật gương.
+3. Nhập **chiều cao** cho các mã còn đỏ trong bảng (số lớn nhất trong datasheet). Gõ 1 lần là nhớ vào kho cho các đơn sau. Chọn nhiều dòng rồi gõ
+   1 số, hoặc **Nhập từ Excel** (cột mã, dài, rộng, cao).
+4. Bấm **Xuất DXF**, hoặc **Xuất DXF và dựng 3D**. Còn dòng lỗi đỏ thì chưa cho xuất; bấm vào dòng lỗi để thấy chỗ bị.
+
+| | Jig in thiếc | Jig SMT – hạ PCB | Jig SMT – chặn góc chữ L |
+|---|---|---|---|
+| PCB | Nằm trên mặt jig | Chìm xuống, nhô 0.1 | Nằm trên mặt jig, 4 miếng chữ L rời bắt ốc |
+| Sâu hốc | 5 cho mọi linh kiện; con cao quá 4.5 thì hốc riêng = cao + 0.5 | (dày PCB − 0.1) + cao nhất nhóm + 0.5 | cao nhất nhóm + 0.5 |
+| Khe hở ngang | 3 | 2 | 2 |
+
+- Góc bo R2. Mọi số trên đều chỉnh được; thông số nhớ riêng từng loại jig, còn độ dày PCB và cỡ phôi thì nhập theo từng đơn.
+- Linh kiện cao lệch nhau không quá 0.5 chung 1 bậc; thấp dưới 0.1 thì bỏ qua; cao trên 3 thì liệt kê, trên 4 thì cảnh báo.
+- Không để thành mỏng hơn 2 × R (nhôm) hoặc 2.5 × R (Durostone, Bakelite, FR4), không để đảo nhỏ và mảng jig bị cắt rời.
+- Chân cắm của linh kiện mặt kia: khoét thủng (`THR`) cách chân 2. Gerber không ghi lỗ nào có chân nên mọi lỗ mạ từ Ø0.55 đều coi là lỗ
+  chân cắm; lúc đặt lên jig chưa cắm linh kiện chân thì bỏ tích ô này.
+- Miếng chữ L mặc định dày 2, rộng 8, mỗi cạnh 20, ốc M2 đầu chìm. Tấm jig khoét chỗ ngồi cho miếng này và khoan mồi để ta rô; DXF có thêm bản vẽ
+  miếng chữ L và khung `lapghep` để xem cả bộ trên 3D.
+
+**Chống sót linh kiện.** Phần mềm so lớp kem hàn với pick and place: pad có kem hàn mà không có linh kiện nào thì báo và khoét tránh luôn (jig SMT bắt
+nhập chiều cao cho chỗ đó). Có trong BOM mà không có toạ độ cũng báo. Xuất xong, phần mềm đọc lại chính file DXF đó và đo độ sâu tại từng linh kiện.
+
+Không bao giờ đoán chiều cao. Số chỉ tra được theo loại vỏ, hoặc đọc từ tên vỏ IPC (`CAPC2012X135N` = cao 1.35), được tô vàng và nhắc kiểm:
+cùng 1 vỏ vẫn có con cao hơn. Kho nằm ở `~/.jig2d3d/linh_kien_smt.db`, xem và sửa được bằng DB Browser for SQLite.
+
+Chưa vẽ: ray mặt sau, hốc lấy tay, lỗ hút, chữ khắc. Chưa đọc được: .rar, .7z (giải nén trước), Excel đời cũ .xls (lưu lại thành .xlsx).
+
 ## Chỉ xuất những bản vẽ cần (khung `xuatbanve`)
 Giữ một bản vẽ tổng, không cần tách file: vẽ một **hình chữ nhật** trên layer `xuatbanve` (không phân biệt hoa/thường,
 dấu; đặt cả khung thành block tên `xuatbanve` cũng được) rồi kéo các bản vẽ cần xuất vào trong.

@@ -360,6 +360,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_wave.setToolTip,
                     "Mô phỏng khả năng lên thiếc của jig hàn sóng: đánh giá ngay cả jig, mô phỏng dòng thiếc từng cửa hàn")
         self._wave = None
+        self.act_pcb = tb.addAction(load_icon("pcb"), "", self.open_pcb)
+        self.tx.add(self.act_pcb.setText, "Jig từ PCB")
+        self.tx.add(self.act_pcb.setToolTip,
+                    "Nạp ODB++ (hoặc Gerber + BOM + pick and place), tự khoét hốc tránh linh kiện cho jig in thiếc / jig SMT, xuất DXF và 3D")
+        self._pcb = None
         tb.addSeparator()
         self.act_settings = tb.addAction(load_icon("settings"), "", self.open_settings)
         self.tx.add(self.act_settings.setText, "Cài đặt")
@@ -824,6 +829,33 @@ class MainWindow(QtWidgets.QMainWindow):
         if win is not None:
             win.deleteLater()
 
+    def open_pcb(self):
+        """Cửa sổ Jig từ PCB: mở 1 cái, bấm lại thì về đúng đơn đang làm."""
+        if self._pcb is None:
+            lazy.wait()
+            from .pcb_window import PcbWindow
+            win = PcbWindow(self, self.settings)
+            win.closed.connect(self._pcb_closed)
+            win.saved.connect(self._pcb_saved)
+            self._pcb = win
+        self._pcb.show()
+        if self._pcb.isMinimized():
+            self._pcb.showNormal()
+        self._pcb.raise_()
+        self._pcb.activateWindow()
+
+    def _pcb_closed(self):
+        win, self._pcb = self._pcb, None
+        if win is not None:
+            win.deleteLater()
+
+    def _pcb_saved(self, path):
+        """Bản vẽ jig vừa xuất: mở như mọi DXF khác rồi dựng 3D (jig có miếng chữ L thì open_file tự hỏi dựng cả bộ)."""
+        self.open_file(path)
+        if self.model:
+            self.make_3d()
+            self.statusBar().showMessage(tr("Muốn chỉnh tiếp jig này thì bấm lại nút Jig từ PCB."))
+
     def closeEvent(self, ev):
         if self._wave is not None and not self._wave.close():          # CFD đang chạy, người dùng chọn không dừng
             ev.ignore()
@@ -831,6 +863,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._design is not None and not self._design.close():      # còn bản thiết kế chưa lưu, người dùng bấm Huỷ
             ev.ignore()
             return
+        if self._pcb is not None:
+            self._pcb.close()
         self.settings.setValue("window_geometry", self.saveGeometry())
         self.settings.setValue("splitter_state", self.split.saveState())
         if self._step_job is not None:

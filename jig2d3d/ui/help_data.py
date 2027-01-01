@@ -404,6 +404,12 @@ GUIDE: list[tuple[Pair, Pair]] = [
       "点击工具栏上的“设置”按钮，可自行添加 / 修改 / 删除图层与块的识别关键字（无需输入正则表达式；深度、倒角、级数、"
       "高度等数字写法保持固定）。内置“测试名称”输入框可即时验证，并支持“恢复默认”及导出 / 加载 JSON 文件以复制到其他电脑。"
       "点击“保存”后，当前打开的图纸和“帮助”中的规则表会立即自动更新。")),
+    (("10. Jig từ PCB", "10. PCB 治具"),
+     ("Nạp ODB++, hoặc Gerber (viền panel, kem hàn, khoan) + BOM + pick and place: phần mềm tự khoét hốc tránh linh kiện cho jig in thiếc / jig "
+      "SMT. Mã nào còn đỏ thì nhập chiều cao 1 lần, lần sau tự nhớ. Pad có kem hàn mà không có linh kiện trong file được báo ra để khỏi sót. "
+      "Hết lỗi đỏ thì xuất DXF và dựng 3D; xuất xong phần mềm tự đọc lại bản vẽ để soát từng linh kiện.",
+      "导入 ODB++，或 Gerber（拼板外形、锡膏层、钻孔）+ BOM + 坐标文件：软件自动为印刷治具 / SMT 载具开元件避位槽。仍为红色的料号只需输入一次高度，"
+      "以后自动记住。有锡膏但文件中没有元件的焊盘会被提示，避免遗漏。没有红色错误后即可导出 DXF 并生成 3D；导出后软件会重新读取图纸逐个检查元件。")),
 ]
 
 
