@@ -201,6 +201,20 @@ def new_from(draft: Draft, cur, like=None) -> DXFEntity:
     return e
 
 
+def has_look(e) -> bool:
+    """Đổi được layer, màu, kiểu nét của e."""
+    return all(map(e.dxf.is_supported, LOOK))
+
+
+def layer_rgb(la) -> tuple[int, int, int]:
+    """Màu của layer, hiện trên nền tối."""
+    return _rgb(la.dxf.get("true_color"), la.color)
+
+
+def _rgb(rgb: int | None, aci: int) -> tuple[int, int, int]:
+    return tuple(int2rgb(rgb) if rgb is not None else aci2rgb(aci if 0 < aci < 256 else 7))
+
+
 def look_of(draft: Draft, e) -> tuple[tuple[int, int, int], str]:
     """(màu hiện trên nền tối, tên layer như trong bảng layer) của nét nằm ngoài block."""
     look = e.graphic_properties()
@@ -211,7 +225,7 @@ def look_of(draft: Draft, e) -> tuple[tuple[int, int, int], str]:
         name = la.dxf.name
         if rgb is None and aci == BYLAYER:
             rgb, aci = la.dxf.get("true_color"), la.color
-    return tuple(int2rgb(rgb) if rgb is not None else aci2rgb(aci if 0 < aci < 256 else 7)), name
+    return _rgb(rgb, aci), name
 
 
 def color_of(draft: Draft, e) -> tuple[int, int, int]:

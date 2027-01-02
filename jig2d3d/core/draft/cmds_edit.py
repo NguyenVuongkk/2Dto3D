@@ -17,6 +17,7 @@ from .command import (ENTER, ERRORS, MAX_GHOST, YES_NO, Ask, Ctx, box, command, 
                       select, usable)
 from .corners import TINY, curve_or_fail
 from .document import Draft
+from .props import set_look
 from .space import _foot
 
 MAX_PREVIEW = 30                            # đa tuyến nhiều đoạn hơn mức này thì chỉ xem trước offset gần đúng: tính đủ quá lâu
@@ -426,10 +427,6 @@ def join(ctx: Ctx):
 
 # ---------------------------------------------------------------- thuộc tính, layer
 
-def _has_look(e) -> bool:
-    return all(map(e.dxf.is_supported, sh.LOOK))
-
-
 @command("MATCHPROP", "MA", text="Chép thuộc tính", group="Sửa")
 def matchprop(ctx: Ctx):
     if len(ctx.selection) == 1:
@@ -438,17 +435,11 @@ def matchprop(ctx: Ctx):
         ctx.selection.clear()
         src = (yield from need(ctx, Ask("pick", "Bấm nét mẫu"))).entity
         ctx.held = [src]
-    yield from select(ctx, "Chọn nét nhận thuộc tính", lambda es: ctx.do(ed.match_props, src, es), fits=_has_look)
-
-
-def _to_layer(d: Draft, es: list, name: str) -> None:
-    for e in es:
-        d.change(e)
-        e.dxf.layer = name
+    yield from select(ctx, "Chọn nét nhận thuộc tính", lambda es: ctx.do(ed.match_props, src, es), fits=sh.has_look)
 
 
 @command("CHLAYER", "CH", text="Chuyển sang layer", group="Sửa")
 def chlayer(ctx: Ctx):
-    es = yield from select(ctx, "Chọn nét cần chuyển layer", fits=_has_look)
+    es = yield from select(ctx, "Chọn nét cần chuyển layer", fits=sh.has_look)
     name = yield from layer_name(ctx, "Chuyển sang layer")
-    ctx.do(_to_layer, es, name)
+    ctx.do(set_look, es, layer=name)

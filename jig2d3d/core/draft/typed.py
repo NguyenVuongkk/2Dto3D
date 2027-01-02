@@ -85,20 +85,20 @@ def parse(text: str, ask: Ask, cursor=None, ortho=False) -> object:
         point = _point(s, ask.base) if ask.points else None
         if point:
             return point
-        value = _number(s)
+        value = number(s)
         if value is None:
             raise DraftError(NOT_NUMBER)
         return value
     point = _point(s, ask.base)
     if point:
         return point
-    length = _number(s)
+    length = number(s)
     if length is None:
         raise DraftError(NOT_POINT)
     return _along(length, ask, cursor, ortho)
 
 
-def _number(s: str) -> float | None:
+def number(s: str) -> float | None:
     """Số thập phân hoặc phân số "1/2", "3+1/2" (dấu trừ áp cho cả hỗn số). Không phải số hữu hạn thì None."""
     m = _NUMBER.fullmatch(s)
     if not m:
@@ -122,7 +122,7 @@ def _point(s: str, base) -> tuple[float, float] | None:
     if not m:
         return None
     at, first, angle, second, z = m.groups()
-    values = [_number(v) for v in (first, angle or second, z) if v is not None]
+    values = [number(v) for v in (first, angle or second, z) if v is not None]
     if None in values:
         raise DraftError(NOT_POINT)
     if at and base is None:

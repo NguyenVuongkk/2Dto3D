@@ -118,7 +118,7 @@ def test_khong_trung_ten_tat():
     assert "MOI" not in REGISTRY and find("MOI") is None
 
 
-@pytest.mark.parametrize("module", ["command", "clip", "cmds_draw", "cmds_edit", "cmds_info"])
+@pytest.mark.parametrize("module", ["command", "clip", "cmds_draw", "cmds_edit", "cmds_info", "props"])
 def test_khong_can_qt(module):
     code = (f"import sys; from jig2d3d.core.draft import {module}; from jig2d3d.core.draft.command import REGISTRY; "
             f"assert len(REGISTRY) == {len(LENH)}; assert not any(m.startswith('PySide6') for m in sys.modules)")

@@ -9,7 +9,7 @@ import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ...core.draft.command import REGISTRY, Clipboard, Ctx, Runner
+from ...core.draft.command import ERRORS, REGISTRY, Clipboard, Ctx, Runner
 from ...core.draft.document import Draft, DraftError
 from ...core.draft.space import Space
 from ...core.draft.typed import find_typed, parse
@@ -19,12 +19,15 @@ from .. import theme
 from ..icons import load_icon
 from .canvas import Canvas
 from .command_line import CommandLine
+from .layer_panel import LayerPanel
+from .props_panel import PropsPanel
 
 LOG = logging.getLogger("jig2d3d")
 Qt = QtCore.Qt
 TITLE = "Thiết kế 2D"
 KIND = "DXF (*.dxf)"
 ICON = 24
+SIDE = 270                      # bề rộng bảng layer, thuộc tính lúc mới mở
 BARS = (
     ("Đo", ("DIST", "ANGLE", "RADIUS", "AREA")),            # cùng hàng với nút file, 2 nhóm dưới đủ 1 hàng trên màn hình nhỏ
     ("Vẽ", ("LINE", "PLINE", "CIRCLE", "ARC", "RECTANG", "POLYGON", "ELLIPSE", "TEXT", "MTEXT")),
@@ -84,12 +87,17 @@ class DraftWindow(QtWidgets.QMainWindow):
         right.addWidget(self.line)
         right.setStretchFactor(0, 1)
         right.setSizes([10_000, 1])                         # lịch sử chỉ cao vài dòng, muốn xem thêm thì kéo lên
-        self.side = QtWidgets.QWidget()                     # chỗ của bảng layer, thuộc tính
-        self.side.hide()
+        self.side = QtWidgets.QSplitter(Qt.Vertical)
+        self.side.setChildrenCollapsible(False)
+        self.layers, self.props = LayerPanel(self), PropsPanel(self)
+        self.side.addWidget(self.layers)
+        self.side.addWidget(self.props)
+        self.side.setSizes([500, 330])
         split = QtWidgets.QSplitter()
         split.addWidget(self.side)
         split.addWidget(right)
         split.setStretchFactor(1, 1)
+        split.setSizes([SIDE, self.width() - SIDE])
         self.setCentralWidget(split)
 
         self.acts: dict[str, QtGui.QAction] = {}
@@ -212,6 +220,7 @@ class DraftWindow(QtWidgets.QMainWindow):
     def _shown(self) -> None:
         """Vừa chuyển sang tab khác."""
         if self.sheet is not None:
+            self.props.commit()                             # số đang gõ dở là của bản vẽ vừa rời
             self.where.clear()
             self._sync()
             self.canvas.setFocus()
@@ -226,6 +235,8 @@ class DraftWindow(QtWidgets.QMainWindow):
         for _, keys in BARS:
             for key in keys:
                 self.acts[key].setChecked(cmd is not None and cmd.key == key)
+        self.layers.refresh()
+        self.props.refresh()                                # sau bảng layer: dùng danh sách layer của bảng đó
         self.osnap_button.setChecked(s.canvas.osnap)
         self.ortho_button.setChecked(s.canvas.ortho)
         for x in self.sheets:
@@ -244,8 +255,9 @@ class DraftWindow(QtWidgets.QMainWindow):
 
     def run(self, name: str) -> None:
         """Chạy 1 lệnh, lệnh đang dở thì dừng."""
+        self.props.commit()
         self.sheet.runner.start(name)
-        self._after()
+        self.after()
 
     def paste(self) -> None:
         """Ctrl+V: đang hỏi chữ thì dán chữ, không thì dán nét."""
@@ -256,12 +268,26 @@ class DraftWindow(QtWidgets.QMainWindow):
         else:
             self.run("PASTECLIP")
 
-    def _after(self) -> None:
+    def after(self) -> None:
         """Sau khi bộ chạy lệnh vừa làm việc từ bên ngoài khung vẽ."""
         self.canvas.refresh()
         self._sync()
         if not self.line.input.hasFocus():
             self.canvas.setFocus()
+
+    def change(self, title: str, work, *args, sheet: Sheet | None = None, focus: bool = True, **kw) -> bool:
+        """work(draft, …) trong 1 bước hoàn tác, gọi từ bảng bên trái; không làm được thì báo ở dòng lệnh."""
+        s = sheet or self.sheet
+        try:
+            with s.draft.step(title):
+                work(s.draft, *args, **kw)
+        except ERRORS as err:
+            self.say(str(err))
+            return False
+        finally:
+            s.canvas.refresh()
+            self.after() if focus else self._sync()
+        return True
 
     def _submit(self, text: str) -> None:
         s = self.sheet
@@ -278,7 +304,7 @@ class DraftWindow(QtWidgets.QMainWindow):
             self.say(str(err))
             return
         s.runner.send(value)
-        self._after()
+        self.after()
 
     def _line_key(self, ev: QtGui.QKeyEvent) -> bool:
         """Phím mà dòng lệnh không dùng tới."""
@@ -291,7 +317,7 @@ class DraftWindow(QtWidgets.QMainWindow):
 
     def _switch(self, key: str, on: bool) -> None:
         setattr(self.canvas, key, on)
-        self._after()
+        self.after()
 
     # ------------------------------------------------------------ file
 
@@ -353,6 +379,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         return self._save(self.sheet, None)
 
     def _save(self, s: Sheet, path: str | None) -> bool:
+        self.props.commit()
         path = path or self._ask_path(s)
         if not path:
             return False
@@ -391,6 +418,7 @@ class DraftWindow(QtWidgets.QMainWindow):
 
     def _keep(self, s: Sheet) -> bool:
         """Hỏi lưu trước khi bỏ bản vẽ; False: người dùng bấm Huỷ hoặc không lưu được."""
+        self.props.commit()
         s.runner.cancel()
         s.canvas.refresh()
         self._sync()

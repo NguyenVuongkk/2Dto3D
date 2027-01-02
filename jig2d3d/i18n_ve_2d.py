@@ -12,7 +12,7 @@ COMMANDS = {                                # tên lệnh: trên nút, và trong
     "Hoàn tác": "撤销", "Làm lại": "重做", "Phóng": "缩放视图", "Layer hiện hành": "当前图层",
     "Chép": "复制到剪贴板", "Cắt": "剪切", "Dán": "粘贴",
     # bước hoàn tác không phải lệnh
-    "Kéo nút nắm": "夹点编辑", "Thêm layer": "新建图层", "Sửa layer": "修改图层", "Sửa": "修改",
+    "Kéo nút nắm": "夹点编辑", "Thêm layer": "新建图层", "Sửa layer": "修改图层", "Sửa thuộc tính": "修改特性", "Sửa": "修改",
 }
 
 ZH_VE_2D = {
@@ -31,6 +31,19 @@ ZH_VE_2D = {
     "Đã lưu: {fn}": "已保存：{fn}",
     "File này đang mở ở tab khác, hãy lưu với tên khác:\n{fn}": "该文件已在其他标签页中打开，请用其他名称保存：\n{fn}",
     "Bản vẽ {fn} chưa lưu. Lưu lại không?": "图纸 {fn} 尚未保存，是否保存？",
+    # bảng layer, thuộc tính
+    "Bảng layer": "图层列表", "Thêm": "新建", "Thêm layer mới": "新建图层", "Gõ để lọc layer": "输入以筛选图层",
+    "Đang vẽ trên: {v}": "当前图层：{v}", "Nét vẽ thẳng trên bản vẽ, không kể nét nằm trong block": "直接绘制在图纸中的对象，不含块内对象",
+    "Đang đóng băng, bấm để hiện": "已冻结，点击可显示", "Đang hiện, bấm để tắt": "已显示，点击可关闭", "Đang tắt, bấm để bật": "已关闭，点击可打开",
+    "Layer đang khoá, nét trên đó không sửa được": "图层已锁定，其中的对象无法修改", "Bấm đúp để vẽ trên layer này": "双击设为当前图层",
+    "Bấm để đổi màu": "点击更改颜色",
+    "'{v}' là layer đang vẽ. Tắt đi thì nét vẽ tiếp theo không hiện ra. Vẫn tắt?": "'{v}' 是当前图层，关闭后新绘制的对象将不显示。仍要关闭吗？",
+    "Chưa chọn nét nào": "未选择对象", "Đang chọn {n} nét": "已选择 {n} 个对象",
+    "Nhiều layer": "多个图层", "Nhiều màu": "多种颜色", "Theo layer": "随层", "Theo block": "随块",
+    "Nội dung": "内容", "Cao chữ": "文字高度", "Tên block": "块名称", "Chiều dài": "长度", "Số đỉnh": "顶点数",
+    "X đầu": "起点 X", "Y đầu": "起点 Y", "X cuối": "端点 X", "Y cuối": "端点 Y", "X tâm": "圆心 X", "Y tâm": "圆心 Y",
+    "Góc đầu": "起始角度", "Góc cuối": "终止角度", "Góc đầu và góc cuối trùng nhau.": "起始角度与终止角度相同。",
+    "Enter để xuống dòng, Ctrl+Enter để nhận": "按 Enter 换行，按 Ctrl+Enter 确认",
     # lời hỏi: vẽ
     "Điểm đầu": "指定起点", "Điểm tiếp theo": "指定下一点", "Điểm cuối của cung": "指定圆弧的端点",
     "Tâm đường tròn": "指定圆心",
@@ -130,6 +143,10 @@ PATTERNS_VE_2D = [
     ("Không có layer '{v}'.", "没有图层 '{v}'。"),
     ("Tên layer '{v}' không hợp lệ.", "图层名称 '{v}' 无效。"),
     ("Layer '{v}' đã có.", "图层 '{v}' 已存在。"),
+    ("Layer '{v}' đang đóng băng, hãy bấm biểu tượng bông tuyết để hiện rồi mới vẽ lên đó được.",
+     "图层 '{v}' 已冻结，请先点击雪花图标显示后再在其上绘图。"),
+    ("Layer '{v}' đang tắt, nét vẽ lên đó sẽ không hiện.", "图层 '{v}' 已关闭，在其上绘制的对象将不显示。"),
+    ("Layer '{v}' đang ẩn nên nét vừa chuyển không hiện ra.", "图层 '{v}' 已隐藏，刚转移的对象不会显示。"),
     ("Layer '{v}' đang khoá.", "图层 '{v}' 已锁定。"),
     ("Lệnh {v} bị lỗi nên đã dừng. Bản vẽ vẫn dùng tiếp được.", "命令 {v} 出错，已终止。图纸仍可继续使用。"),
     ("Bỏ qua {n} nét không còn trong bản vẽ.", "已跳过 {n} 个不在图纸中的对象。"),
