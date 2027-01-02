@@ -82,6 +82,18 @@ class Ban:
     def anh(self):
         return pixels(self.c.grab().toImage())
 
+    def chay(self, giay=None):
+        """Chạy vòng sự kiện trong `giay` giây, hoặc tới khi ảnh đã vẽ xong cho nét -> ms từng lượt."""
+        dau, lau = time.perf_counter(), []
+        xong = lambda: not (self.c._back.working or self.c._front.working)      # noqa: E731
+        while time.perf_counter() - dau < (10 if giay is None else giay):
+            t = time.perf_counter()
+            QtWidgets.QApplication.processEvents()
+            lau.append((time.perf_counter() - t) * 1000)
+            if giay is None and xong():
+                break
+        return lau
+
     def mau(self, p):
         """Ô 5×5 điểm ảnh quanh p."""
         q, a = self.o(p), self.anh()
@@ -187,7 +199,7 @@ def test_lan_chuot_phong_quanh_con_tro(d, ban):
 
 
 def test_phong_xong_tu_ve_lai_cho_net(d, ban):
-    """Đang lăn chuột thì co giãn ảnh cũ, không vẽ lại; ngừng lăn 1 chút thì vẽ lại đúng tỉ lệ."""
+    """Vừa lăn xong thì co giãn ảnh cũ, ảnh đúng tỉ lệ vẽ dần ở vòng sự kiện rồi mới thay vào."""
     line(d, (0, 0), (100, 50))
     b = ban(d)
     b.anh()
@@ -196,7 +208,7 @@ def test_phong_xong_tu_ve_lai_cho_net(d, ban):
         b.lan((50, 25), nac)
         assert all((np.abs(b.mau((x, x / 2)).astype(int) - NEN).max(axis=2) > 25).any() for x in range(40, 61))
         assert b.c._back.renders == renders
-        QTest.qWait(150)
+        b.chay()
         assert b.c._back.renders > renders
         tam = b.anh()
         b.c._redraw()
@@ -298,12 +310,12 @@ def test_net_be_hon_1_diem_anh_van_thay(d, ban):
 def test_sua_1_net_chi_ve_lai_cho_do(d, ban):
     es = [vuong(d, 20 * i, 20 * j, 10) for i in range(10) for j in range(8)]
     b = ban(d)
-    truoc, image = b.anh(), b.c._back.image
+    truoc, image = b.anh(), b.c._back.sheet.image
     with d.step("Xoá"):
         d.remove(es[0])
     b.c.refresh()
     assert not b.co_net((5, 0)) and b.co_net((25, 0))
-    assert b.c._back.image is image
+    assert b.c._back.sheet.image is image
     d.undo()
     b.c.refresh()
     assert (b.anh() == truoc).all()
@@ -332,7 +344,7 @@ def test_man_hinh_hidpi(d, ban, monkeypatch):
     line(d, (0, 0), (100, 50))
     b = ban(d)
     b.anh()
-    assert b.c._back.image.width() >= 1200
+    assert b.c._back.sheet.image.width() >= 1200
     assert b.co_net((50, 25)) and b.co_net((90, 45)) and not b.co_net((50, 40))
 
 
@@ -790,6 +802,250 @@ def test_loi_trong_su_kien(d, app, monkeypatch, caplog):
     b.c.close()
 
 
+def _hong(*a, **k):
+    raise ZeroDivisionError("thử")
+
+
+@pytest.fixture
+def hong(monkeypatch, ban):
+    """Khung vẽ mà 1 phần có thể làm cho hỏng; cuối test phải dùng lại được nên bỏ qua `fault`."""
+    mo = []
+
+    def make(draft):
+        mo.append(ban(draft))
+        return mo[-1]
+    make.pha = lambda o, ten: monkeypatch.setattr(o, ten, _hong)
+    make.sua = monkeypatch.undo
+    yield make
+    for b in mo:
+        assert isinstance(b.c.fault, ZeroDivisionError)
+        b.c.fault = None
+
+
+def test_loi_luc_ve(d, hong, caplog):
+    line(d, (0, 0), (100, 0))
+    b = hong(d)
+    lan = []
+    hong.pha(render, "draw_segments")
+    goc = b.c._back.draw
+    b.c._back.draw = lambda *a: lan.append(1) or goc(*a)
+    b.c._redraw()
+    b.chay(0.1)
+    assert 1 <= len(lan) <= 3                               # không tự gọi vẽ lại liên tục
+    assert caplog.text.count("ZeroDivisionError: thử") == 1
+    hong.sua()
+    b.re((50, 30))
+    assert b.co_net((50, 0))
+
+
+def test_loi_luc_keo(d, hong):
+    """Hỏng khi vẽ phần mới lộ ra: không được để lại ảnh vẽ dở."""
+    for k in range(40):
+        line(d, (k * 10, 0), (k * 10, 200))
+    b = hong(d)
+    b.lan((200, 100), 5)
+    b.chay()
+    b.anh()
+    hong.pha(render, "draw_segments")
+    b.keo((200, 100), (180, 100), GIUA)
+    b.anh()
+    hong.sua()
+    b.re((205, 105))
+    ghep = b.anh()
+    b.c._redraw()
+    assert np.abs(b.anh().astype(int) - ghep).max() <= 4
+
+
+@pytest.mark.parametrize("cho", ["space", "update", "touch", "load"])
+def test_loi_luc_refresh(d, hong, cho):
+    line(d, (0, 0), (100, 0))
+    line(d, (0, 80), (100, 80))
+    b = hong(d)
+    if cho == "load":
+        d.add_layer("L")                                    # layer đổi: dựng lại hết
+    moi = line(d, (0, 40), (100, 40))
+    hong.pha(*{"space": (b.ctx.space, "parts"), "update": (b.c._scene, "update"), "touch": (render, "draw_segments"),
+               "load": (b.c._scene, "load")}[cho])
+    b.c.refresh()
+    hong.sua()
+    b.c.refresh()
+    assert b.co_net((30, 40)) and b.co_net((30, 0))
+    b.bam((30, 40))
+    assert b.c.selection == [moi]
+
+
+def test_loi_luc_danh_dau_nhom_chon(d, hong):
+    line(d, (0, 0), (100, 0))
+    b = hong(d)
+    hong.pha(b.c._marked, "load")
+    b.bam((30, 0))
+    hong.sua()
+    b.c.refresh()
+    assert len(b.c._grips) == 3 and b.c._marked.chunks
+
+
+def test_loi_luc_ve_tung_phan(d, hong):
+    line(d, (0, 0), (100, 0))
+    b = hong(d)
+    b.lan((50, 0), 2)
+    lan = []
+    hong.pha(render, "draw_segments")
+    goc = b.c._back.draw
+    b.c._back.draw = lambda *a: lan.append(1) or goc(*a)
+    b.chay(0.1)
+    assert isinstance(b.c.fault, ZeroDivisionError) and len(lan) <= 3
+    assert b.co_net((60, 0))                                # ảnh tạm vẫn còn
+    hong.sua()
+    b.re((50, 10))
+    b.chay()
+    ghep = b.anh()
+    b.c._redraw()
+    assert (b.anh() == ghep).all()
+
+
+def test_loi_o_cho_khac_van_ghi_log(d, hong, caplog):
+    line(d, (0, 0), (100, 0))
+    b = hong(d)
+    hong.pha(b.ctx.space, "pick")
+    b.bam((50, 20), (50, 20))
+    assert caplog.text.count("ZeroDivisionError: thử") == 1
+    hong.pha(b.ctx.space, "window")
+    b.c._corner = (0, 0)
+    b.bam((50, 20))
+    assert caplog.text.count("ZeroDivisionError: thử") == 2
+
+
+def test_phim_cua_khung_ve_bi_loi(d, hong):
+    b = hong(d)
+    hong.pha(b.r, "repeat")
+    b.phim(Qt.Key_Space)
+    assert b.chu == []
+
+
+def test_loi_ngoai_chuot_phim(d, hong):
+    """Đồng hồ, đổi cỡ, hiện khung, `refresh` gọi từ cửa sổ: lỗi không được lọt ra ngoài."""
+    b = hong(d)
+    for o, ten, lam in ((b.c._back, "drop", b.c._redraw), (b.ctx.space, "sync", b.c.refresh),
+                        (b.ctx.space, "extents", lambda: b.c.resizeEvent(None)),
+                        (b.ctx.space, "extents", lambda: b.c.showEvent(None))):
+        b.c.fault, b.c._fit_again = None, True
+        hong.pha(o, ten)
+        lam()
+        assert isinstance(b.c.fault, ZeroDivisionError), ten
+        hong.sua()
+
+
+# ---------------------------------------------------------------- mất lần thả nút
+
+def _mat_tieu_diem(b, ly_do):
+    QtWidgets.QApplication.sendEvent(b.c, QtGui.QFocusEvent(QtCore.QEvent.FocusOut, ly_do))
+
+
+def _mat_tha_nut(b, cach):
+    if cach == "rê":
+        b.re((70, 40))
+    elif cach == "ẩn":
+        b.c.hide()
+        b.c.show()
+    else:
+        _mat_tieu_diem(b, Qt.ActiveWindowFocusReason)
+
+
+CACH = pytest.mark.parametrize("cach", ["rê", "ẩn", "mất tiêu điểm"])
+
+
+@CACH
+def test_keo_ma_mat_lan_tha(d, ban, cach):
+    line(d, (0, 0), (100, 50))
+    b = ban(d)
+    QTest.mousePress(b.c, GIUA, Qt.NoModifier, b.o((50, 25)))
+    _mat_tha_nut(b, cach)
+    truoc = b.c.to_screen((0, 0))
+    b.re((60, 30))
+    b.re((20, 10))
+    assert b.c.to_screen((0, 0)) == truoc
+    assert b.c.cursor().shape() == Qt.BlankCursor
+
+
+@CACH
+@pytest.mark.parametrize("cho", [(100, 0), (50, 40)])       # nút nắm; chỗ trống: khung chọn
+def test_nhan_ma_mat_lan_tha(d, ban, cach, cho):
+    p = line(d, (0, 0), (100, 0))
+    b = ban(d)
+    b.bam((30, 0))
+    QTest.mousePress(b.c, TRAI, Qt.NoModifier, b.o(cho))
+    assert b.c._hot or b.c._corner
+    _mat_tha_nut(b, cach)
+    assert b.c._hot is None and b.c._corner is None and b.c.selection == [p]
+
+
+@CACH
+@pytest.mark.parametrize("cho", [(100, 0), (50, 40)])
+def test_bam_2_lan_khong_bi_mat(d, ban, cach, cho):
+    line(d, (0, 0), (100, 0))
+    b = ban(d)
+    b.bam((30, 0), cho)
+    _mat_tha_nut(b, cach)
+    assert b.c._hot or b.c._corner
+
+
+def test_tieu_diem_sang_dong_lenh_khong_huy_gi(d, ban):
+    line(d, (0, 0), (100, 0))
+    b = ban(d)
+    b.lenh("LINE")
+    b.bam((10, 10))
+    hoi = b.r.ask
+    QTest.mousePress(b.c, GIUA, Qt.NoModifier, b.o((50, 25)))
+    truoc = b.c.to_screen((0, 0))
+    _mat_tieu_diem(b, Qt.OtherFocusReason)
+    assert b.r.ask is hoi
+    b.re((60, 30), GIUA)
+    assert b.c.to_screen((0, 0)) != truoc
+
+
+# ---------------------------------------------------------------- vẽ từng phần
+
+def test_ho_mep_duoc_ve_truoc(d, ban, monkeypatch):
+    """Thu nhỏ: phần hở mép phải có hình trước khi cả ảnh được vẽ lại cho nét."""
+    for k in range(60):
+        line(d, (k * 10, 0), (k * 10, 600))
+    b = ban(d)
+    b.lan((300, 300), 8)
+    b.chay()
+    monkeypatch.setattr(render, "PIECE", 20)
+    b.c._scene.load(e.dxf.handle for e in d.entities())
+    monkeypatch.setattr("jig2d3d.ui.draft.canvas.SLICE", 0)
+    b.lan((300, 300), -8)
+    b.anh()
+    assert not b.co_net((20, 300))
+    sheet = b.c._back.sheet
+    while b.c._back.sheet is sheet:
+        QtWidgets.QApplication.processEvents()
+    assert b.c._back.working and b.co_net((20, 300)) and b.co_net((570, 100))
+    b.chay()
+    ghep = b.anh()
+    b.c._redraw()
+    assert (b.anh() == ghep).all()
+
+
+def test_sua_net_khi_dang_ve_do(d, ban, monkeypatch):
+    for k in range(60):
+        line(d, (k * 10, 0), (k * 10, 600))
+    b = ban(d)
+    monkeypatch.setattr("jig2d3d.ui.draft.canvas.SLICE", 0)
+    b.lan((300, 300), 1)
+    b.anh()
+    QtWidgets.QApplication.processEvents()
+    line(d, (0, 305), (600, 305))
+    b.c.refresh()
+    assert b.co_net((305, 305))                             # thấy ngay trên ảnh tạm
+    b.chay()
+    assert b.co_net((305, 305)) and not b.c._back.working
+    ghep = b.anh()
+    b.c._redraw()
+    assert (b.anh() == ghep).all()
+
+
 # ---------------------------------------------------------------- phép vẽ
 
 def test_net_dut_chay_lien_qua_dinh():
@@ -858,3 +1114,36 @@ def test_re_chuot_60000(nang, ban):
     renders = b.c._back.renders
     assert _trung_vi(b, lambda k: b.re((150 + 9 * k, 120 + 5 * k))) < 16
     assert b.c._back.renders == renders
+
+
+@pytest.fixture(scope="module")
+def nang_tron():
+    """60.000 pad tròn."""
+    d = Draft.new()
+    with d.step("Gerber"):
+        for k in range(60000):
+            d.add("CIRCLE", {"center": (k % 300 * 2.0, k // 300 * 2.0), "radius": 0.7})
+    return d
+
+
+def lan_deu(b, nac, nghi=0.1):
+    """Lăn từng nấc cách nhau `nghi` giây như tay người -> ms vòng sự kiện bị chặn lâu nhất ở mỗi nấc."""
+    out = []
+    for k in nac:
+        t = time.perf_counter()
+        b.lan((300, 200), k)
+        out.append(max((time.perf_counter() - t) * 1000, *b.chay(nghi)))
+    return out
+
+
+@pytest.mark.parametrize("chon", [False, True])
+@pytest.mark.parametrize("ten", ["nang", "nang_tron"])
+def test_lan_chuot_khong_khung(ten, chon, ban, request):
+    b = ban(request.getfixturevalue(ten), size=(1600, 900))
+    if chon:
+        b.phim(Qt.Key_A, mod=Qt.ControlModifier)
+    b.c.repaint()
+    lau = sorted(lan_deu(b, [1] * 6 + [-1] * 8))
+    assert lau[-3] < 30 and lau[-1] < 60, lau               # máy bận có thể chen vào 1, 2 nấc
+    b.chay()
+    assert not b.c._back.working and not b.c._front.working

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import traceback
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -19,7 +20,7 @@ from .. import theme
 from ..contrast import display_rgb, hex_to_rgb
 from . import grips as gr
 from . import overlay as ov
-from .render import BARE, FRESH, MANY, Picture, Scene, View
+from .render import MANY, Picture, Scene, View
 
 LOG = logging.getLogger("jig2d3d")
 Qt = QtCore.Qt
@@ -27,25 +28,33 @@ BG = theme.VIEW2D_BG
 SNAP_REACH = 10                 # điểm trên màn hình: con trỏ cách chừng này thì bắt điểm
 DRAG = 4                        # nhấn rồi dời quá mức này mới thả: là kéo, không phải bấm
 WHEEL = 1.2                     # mỗi nấc lăn chuột
-PAUSE = 60                      # ms ngừng phóng thì vẽ lại cho nét
+SLICE = 0.005                   # giây: vẽ dần chừng này rồi nhường cho chuột, phím
 AIR = 1.05                      # vừa khít có chừa mép
 BLANK = 400.0, 300.0            # mm: khung nhìn khi bản vẽ trống
 TINY = 1e-9
 OTHER = {"E", "T"}              # lựa chọn đổi qua lại TRIM / EXTEND
 
 
-def _guarded(fn):
-    """Lỗi trong xử lý sự kiện: ghi log, giữ ở `fault`, bỏ thao tác đang dở; khung vẽ vẫn dùng tiếp được."""
+def _guarded(fn=None, *, failed=None, quiet: bool = False):
+    """Lỗi trong xử lý sự kiện: ghi log, giữ ở `fault`, bỏ thao tác đang dở, trả về `failed`; khung vẽ vẫn dùng tiếp được.
+    quiet: không gọi vẽ lại, vì chính việc vẽ đang hỏng."""
+    if fn is None:
+        return functools.partial(_guarded, failed=failed, quiet=quiet)
+
     @functools.wraps(fn)
     def run(self, *args):
         try:
             return fn(self, *args)
         except Exception as err:
-            if repr(err) != repr(self.fault):               # lỗi lúc vẽ lặp lại mỗi khung hình: ghi 1 lần
-                LOG.exception("Lỗi ở khung vẽ 2D")
             self.fault = err
+            where = fn.__name__, [(f.filename, f.lineno) for f in traceback.extract_tb(err.__traceback__)], repr(err)
+            if where != self._logged:                       # lỗi lúc vẽ lặp lại mỗi khung hình: ghi 1 lần
+                self._logged = where
+                LOG.exception("Lỗi ở khung vẽ 2D")
             self._drop_tool()
-            return False
+            if not quiet:
+                self.update()
+            return failed
     return run
 
 
@@ -61,6 +70,7 @@ class Canvas(QtWidgets.QWidget):
         self.osnap, self.ortho = True, False
         self.snaps: tuple[str, ...] = tuple(k for k in SNAPS if k != "NEA")
         self.fault: BaseException | None = None
+        self._logged = None                                 # lỗi vừa ghi log
         runner.ctx.zoom_all, runner.ctx.zoom_window = self.fit, self.zoom_to
 
         ground = hex_to_rgb(BG)
@@ -79,9 +89,8 @@ class Canvas(QtWidgets.QWidget):
         self._pan: QtCore.QPointF | None = None             # con trỏ lúc kéo bằng nút giữa
         self._ask: Ask | None = None                        # lời hỏi lúc bắt đầu thao tác đang dở
 
-        self._bare = False                                  # ảnh tạm đang hở mép
-        self._pause = QtCore.QTimer(self, singleShot=True, interval=PAUSE)
-        self._pause.timeout.connect(self._redraw)
+        self._idle = QtCore.QTimer(self, interval=0)        # chạy khi rảnh, lúc còn ảnh phải vẽ dần
+        self._idle.timeout.connect(self._work)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
@@ -115,12 +124,21 @@ class Canvas(QtWidgets.QWidget):
         self._view.show((min(a[0], b[0]), min(a[1], b[1])), (max(a[0], b[0]), max(a[1], b[1])))
         self._redraw()
 
+    @_guarded
     def _redraw(self) -> None:
-        """Bỏ ảnh tạm, vẽ lại đúng tỉ lệ ở khung hình sau."""
-        self._pause.stop()
+        """Bỏ ảnh đang có, vẽ lại hết ở khung hình sau."""
         self._back.drop()
         self._front.drop()
         self.update()
+
+    @_guarded(quiet=True)
+    def _work(self) -> None:
+        """Vẽ dần 1 chút ảnh ở tỉ lệ mới: ảnh nền xong mới tới nhóm chọn."""
+        pic = next((pic for pic in (self._back, self._front) if pic.working), None)
+        if pic is None:
+            self._idle.stop()
+        elif pic.work(SLICE):
+            self.update()
 
     # ------------------------------------------------------------ theo bản vẽ
 
@@ -129,16 +147,17 @@ class Canvas(QtWidgets.QWidget):
         """Nét đang chọn: chính là danh sách mà lệnh nhận."""
         return self.runner.ctx.selection
 
+    @_guarded
     def refresh(self) -> None:
         """Gọi sau khi bản vẽ, lời hỏi hoặc `selection` đổi từ bên ngoài."""
         self.space.sync()
-        diff = self.draft.changes_since(self._rev)
-        self._rev = self.draft.rev
+        diff, self._rev = self.draft.changes_since(self._rev), -1       # hỏng giữa chừng thì lần sau dựng lại hết
         if diff is None or sum(map(len, diff)) > MANY:
             self._scene.load(e.dxf.handle for e in self.draft.entities())
             self._back.drop()
         elif diff[0] or diff[1]:
             self._back.touch(self._scene.update(diff[0] | diff[1]))
+        self._rev = self.draft.rev
         if diff is None or diff[0] or diff[1]:              # nét vừa mất hoặc vừa ẩn
             self.selection[:] = [e for e in self.selection if e in self.draft and self.space.is_shown(e)]
         if self._ask is not self.runner.ask or self._hot and self._hot.entity not in self.selection:
@@ -154,12 +173,13 @@ class Canvas(QtWidgets.QWidget):
         key = handles, self._rev, idle
         if key == self._mark_key:
             return
-        self._mark_key = key
+        self._mark_key = None
         self._marked.load(dict.fromkeys(handles))
         self._front.drop()
         show = idle and len(es) <= gr.MAX_ENTITIES
         self._grips = [g for e in es if self.draft.editable(e) for g in gr.grips_of(e)] if show else []
         self._grip_at = np.array([g.point for g in self._grips], float).reshape(-1, 2)
+        self._mark_key = key
 
     def _done(self) -> None:
         """Sau mỗi thao tác ở đây."""
@@ -287,12 +307,24 @@ class Canvas(QtWidgets.QWidget):
         busy = bool(self._hot or self._corner)
         self._hot = self._corner = self._pressed = None
         self._ask = self.runner.ask
-        self.update()
         return busy
+
+    def _end_pan(self) -> None:
+        self._pan = None
+        self.setCursor(Qt.BlankCursor)
+
+    def _lost_buttons(self) -> None:
+        """Không nhận được lần thả nút (mở hộp thoại, chuyển cửa sổ…): thôi kéo, bỏ nút nắm / khung chọn còn đang nhấn. Nút nắm,
+        khung chọn đã bấm xong lần thứ nhất thì giữ."""
+        if self._pan is not None:
+            self._end_pan()
+        if self._pressed is not None:
+            self._drop_tool()
+        self.update()
 
     # ------------------------------------------------------------ phím
 
-    @_guarded
+    @_guarded(failed=True)                                  # chỉ phím của khung vẽ mới lỗi được: không phát thành chữ gõ
     def handle_key(self, ev: QtGui.QKeyEvent) -> bool:
         """Phím lệnh của khung vẽ; False: không phải việc ở đây. Dòng lệnh chuyển phím của nó vào đây được."""
         key, ask = ev.key(), self.runner.ask
@@ -381,8 +413,7 @@ class Canvas(QtWidgets.QWidget):
     @_guarded
     def mouseDoubleClickEvent(self, ev):
         if ev.button() == Qt.MiddleButton:
-            self._pan = None
-            self.setCursor(Qt.BlankCursor)
+            self._end_pan()
             self.fit()
         else:                                               # 2 lần bấm nhanh vẫn là 2 lần bấm
             self.mousePressEvent(ev)
@@ -391,15 +422,16 @@ class Canvas(QtWidgets.QWidget):
     def mouseReleaseEvent(self, ev):
         self._pos = pos = ev.position()
         if ev.button() == Qt.MiddleButton:
-            self._pan = None
-            self.setCursor(Qt.BlankCursor)
+            self._end_pan()
         elif ev.button() == Qt.LeftButton:
             self._release(pos, bool(ev.modifiers() & Qt.ShiftModifier))
         self.update()
 
     @_guarded
     def mouseMoveEvent(self, ev):
-        pos, v = ev.position(), self._view
+        pos, v, held = ev.position(), self._view, ev.buttons()
+        if self._pan is not None and not held & Qt.MiddleButton or self._pressed is not None and not held & Qt.LeftButton:
+            self._lost_buttons()
         if self._pan is not None:
             step, self._pan = pos - self._pan, pos
             v.place(v.cx - step.x() / v.scale, v.cy + step.y() / v.scale, v.scale)
@@ -414,34 +446,45 @@ class Canvas(QtWidgets.QWidget):
             return
         self._pos = ev.position()
         self._view.zoom(WHEEL ** turn, self._pos.x(), self._pos.y())
-        if not (self._bare and self._pause.isActive()):     # đang hở mép thì không lùi giờ vẽ lại thêm nữa
-            self._pause.start()
         self.update()
 
+    @_guarded
     def leaveEvent(self, ev):
         self._pos = None
         self.update()
 
+    @_guarded
+    def focusOutEvent(self, ev):
+        # sang dòng lệnh của cùng cửa sổ thì nút đang nhấn vẫn báo thả về đây
+        if ev.reason() in (Qt.ActiveWindowFocusReason, Qt.PopupFocusReason):
+            self._lost_buttons()
+
+    @_guarded
+    def hideEvent(self, ev):
+        self._lost_buttons()
+
     # ------------------------------------------------------------ cỡ khung, vẽ
 
+    @_guarded
     def resizeEvent(self, ev):
         self._view.w, self._view.h = self.width(), self.height()
         if self._fit_again:
             self.fit()
 
+    @_guarded
     def showEvent(self, ev):
         if self._fit_again:
             self.fit()
 
-    @_guarded
+    @_guarded(quiet=True)
     def paintEvent(self, ev):
         self._fit_again = False
         with QtGui.QPainter(self) as p:
             p.fillRect(self.rect(), QtGui.QColor(BG))
-            states = [pic.draw(p, self._view, self.devicePixelRatioF()) for pic in (self._back, self._front)]
-            self._bare = BARE in states
-            if max(states) > FRESH and not self._pause.isActive():
-                self._pause.start()
+            for pic in (self._back, self._front):
+                pic.draw(p, self._view, self.devicePixelRatioF())
+                if pic.working:
+                    self._idle.start()
             p.setRenderHint(QtGui.QPainter.Antialiasing)
             self._paint_over(p)
 

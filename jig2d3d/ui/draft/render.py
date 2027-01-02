@@ -1,4 +1,5 @@
 """Ảnh nền của khung vẽ: gom nét thành mảng numpy rồi vẽ 1 lượt, giữ lại thành ảnh để kéo / phóng không phải vẽ lại.
+Ảnh ở tỉ lệ mới vẽ dần từng mảnh, xen giữa các sự kiện, để lăn chuột không bị khựng.
 
 Mọi ảnh cùng tỉ lệ nằm trên 1 lưới điểm ảnh chung, gốc là gốc bản vẽ: X = x·S, Y = -y·S (S: điểm ảnh thật trên mm). Nhờ vậy dời
 ảnh luôn là dời nguyên điểm, phần vẽ thêm khớp với phần cũ, và ảnh nhóm chọn khớp với ảnh nền. Phép đổi sang điểm ảnh làm bằng số
@@ -6,7 +7,8 @@ thực 64 bit trước khi đưa cho Qt nên nét ở rất xa gốc vẫn đún
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,6 +18,7 @@ from PySide6 import QtCore, QtGui
 from ...core.draft.space import Space, _meets
 
 CHUNK = 1000                    # số nét mỗi cụm: sửa 1 nét chỉ dựng lại cụm của nó
+PIECE = 15_000                  # số đỉnh mỗi mảnh: vẽ xong 1 mảnh mới nhường cho chuột, phím
 MANY = 2000                     # đổi nhiều nét hơn mức này thì dựng lại hết
 MARGIN = 0.1                    # ảnh rộng hơn khung nhìn chừng này mỗi phía
 BLUR = 1                        # điểm ảnh: các đỉnh gần nhau hơn mức này thì gộp lại khi thu nhỏ
@@ -26,8 +29,6 @@ DASH, GAP = 6, 4                # điểm ảnh: nét đứt của nhóm chọn
 DASH_MAX = 100_000              # nhóm chọn nhiều đỉnh hơn thì chỉ vẽ sáng lên, không vẽ đứt (chậm)
 SCALE_MIN, SCALE_MAX = 1e-7, 1e5            # điểm ảnh trên mm
 CENTER_MAX = 1e10                           # mm
-
-FRESH, SCALED, BARE = range(3)  # ảnh vừa vẽ: đúng; tạm phóng từ tỉ lệ khác; tạm và còn hở mép
 
 
 # ---------------------------------------------------------------- khung nhìn
@@ -149,7 +150,7 @@ def dashes(s: np.ndarray, run: np.ndarray, on: float, off: float) -> np.ndarray:
 
 @dataclass
 class Lines:
-    """Đoạn thẳng và chấm của 1 cụm, ứng với 1 mức gộp đỉnh."""
+    """Đoạn thẳng và chấm của 1 mảnh, ứng với 1 mức gộp đỉnh."""
     segs: np.ndarray            # (n, 4) mm
     inks: np.ndarray            # số màu từng đoạn
     run: np.ndarray             # mm từ đầu nét tới đầu đoạn
@@ -158,10 +159,25 @@ class Lines:
 
 
 class Chunk:
+    """Các nét sửa chung 1 lượt, chia thành mảnh để vẽ dần."""
+
     def __init__(self, parts: dict[str, list], ink: Callable[[tuple], int]):
         self.parts = parts                                  # handle -> Space.parts
-        strokes = [(ink(rgb), pts) for some in parts.values() for rgb, _, pts in some]
-        self.pts = np.concatenate([np.empty((0, 2)), *(pts for _, pts in strokes)])
+        strokes, size = [[]], 0
+        for rgb, _, pts in (part for some in parts.values() for part in some):
+            for k in range(0, max(len(pts) - 1, 1), PIECE - 1):                 # nét rất dài: khúc sau bắt đầu ở đỉnh cuối khúc trước
+                some = pts[k:k + PIECE]
+                if size + len(some) > PIECE and strokes[-1]:
+                    strokes.append([])
+                    size = 0
+                strokes[-1].append((ink(rgb), some))
+                size += len(some)
+        self.pieces = [Piece(some) for some in strokes if some]
+
+
+class Piece:
+    def __init__(self, strokes: list[tuple[int, np.ndarray]]):
+        self.pts = np.concatenate([pts for _, pts in strokes])
         size = np.array([len(pts) for _, pts in strokes], int)
         self.start = np.zeros(len(self.pts), bool)          # đỉnh đầu của từng nét
         self.start[np.cumsum(size) - size] = True
@@ -251,164 +267,233 @@ class Scene:
 
 # ---------------------------------------------------------------- ảnh
 
+class Sheet:
+    """1 tấm ảnh và chỗ của nó trên lưới điểm ảnh chung."""
+
+    def __init__(self, left: int, top: int, w: int, h: int, scale: float, clear: bool):
+        self.left, self.top, self.scale = left, top, scale
+        self.sharp = False                                  # nét vẽ đúng tỉ lệ, không phải co giãn từ ảnh cũ
+        self.image = QtGui.QImage(w, h, QtGui.QImage.Format_ARGB32_Premultiplied if clear else QtGui.QImage.Format_RGB32)
+
+    def rect(self) -> QtCore.QRect:
+        return self.image.rect()
+
+    def covers(self, x, y, w, h) -> bool:
+        return (self.left <= x and self.top <= y and self.left + self.image.width() >= x + w
+                and self.top + self.image.height() >= y + h)
+
+
 class Picture:
-    """Ảnh của 1 Scene, rộng hơn khung nhìn 1 chút. Kéo thì dời ảnh và chỉ vẽ thêm phần mới lộ ra; phóng thì tạm co giãn ảnh cũ
-    cho tới khi `drop`."""
+    """Ảnh của 1 Scene, rộng hơn khung nhìn 1 chút. Kéo thì dời ảnh và chỉ vẽ thêm phần mới lộ ra. Phóng thì tạm co giãn ảnh cũ,
+    ảnh đúng tỉ lệ vẽ dần qua các lần gọi `work` rồi mới thay vào; ảnh co giãn bị hở mép thì vẽ mép trước."""
 
     def __init__(self, scene: Scene, ground: str, dashed: bool = False):
         self.scene = scene
         self.ground = QtGui.QColor(ground)
         self.dashed = dashed                                # nhóm chọn: nền trong suốt, nét đứt
         self.renders = 0                                    # số lần phải vẽ nét vào ảnh
-        self.image: QtGui.QImage | None = None
-        self._scale = 1.0
-        self._left = self._top = 0                          # góc ảnh trên lưới điểm ảnh chung
+        self.sheet: Sheet | None = None
+        self._job: Iterator | None = None                   # việc vẽ dần đang dở
+        self._goal: Sheet | None = None                     # ảnh đang vẽ dần; None: còn đang vẽ mép
+
+    @property
+    def working(self) -> bool:
+        return self._job is not None
 
     def drop(self) -> None:
-        self.image = None
+        self.sheet = None
+        self._stop()
 
-    def draw(self, p: QtGui.QPainter, view: View, dpr: float) -> int:
-        """Vẽ lên khung nhìn -> FRESH, SCALED hoặc BARE."""
+    def _stop(self):
+        self._job = self._goal = None
+
+    def draw(self, p: QtGui.QPainter, view: View, dpr: float) -> None:
+        """Vẽ lên khung nhìn; ảnh chưa đúng tỉ lệ thì bắt đầu việc vẽ dần (`working`)."""
         if not self.scene.chunks:
-            self.image = None
-            return FRESH
+            self.drop()
+            return
         scale = view.scale * dpr
         w, h = math.ceil(view.w * dpr), math.ceil(view.h * dpr)
         x = round(view.cx * scale - view.w * dpr / 2)
         y = round(-view.cy * scale - view.h * dpr / 2)
-        state = FRESH
-        if self.image is not None and self._scale != scale:
-            state = self._stretch(p, x, y, w, h, scale / self._scale, dpr)
-        else:
-            if self.image is None or not self._covers(x, y, w, h):
+        if self.sheet is None or self.sheet.sharp and self.sheet.scale == scale:
+            self._stop()
+            if self.sheet is None or not self.sheet.covers(x, y, w, h):
                 self._move_to(x, y, w, h, scale)
-            self.image.setDevicePixelRatio(dpr)
-            p.drawImage(QtCore.QPointF((self._left - x) / dpr, (self._top - y) / dpr), self.image)
-        return state
+            at = QtCore.QPointF((self.sheet.left - x) / dpr, (self.sheet.top - y) / dpr)
+            self.sheet.image.setDevicePixelRatio(dpr)
+            p.drawImage(at, self.sheet.image)
+            self.sheet.image.setDevicePixelRatio(1)
+            return
+        k = scale / self.sheet.scale
+        seen, target = self._stretched(x, y, w, h, k)
+        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, k < 1)            # thu nhỏ mà không làm mượt thì mất nét mảnh
+        p.drawImage(QtCore.QRectF(target.x() / dpr, target.y() / dpr, target.width() / dpr, target.height() / dpr),
+                    self.sheet.image, seen)
+        bare = not target.toAlignedRect().contains(QtCore.QRect(0, 0, w, h))
+        goal = self._goal
+        # việc vẽ mép thì để chạy cho xong dù khung nhìn đã đổi: lăn nhanh liên tục vẫn có hình ở mép
+        if self._job is None or goal and (goal.scale != scale or not goal.covers(x, y, w, h) or bare):
+            self._goal = None
+            self._job = self._draw_slowly(x, y, w, h, scale, bare)
 
-    def _covers(self, x, y, w, h) -> bool:
-        img = self.image
-        return (self._left <= x and self._top <= y and self._left + img.width() >= x + w
-                and self._top + img.height() >= y + h)
+    def _stretched(self, x, y, w, h, k: float) -> tuple[QtCore.QRectF, QtCore.QRectF]:
+        """(phần ảnh đang có dùng được, chỗ của nó trong khung (x, y, w, h)) khi co giãn ảnh k lần."""
+        s = self.sheet
+        seen = QtCore.QRectF(x / k, y / k, w / k, h / k) & QtCore.QRectF(s.left, s.top, s.image.width(), s.image.height())
+        target = QtCore.QRectF(seen.x() * k - x, seen.y() * k - y, seen.width() * k, seen.height() * k)
+        return seen.translated(-s.left, -s.top), target
 
-    def _stretch(self, p, x, y, w, h, k: float, dpr: float) -> int:
-        """Vẽ tạm ảnh cũ co giãn k lần, chỉ lấy phần đang thấy."""
-        whole = QtCore.QRectF(self._left, self._top, self.image.width(), self.image.height())
-        want = QtCore.QRectF(x / k, y / k, w / k, h / k)
-        seen = want.intersected(whole)
-        if not seen.isEmpty():
-            target = QtCore.QRectF((seen.x() * k - x) / dpr, (seen.y() * k - y) / dpr, seen.width() * k / dpr,
-                                   seen.height() * k / dpr)
-            p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, k < 1)       # thu nhỏ mà không làm mượt thì mất nét mảnh
-            p.drawImage(target, self.image, seen.translated(-self._left, -self._top))
-        return SCALED if whole.contains(want) else BARE
+    # ------------------------------------------------------------ vẽ dần
+
+    def work(self, seconds: float) -> bool:
+        """Vẽ tiếp chừng `seconds` giây; True: ảnh vừa thay, phải vẽ lại khung nhìn. Lỗi thì bỏ việc này, ảnh cũ còn nguyên."""
+        end, before = time.perf_counter() + seconds, self.sheet
+        try:
+            while self._job is not None:
+                if next(self._job, self) is self:
+                    self._stop()
+                if self.sheet is not before or time.perf_counter() >= end:
+                    break
+        except BaseException:
+            self._stop()
+            raise
+        return self.sheet is not before
+
+    def _draw_slowly(self, x, y, w, h, scale: float, bare: bool) -> Iterator:
+        if bare:
+            sheet = self._new_sheet(x, y, w, h, scale)
+            size = sheet.image.width(), sheet.image.height()
+            seen, target = self._stretched(sheet.left, sheet.top, *size, scale / self.sheet.scale)
+            # chỉ giữ các điểm ảnh nằm trọn trong ảnh cũ, còn lại vẽ mới
+            inner = QtCore.QRect(QtCore.QPoint(math.ceil(target.left()), math.ceil(target.top())),
+                                 QtCore.QPoint(math.floor(target.right()) - 1, math.floor(target.bottom()) - 1))
+            with QtGui.QPainter(sheet.image) as p:
+                p.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+                p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                p.drawImage(target, self.sheet.image, seen)
+            yield
+            yield from self._paint(sheet, QtGui.QRegion(sheet.rect()) - QtGui.QRegion(inner))
+            self.sheet = sheet
+            yield
+        self._goal = sheet = self._new_sheet(x, y, w, h, scale)
+        yield from self._paint(sheet, QtGui.QRegion(sheet.rect()))
+        sheet.sharp = True
+        self.sheet = sheet
+
+    # ------------------------------------------------------------ vẽ ngay
+
+    def _new_sheet(self, x, y, w, h, scale: float) -> Sheet:
+        """Tấm ảnh trống quanh khung nhìn."""
+        mx, my = math.ceil(w * MARGIN), math.ceil(h * MARGIN)
+        return Sheet(x - mx, y - my, w + 2 * mx, h + 2 * my, scale, self.dashed)
 
     def _move_to(self, x, y, w, h, scale: float):
         """Ảnh mới quanh khung nhìn; phần trùng với ảnh cũ thì chép, chỉ vẽ phần còn lại."""
-        mx, my = math.ceil(w * MARGIN), math.ceil(h * MARGIN)
-        old, was = self.image, QtCore.QPoint(self._left, self._top)
-        self._scale, self._left, self._top = scale, x - mx, y - my
-        kind = QtGui.QImage.Format_ARGB32_Premultiplied if self.dashed else QtGui.QImage.Format_RGB32
-        self.image = QtGui.QImage(w + 2 * mx, h + 2 * my, kind)
-        todo = QtGui.QRegion(self.image.rect())
+        old, new = self.sheet, self._new_sheet(x, y, w, h, scale)
+        todo = QtGui.QRegion(new.rect())
         if old is not None:
-            old.setDevicePixelRatio(1)
-            dx, dy = was.x() - self._left, was.y() - self._top
+            dx, dy = old.left - new.left, old.top - new.top
             if abs(dx) < 1 << 20 and abs(dy) < 1 << 20:     # xa hơn thì chắc chắn không trùng, mà tràn số của QPoint
-                p = QtGui.QPainter(self.image)
-                p.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-                p.drawImage(dx, dy, old)
-                p.end()
+                with QtGui.QPainter(new.image) as p:
+                    p.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+                    p.drawImage(dx, dy, old.image)
                 todo -= QtGui.QRegion(old.rect().translated(dx, dy))
-        for rect in todo:
-            self._render(rect)
+        for _ in self._paint(new, todo):
+            pass
+        new.sharp = True
+        self.sheet = new
 
     def touch(self, box: np.ndarray) -> None:
-        """Vẽ lại phần ảnh ứng với khung bao (mm)."""
-        if self.image is None or np.isnan(box[0]):
+        """Nét vừa đổi trong khung bao (mm): vẽ lại ngay phần ảnh đó, việc vẽ dần thì làm lại từ đầu."""
+        self._stop()
+        if self.sheet is None or np.isnan(box[0]):
             return
-        s, pad = self._scale, PAD + 1
-        size = self.image.width(), self.image.height()
-        x0, x1 = (min(max(v * s - self._left, -pad), size[0] + pad) for v in (box[0], box[2]))
-        y0, y1 = (min(max(-v * s - self._top, -pad), size[1] + pad) for v in (box[3], box[1]))
+        sheet, pad = self.sheet, PAD + 1
+        s, size = sheet.scale, (sheet.image.width(), sheet.image.height())
+        x0, x1 = (min(max(v * s - sheet.left, -pad), size[0] + pad) for v in (box[0], box[2]))
+        y0, y1 = (min(max(-v * s - sheet.top, -pad), size[1] + pad) for v in (box[3], box[1]))
         rect = QtCore.QRect(QtCore.QPoint(math.floor(x0) - pad, math.floor(y0) - pad),
-                            QtCore.QPoint(math.ceil(x1) + pad, math.ceil(y1) + pad)) & self.image.rect()
-        if not rect.isEmpty():
-            self._render(rect)
+                            QtCore.QPoint(math.ceil(x1) + pad, math.ceil(y1) + pad)) & sheet.rect()
+        try:
+            for _ in self._paint(sheet, QtGui.QRegion(rect)):
+                pass
+        except BaseException:
+            self.drop()                                     # vẽ dở: bỏ cả ảnh, lần sau vẽ lại hết
+            raise
 
-    def _render(self, rect: QtCore.QRect):
-        """Vẽ lại hoàn toàn 1 phần của ảnh."""
+    # ------------------------------------------------------------ vẽ nét vào ảnh
+
+    def _paint(self, sheet: Sheet, region: QtGui.QRegion) -> Iterator:
+        """Vẽ lại hoàn toàn 1 phần của ảnh, dừng (yield) sau mỗi mảnh."""
         self.renders += 1
-        s = self._scale
-        corner = np.array((self._left, self._top) * 2, float)
-        x0, y0, x1, y1 = rect.left() - PAD, rect.top() - PAD, rect.right() + 1 + PAD, rect.bottom() + 1 + PAD
+        s = sheet.scale
         tol = 2.0 ** math.floor(math.log2(BLUR / s))        # theo bậc: phóng trong cùng 1 bậc dùng lại các đoạn đã gộp
         tol = tol if tol > FINE else 0.0
-        segs, inks, runs, dots, dot_inks = [], [], [], [], []
-        for c in self.scene.chunks:
-            bx0, by1, bx1, by0 = c.box * (s, -s, s, -s) - corner
-            if not (bx0 <= x1 and bx1 >= x0 and by0 <= y1 and by1 >= y0):
-                continue
-            got = c.lines(tol)
-            whole = bx0 >= x0 and bx1 <= x1 and by0 >= y0 and by1 <= y1
-            at = got.segs * (s, -s, s, -s) - corner
-            keep = slice(None) if whole else _meets(at, x0, y0, x1, y1)
-            segs.append(at[keep])
-            inks.append(got.inks[keep])
-            runs.append(got.run[keep])
-            dots.append(got.dots * (s, -s) - corner[:2])
-            dot_inks.append(got.dot_inks)
+        corner = np.array((sheet.left, sheet.top) * 2, float)
+        pieces = [piece for c in self.scene.chunks for piece in c.pieces]
+        boxes = np.array([piece.box for piece in pieces]).reshape(-1, 4)[:, [0, 3, 2, 1]] * (s, -s, s, -s) - corner
+        draws = (self._plain,)
+        if self.dashed and sum(len(piece.pts) for piece in pieces) <= DASH_MAX:
+            draws = self._mask, self._dashes                # che hết nét gốc rồi mới vẽ, không thì che mất nét đứt của mảnh trước
+        for rect in region:
+            with QtGui.QPainter(sheet.image) as p:
+                p.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+                p.fillRect(rect, QtCore.Qt.transparent if self.dashed else self.ground)
+            yield
+            edges = rect.left() - PAD, rect.top() - PAD, rect.right() + 1 + PAD, rect.bottom() + 1 + PAD
+            near = np.flatnonzero(_meets(boxes, *edges))
+            for draw in draws:
+                for k in near:
+                    self._put(sheet, rect, edges, pieces[k].lines(tol), corner, draw)
+                    yield
 
-        p = QtGui.QPainter(self.image)
-        p.setClipRect(rect)
-        p.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
-        p.fillRect(rect, QtCore.Qt.transparent if self.dashed else self.ground)
-        p.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
-        p.setRenderHint(QtGui.QPainter.Antialiasing)
-        if segs:
-            at, rows, head = clip(np.concatenate(segs), x0, y0, x1, y1)
-            at = crisp(at)
-            ink = np.concatenate(inks)[rows]
-            if self.dashed and sum(len(c.pts) for c in self.scene.chunks) <= DASH_MAX:
-                run = np.concatenate(runs)[rows] * s
-                if head.any():
-                    full = np.concatenate(segs)[rows]
-                    run += head * np.hypot(full[:, 2] - full[:, 0], full[:, 3] - full[:, 1])
-                self._dashed(p, at, ink, run)
-            else:
-                for k, some in _by_ink(at, ink):
-                    p.setPen(pen(self.scene.colors[k]))
-                    draw_segments(p, some)
-        p.end()
-        if dots:
-            self._put_dots(np.concatenate(dots), np.concatenate(dot_inks), rect)
+    def _put(self, sheet: Sheet, rect: QtCore.QRect, edges: tuple, got: Lines, corner: np.ndarray, draw: Callable):
+        s = sheet.scale
+        full = got.segs * (s, -s, s, -s) - corner
+        keep = np.flatnonzero(_meets(full, *edges))
+        full = full[keep]
+        at, rows, head = clip(full, *edges)
+        if len(at):
+            full, keep = full[rows], keep[rows]
+            run = got.run[keep] * s + head * np.hypot(full[:, 2] - full[:, 0], full[:, 3] - full[:, 1])
+            with QtGui.QPainter(sheet.image) as p:
+                p.setClipRect(rect)
+                p.setRenderHint(QtGui.QPainter.Antialiasing)
+                draw(p, crisp(at), got.inks[keep], run)
+        if len(got.dots):
+            self._put_dots(sheet.image, got.dots * (s, -s) - corner[:2], got.dot_inks, rect)
 
-    def _dashed(self, p, at: np.ndarray, ink: np.ndarray, run: np.ndarray):
-        p.setPen(pen(self.ground.name(), 3))                # che nét gốc để thấy rõ chỗ đứt
-        draw_segments(p, at)
-        for k in np.unique(ink):
+    def _plain(self, p, at: np.ndarray, ink: np.ndarray, run: np.ndarray):
+        for k, rows in _by_ink(ink):
             p.setPen(pen(self.scene.colors[k]))
-            mine = ink == k
-            draw_segments(p, dashes(at[mine], run[mine], DASH, GAP))
+            draw_segments(p, at[rows])
 
-    def _put_dots(self, at: np.ndarray, ink: np.ndarray, rect: QtCore.QRect):
+    def _mask(self, p, at: np.ndarray, ink: np.ndarray, run: np.ndarray):
+        """Che nét gốc để thấy rõ chỗ đứt."""
+        p.setPen(pen(self.ground.name(), 3))
+        draw_segments(p, at)
+
+    def _dashes(self, p, at: np.ndarray, ink: np.ndarray, run: np.ndarray):
+        for k, rows in _by_ink(ink):
+            p.setPen(pen(self.scene.colors[k]))
+            draw_segments(p, dashes(at[rows], run[rows], DASH, GAP))
+
+    def _put_dots(self, image: QtGui.QImage, at: np.ndarray, ink: np.ndarray, rect: QtCore.QRect):
         """Nét bé hơn 1 điểm ảnh: ghi thẳng màu vào ảnh."""
         x, y = at = np.floor(at).T
         keep = (x >= rect.left()) & (x <= rect.right()) & (y >= rect.top()) & (y <= rect.bottom())
         x, y = at[:, keep].astype(int)
         if len(x):
             rgb = np.array([0xFF000000 | r << 16 | g << 8 | b for r, g, b in self.scene.colors], np.uint32)
-            img = self.image
-            np.frombuffer(img.bits(), np.uint32).reshape(img.height(), img.bytesPerLine() // 4)[y, x] = rgb[ink[keep]]
+            np.frombuffer(image.bits(), np.uint32).reshape(image.height(), image.bytesPerLine() // 4)[y, x] = rgb[ink[keep]]
 
 
-def _by_ink(at: np.ndarray, ink: np.ndarray):
-    """(số màu, các đoạn màu đó)."""
-    if len(ink) and (ink == ink[0]).all():
-        yield ink[0], at
+def _by_ink(ink: np.ndarray) -> Iterator:
+    """(số màu, các hàng có màu đó)."""
+    if (ink == ink[0]).all():
+        yield ink[0], slice(None)
         return
     order = np.argsort(ink, kind="stable")
-    at, ink = at[order], ink[order]
-    cuts = np.flatnonzero(np.diff(ink)) + 1
-    for some, k in zip(np.split(at, cuts), ink[np.concatenate(([0], cuts))] if len(ink) else ()):
-        yield k, some
+    for rows in np.split(order, np.flatnonzero(np.diff(ink[order])) + 1):
+        yield ink[rows[0]], rows
