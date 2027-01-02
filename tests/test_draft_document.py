@@ -2,11 +2,13 @@
 import io
 import os
 import time
+import unicodedata
 
 import ezdxf
 import pytest
 from ezdxf.math import Matrix44
 
+from jig2d3d.core.draft import old_dxf
 from jig2d3d.core.draft.document import Draft, DraftError
 
 
@@ -596,6 +598,11 @@ def test_mo_file_sai(tmp_path):
         bad.write_text(head, encoding="utf-8")
         with pytest.raises(DraftError):
             Draft.open(str(bad))
+    for cut in ("  1\nAC1024\n", "VIEW\n  5\n"):          # thiếu giá trị ở đầu file, thiếu dòng trong bảng
+        assert cut in text
+        bad.write_text(text.replace(cut, cut[-5:] if "VIEW" in cut else "", 1), encoding="utf-8")
+        with pytest.raises(DraftError):
+            Draft.open(str(bad))
     with pytest.raises(FileNotFoundError):
         Draft.open(str(tmp_path / "khong_co.dxf"))
 
@@ -728,3 +735,139 @@ def test_dxf_moi_de_nguyen(tmp_path):
         assert d.upgraded is None and d.doc.acad_release == ver
         assert d.entities()[0].dxf.text == r"lỗ \U+1ED7"
     assert Draft.new().upgraded is None
+
+
+# ------------------------------------------------------------------ DXF do phần mềm gerber xuất: thiếu đầu file, thiếu bảng
+
+def _chi_co_net(path, layers, encoding="utf-8", head=""):
+    """DXF chỉ có mục ENTITIES: mỗi layer 1 LINE, không có bảng layer."""
+    net = "".join(f"0\nLINE\n8\n{la}\n10\n0\n20\n0\n11\n{i + 1}\n21\n0\n" for i, la in enumerate(layers))
+    with open(path, "wb") as fh:
+        fh.write(f"{head}0\nSECTION\n2\nENTITIES\n{net}0\nENDSEC\n0\nEOF\n".encode(encoding))
+    return str(path)
+
+
+DAU = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n{}0\nENDSEC\n"
+
+
+@pytest.mark.parametrize("head", ["", DAU.format("")])
+@pytest.mark.parametrize("ansi, encoding, layer", [
+    ("cp1252", "utf-8", "刻字mặt"), ("cp936", "utf-8", "刻字mặt"), ("cp936", "gbk", "刻字F2"),
+    ("cp1252", "cp1252", "Øé"), ("cp936", "cp1252", "é Ø"), ("cp1258", "cp1258", "đế")])
+def test_khong_khai_bang_ma(tmp_path, monkeypatch, head, ansi, encoding, layer):
+    monkeypatch.setattr(old_dxf, "_ansi", lambda: ansi)
+    raw = unicodedata.normalize("NFD", layer).replace("e\u0302", "ê") if encoding == "cp1258" else layer
+    path = _chi_co_net(tmp_path / "a.dxf", [raw], encoding, head)
+    d = Draft.open(path)
+    assert d.entities()[0].dxf.layer == layer and d.upgraded == "R12"
+    d.save()
+    assert ezdxf.readfile(path).modelspace()[0].dxf.layer == layer
+
+
+def test_khai_bang_ma_thi_theo_bang_ma(tmp_path, monkeypatch):
+    """Khai 1252 mà byte đọc theo UTF-8 cũng được: vẫn theo điều file khai."""
+    monkeypatch.setattr(old_dxf, "_ansi", lambda: "cp936")
+    for codepage, encoding, layer in (("ANSI_1252", "cp1252", "Ã˜5"), ("ANSI_936", "gbk", "刻字"),
+                                      ("dos932", "cp932", "ﾃｽﾄ")):
+        path = _chi_co_net(tmp_path / "a.dxf", [layer], encoding, DAU.format(f"9\n$DWGCODEPAGE\n3\n{codepage}\n"))
+        assert Draft.open(path).entities()[0].dxf.layer == layer
+
+
+def test_nhi_phan_khong_khai_bang_ma(tmp_path, monkeypatch):
+    monkeypatch.setattr(old_dxf, "_ansi", lambda: "cp1252")
+    doc = ezdxf.new("R2000")
+    doc.layers.add("LAYER_X")
+    doc.modelspace().add_line((0, 0), (1, 1), {"layer": "LAYER_X"})
+    path = str(tmp_path / "a.dxf")
+    doc.saveas(path, fmt="bin")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    assert b"$DWGCODEPAGE" in raw
+    with open(path, "wb") as fh:
+        fh.write(raw.replace(b"$DWGCODEPAGE", b"$KHONG_KHAI_").replace(b"LAYER_X", "刻字".encode()))
+    d = Draft.open(path)
+    assert d.entities()[0].dxf.layer == "刻字" and "刻字" in d.doc.layers
+
+
+def test_layer_thieu_trong_bang(tmp_path):
+    path = _chi_co_net(tmp_path / "a.dxf", ["GTL", "gtl", "GBL 刻", "a/b*"])
+    d = Draft.open(path)
+    assert not d.dirty and d.undo() is None
+    assert sorted(la.dxf.name for la in d.doc.layers) == ["0", "Defpoints", "GBL 刻", "GTL", "a/b*"]
+    a, b, c, x = d.entities()
+    d.set_layer("gtl", on=False)
+    assert [d.visible(e) for e in (a, b, c)] == [False, False, True]
+    d.set_layer("a/b*", locked=True)
+    assert not d.editable(x)
+    d.layer = "GBL 刻"
+    assert d.layer == "GBL 刻" and d.doc.layers.get("GBL 刻").color == 7
+    d.save()
+    doc = ezdxf.readfile(path)
+    assert doc.layers.get("GTL").is_off() and doc.layers.get("GBL 刻").dxf.linetype == "Continuous"
+    assert [e.message for e in doc.audit().errors if "a/b*" not in e.message] == []     # tên có ký tự cấm là do file gốc
+
+
+def test_layer_thieu_chi_dung_trong_block(tmp_path):
+    path = str(tmp_path / "a.dxf")
+    doc = ezdxf.new("R2010")
+    blk = doc.blocks.new("B")
+    blk.add_circle((0, 0), 1, dxfattribs={"layer": "TRONG_BLOCK"})
+    doc.modelspace().add_blockref("B", (0, 0)).add_attrib("MA", "x", dxfattribs={"layer": "THUOC_TINH"})
+    doc.saveas(path)
+    d = Draft.open(path)
+    assert {"TRONG_BLOCK", "THUOC_TINH"} <= {la.dxf.name for la in d.doc.layers} and not d.dirty
+    d.set_layer("TRONG_BLOCK", frozen=True)
+    assert d.doc.layers.get("TRONG_BLOCK").is_frozen()
+
+
+def test_r12_khong_them_block_mui_ten(tmp_path):
+    d = Draft.open(_chi_co_net(tmp_path / "a.dxf", ["0"]))
+    assert [b.name for b in d.doc.blocks if not b.is_any_layout] == []
+
+
+def test_r12_chi_them_mui_ten_dang_dung(tmp_path):
+    path = str(tmp_path / "a.dxf")
+    doc = ezdxf.new("R12")
+    doc.blocks.new("RIENG")
+    doc.dimstyles.new("A", dxfattribs={"dimblk": "_DOT", "dimblk1": "RIENG", "dimblk2": "KHONG_CO"})
+    dim = doc.modelspace().add_linear_dim(base=(0, 5), p1=(0, 0), p2=(10, 0), dimstyle="A").dimension
+    dim.set_xdata("ACAD", [(1000, "DSTYLE"), (1002, "{"), (1070, 6), (1000, "_OPEN30"), (1070, 40), (1040, 2.0),
+                           (1002, "}")])
+    doc.saveas(path)
+    d = Draft.open(path)
+    assert {b.name for b in d.doc.blocks if not b.is_any_layout} == {"RIENG", "_DOT", "_OPEN30"}
+    assert not d.doc.blocks.get("_DOT").query("POLYLINE")       # nét đời R12 trong block này bị AutoCAD AUDIT báo lỗi
+    d.save()
+    a = ezdxf.readfile(path).dimstyles.get("A").dxf
+    assert a.dimblk in ("DOT", "_DOT") and a.dimblk1 == "RIENG" and a.dimblk2 == ""     # block không có: mũi tên mặc định
+
+
+def test_lam_lai_them_layer_tra_layer_hien_hanh():
+    d = Draft.new()
+    d.add_layer("F2")
+    d.layer = "F2"
+    d.undo()
+    assert d.layer == "0"
+    d.redo()
+    assert d.layer == "F2"
+    d.undo()
+    d.redo()
+    assert d.layer == "F2"
+    d.layer = "0"
+    d.undo()
+    d.redo()
+    assert d.layer == "0"
+
+
+def test_set_layer_khong_doi_gi(tmp_path):
+    d = Draft.new()
+    d.add_layer("F2", color=3)
+    d.save(str(tmp_path / "a.dxf"))
+    rev = d.rev
+    for kw in ({}, {"on": True}, {"frozen": False, "locked": False}, {"color": 3}, {"on": 1, "color": 3}):
+        d.set_layer("F2", **kw)
+    assert d.rev == rev and not d.dirty and d.undo() == "Thêm layer"
+    d.redo()
+    d.doc.layers.get("F2").rgb = (1, 2, 3)
+    d.set_layer("F2", color=3)              # đang hiện theo RGB nên vẫn là đổi màu
+    assert d.undo() == "Sửa layer"

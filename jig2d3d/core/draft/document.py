@@ -15,7 +15,7 @@ from contextlib import contextmanager
 
 import ezdxf
 from ezdxf.document import Drawing
-from ezdxf.entities import DXFEntity, factory
+from ezdxf.entities import DXFEntity, factory, is_graphic_entity
 from ezdxf.lldxf.validator import is_valid_layer_name
 
 from . import old_dxf
@@ -126,7 +126,8 @@ def _check_color(color: int):
 
 class _Step:
     """1 bước hoàn tác. Mỗi việc trong `ops` là 1 trong các dạng:
-    ("add" | "del", nét, số thứ tự), ("edit", nét hoặc layer, trạng thái cũ), ("layer+" | "layer-", layer)."""
+    ("add" | "del", nét, số thứ tự), ("edit", nét hoặc layer, trạng thái cũ), ("layer+", layer), ("layer-", layer, có
+    đang là layer hiện hành)."""
 
     def __init__(self, name: str):
         self.name = name
@@ -164,10 +165,11 @@ class Draft:
             pass
         try:
             doc, upgraded = old_dxf.read(path)
-        except (OSError, ezdxf.DXFError, ValueError, StopIteration) as e:   # StopIteration: file cụt ngay phần đầu
+        except (OSError, ezdxf.DXFError, ValueError, LookupError, StopIteration) as e:     # file cụt, thiếu dòng
             if isinstance(e, OSError) and e.errno is not None:
                 raise
             raise DraftError("Không đọc được file DXF.") from e
+        _add_missing_layers(doc)
         draft = cls(doc, path)
         draft.upgraded = upgraded
         return draft
@@ -282,13 +284,18 @@ class Draft:
         entries = self.doc.layers.entries
         key = self.doc.layers.key(e.dxf.name)
         if kind == "layer+":
-            if self.layer == e.dxf.name:
+            current = self.layer == e.dxf.name
+            if current:
                 self.layer = "0"
             del entries[key]
+            back = "layer-", e, current
         else:
             entries[key] = e
+            if data[0] and self.layer == "0":   # người dùng chưa chọn layer khác trong lúc đó
+                self.layer = e.dxf.name
+            back = "layer+", e
         self._note(e, True)
-        return ("layer-" if kind == "layer+" else "layer+"), e
+        return back
 
     def _idle(self):
         if self._open:
@@ -407,6 +414,10 @@ class Draft:
         la = self._need_layer(name)
         if color is not None:
             _check_color(color)
+        if ((on is None or bool(on) == la.is_on()) and (frozen is None or bool(frozen) == la.is_frozen())
+                and (locked is None or bool(locked) == la.is_locked())
+                and (color is None or (color == la.color and la.rgb is None))):
+            return
         with self._joined("Sửa layer"):
             self._keep(self._step_ops(), la)
             if on is not None:
@@ -445,3 +456,14 @@ def _layer_name(e: DXFEntity) -> str:
     if e.dxf.is_supported("layer"):
         return e.dxf.layer
     return e.graphic_properties().get("layer", "0")     # loại nét ezdxf không hiểu, chỉ giữ nguyên tag
+
+
+def _add_missing_layers(doc: Drawing):
+    """Layer có nét dùng mà bảng layer không có (DXF chỉ có nét): thêm vào bảng để còn tắt, khoá, chọn được."""
+    layers = doc.layers
+    for name in dict.fromkeys(_layer_name(e) for e in doc.entitydb.values() if is_graphic_entity(e)):
+        if name and not layers.has_entry(name):
+            la = factory.create_db_entry("LAYER", {"color": 7, "linetype": "Continuous"}, doc)
+            la.set_required_attributes()
+            la.dxf.unprotected_set("name", name)        # tên có ký tự CAD cấm vẫn phải khớp với nét
+            layers.add_entry(la)

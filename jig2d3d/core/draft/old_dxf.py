@@ -6,21 +6,26 @@ không phải duyệt từng nét."""
 from __future__ import annotations
 
 import io
+import locale
 import re
 import unicodedata
 
 import ezdxf
 from ezdxf.document import Drawing
+from ezdxf.entities import Dimension
 from ezdxf.filemanagement import dxf_file_info
 from ezdxf.lldxf.encoding import decode_mif_to_unicode
 from ezdxf.lldxf.tagger import binary_tags_loader
 from ezdxf.lldxf.types import DXFTag
 from ezdxf.lldxf.validator import binary_dxf_info, is_binary_dxf_file, is_dxf_file
+from ezdxf.render.arrows import ARROWS
+from ezdxf.tools.codepage import toencoding
 
 UTF8_FROM = "AC1021"            # từ R2007 DXF luôn là UTF-8
 _CODE = re.compile(r"\\U\+([Dd][89ABab][0-9A-Fa-f]{2})\\U\+([Dd][C-Fc-f][0-9A-Fa-f]{2})"       # 1 chữ ghi thành 2 nửa
                    r"|\\U\+([0-9A-Fa-f]{4})|\\M\+[1-5][0-9A-Fa-f]{4}")
 _LOST = re.compile("[\udc80-\udcff]")       # byte không có trong bảng mã (surrogateescape)
+_CODEPAGE = re.compile(rb"\$DWGCODEPAGE(?:\s+3\s+|\0\x03\0?)([^\s\0]+)")      # file chữ | file nhị phân
 
 
 def read(path: str) -> tuple[Drawing, str | None]:
@@ -28,31 +33,79 @@ def read(path: str) -> tuple[Drawing, str | None]:
     binary = is_binary_dxf_file(path)
     if not binary and not is_dxf_file(path):
         raise ezdxf.DXFStructureError(f"{path} không phải DXF")
-    if binary:
-        with open(path, "rb") as fh:
-            data = fh.read()
-        info = binary_dxf_info(data)
-    else:
-        info = dxf_file_info(path)
+    with open(path, "rb") as fh:
+        data = fh.read()
+    info = binary_dxf_info(data) if binary else dxf_file_info(path)
     if info.version >= UTF8_FROM:
         return ezdxf.readfile(path), None
     if binary:
-        doc = Drawing.load(_decoded(binary_tags_loader(data), info.encoding))
+        doc = Drawing.load(_binary_tags(data))
     else:
-        with open(path, "rt", encoding=info.encoding, errors="surrogateescape") as fh:
-            doc = ezdxf.read(io.StringIO(_decode(fh.read(), info.encoding)))
+        encoding = _declared(data) or _guess(data)
+        text = data.decode(encoding, "surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
+        doc = ezdxf.read(io.StringIO(_decode(text, encoding)))
     doc.filename = path
-    if doc.dxfversion == "AC1009":
-        doc.create_all_arrow_blocks()       # ezdxf chỉ tự làm khi nâng R13 / R14
+    r12 = doc.dxfversion == "AC1009"
     doc.dxfversion = "AC1024"
+    if r12:
+        _add_arrows(doc)
     return doc, info.release
 
 
-def _decoded(tags, encoding: str):
+def _declared(data: bytes) -> str | None:
+    """Bảng mã file tự khai; không khai hoặc khai thứ không biết: None."""
+    m = _CODEPAGE.search(data)
+    name = m[1].decode("ascii", "replace") if m else ""
+    encoding = toencoding(name)             # không biết thì ezdxf cũng trả về cp1252
+    return encoding if encoding != "cp1252" or name.endswith("1252") else None
+
+
+def _guess(data: bytes) -> str:
+    """File không khai bảng mã (phần mềm gerber hay ghi vậy): UTF-8 nếu đúng cú pháp, rồi tới bảng mã của máy này."""
+    for encoding in ("utf-8", _ansi()):
+        try:
+            data.decode(encoding)
+            return encoding
+        except (UnicodeDecodeError, LookupError):
+            pass
+    return "cp1252"
+
+
+def _ansi() -> str:
+    return locale.getencoding()
+
+
+def _binary_tags(data: bytes):
+    tags = list(binary_tags_loader(data))
+    encoding = _declared(data)
+    if encoding is None:                    # ezdxf đã đọc theo cp1252: lấy lại byte gốc để đoán
+        raw = [t.value.encode("cp1252", "surrogateescape") if isinstance(t.value, str) else None for t in tags]
+        encoding = _guess(b"\n".join(r for r in raw if r is not None))
+        tags = [t if r is None or r.isascii() else DXFTag(t.code, r.decode(encoding, "surrogateescape"))
+                for t, r in zip(tags, raw)]
     for tag in tags:
         if isinstance(tag.value, str) and ("\\" in tag.value or not tag.value.isascii()):
             tag = DXFTag(tag.code, _decode(tag.value, encoding))
         yield tag
+
+
+def _add_arrows(doc: Drawing):
+    """R12 chỉ ghi tên mũi tên, từ R2000 phải có block: thêm block cho những mũi tên kiểu kích thước hoặc kích thước đang
+    dùng. Làm sau khi nâng đời, nếu không block mang nét đời R12 và AutoCAD AUDIT báo lỗi."""
+    styles = [(ds, key) for ds in doc.dimstyles for key in ("dimblk", "dimblk1", "dimblk2")]
+    names = {ds.dxf.get(key) for ds, key in styles}
+    for e in doc.entitydb.values():
+        if isinstance(e, Dimension) and e.has_xdata_list("ACAD", "DSTYLE"):
+            tags = e.get_xdata_list("ACAD", "DSTYLE")
+            names.update(v.value for k, v in zip(tags, tags[1:]) if k.code == 1070 and k.value in (5, 6, 7) and v.code == 1000)
+    for name in sorted(filter(None, names)):            # tên rỗng: mũi tên đặc mặc định, không cần block
+        arrow = ARROWS.arrow_name(name)
+        if arrow and ARROWS.is_acad_arrow(arrow):
+            ARROWS.create_block(doc.blocks, arrow)
+    for ds, key in styles:
+        name = ds.dxf.get(key)
+        if name and not ARROWS.is_acad_arrow(name) and name not in doc.blocks:
+            ds.dxf.set(key, "")             # trỏ tới block không có: về mũi tên mặc định, để nguyên thì không lưu được
 
 
 def _decode(text: str, encoding: str) -> str:
