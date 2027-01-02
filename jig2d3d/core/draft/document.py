@@ -247,6 +247,27 @@ class Draft:
             with self.step(name):
                 yield
 
+    def mark(self) -> object:
+        """Mốc hiện tại của danh sách hoàn tác, cho `merge`."""
+        return len(self._undo), self._undo[-1] if self._undo else None
+
+    def merge(self, mark: object, name: str) -> None:
+        """Gộp các bước làm từ `mark` thành 1 bước tên `name`. Giữa chừng có lưu file thì thành 2 bước, trước và sau lúc lưu, để
+        hoàn tác về đúng chỗ đã lưu vẫn biết là đã lưu. Đã hoàn tác lùi qua mốc thì không gộp gì."""
+        self._idle()
+        count, last = mark
+        if len(self._undo) <= count or (self._undo[count - 1] if count else None) is not last:
+            return
+        steps = self._undo[count:]
+        cut = steps.index(self._at_save) + 1 if self._at_save in steps else 0
+        del self._undo[count:]
+        for some in filter(None, (steps[:cut], steps[cut:])):
+            one = _Step(name)
+            one.ops = [op for step in some for op in step.ops]
+            self._undo.append(one)
+            if self._at_save is some[-1]:
+                self._at_save = one
+
     def undo(self) -> str | None:
         return self._move(self._undo, self._redo)
 

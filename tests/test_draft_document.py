@@ -871,3 +871,81 @@ def test_set_layer_khong_doi_gi(tmp_path):
     d.doc.layers.get("F2").rgb = (1, 2, 3)
     d.set_layer("F2", color=3)              # đang hiện theo RGB nên vẫn là đổi màu
     assert d.undo() == "Sửa layer"
+
+
+# ------------------------------------------------------------------ gộp bước
+
+def _ba_net(d):
+    """3 bước riêng sau mốc -> (mốc, các nét)"""
+    mark = d.mark()
+    return mark, [_mot_net(d, a=(i, 0)) for i in range(3)]
+
+
+def test_merge_thanh_mot_buoc():
+    d = Draft.new()
+    first = _mot_net(d)
+    mark, es = _ba_net(d)
+    with d.step("Sửa"):
+        d.change(es[0])
+        es[0].dxf.start = (9, 9)
+    rev = d.rev
+    d.merge(mark, "Line")
+    assert d.rev == rev
+    assert d.undo() == "Line" and d.entities() == [first]
+    assert d.changes_since(rev) == (set(), {e.dxf.handle for e in es})
+    assert d.redo() == "Line" and d.entities() == [first, *es] and es[0].dxf.start == (9, 9, 0)
+    assert d.undo() == "Line" and d.undo() == "Vẽ" and d.undo() is None
+
+
+def test_merge_khong_co_buoc_moi():
+    d = Draft.new()
+    _mot_net(d)
+    d.merge(d.mark(), "Line")
+    mark = d.mark()
+    d.undo()
+    d.merge(mark, "Line")                   # đã lùi qua mốc
+    assert d.redo() == "Vẽ"
+    d.undo()
+    with d.step("Khác"):
+        _line(d)
+    d.merge(mark, "Line")                   # cùng số bước nhưng không còn là mốc cũ
+    _mot_net(d)
+    d.merge(mark, "Line")
+    assert d.undo() == "Vẽ" and d.undo() == "Khác"
+
+
+def test_merge_giu_lam_lai():
+    d = Draft.new()
+    mark, es = _ba_net(d)
+    d.undo()
+    d.merge(mark, "Line")
+    assert d.redo() == "Vẽ" and d.entities() == es
+    d.undo()
+    assert d.undo() == "Line" and d.entities() == []
+    assert d.redo() == "Line" and d.redo() == "Vẽ" and d.entities() == es
+
+
+@pytest.mark.parametrize("saved", range(4))
+def test_merge_giu_moc_luu(tmp_path, saved):
+    """Lưu sau nét thứ mấy thì hoàn tác về đúng lúc đó vẫn là 'đã lưu'."""
+    d = Draft.new()
+    mark = d.mark()
+    for i in range(4):
+        if i == saved:
+            d.save(str(tmp_path / "a.dxf"))
+        if i < 3:
+            _mot_net(d, a=(i, 0))
+    d.merge(mark, "Line")
+    clean = [len(d.entities())] if not d.dirty else []
+    while d.undo():
+        if not d.dirty:
+            clean.append(len(d.entities()))
+    assert clean == [saved]
+
+
+def test_merge_giua_buoc():
+    d = Draft.new()
+    mark = d.mark()
+    with d.step("Vẽ"):
+        with pytest.raises(RuntimeError):
+            d.merge(mark, "Line")
