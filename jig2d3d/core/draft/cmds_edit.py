@@ -14,12 +14,12 @@ from ..sketch_geo import TAU, SketchError, dist, sub
 from . import edits as ed
 from . import shapes as sh
 from .command import (ENTER, ERRORS, MAX_GHOST, YES_NO, Ask, Ctx, box, command, frame, ghost, heading, layer_name, measured, need,
-                      select, unlocked)
+                      select, usable)
 from .corners import TINY, curve_or_fail
 from .document import Draft
+from .space import _foot
 
-LOST = "nét trong block không tách được"    # câu của edits.explode khi sẽ mất nét con
-MAX_PREVIEW = 300                           # đa tuyến nhiều đoạn hơn mức này thì không xem trước offset: tính quá lâu
+MAX_PREVIEW = 30                            # đa tuyến nhiều đoạn hơn mức này thì chỉ xem trước offset gần đúng: tính đủ quá lâu
 
 
 # ---------------------------------------------------------------- xoá, move, copy, stretch
@@ -39,12 +39,11 @@ def _shift(ctx: Ctx, work: Callable, show: Callable, again: bool = False):
     again: đặt tiếp tới khi Enter."""
     p = yield from need(ctx, Ask("point", "Điểm gốc"))
     ask = Ask("point", "Điểm đến, Enter: lấy điểm gốc làm độ dời", base=p, preview=lambda q: [("L", p, q), *show(sub(q, p))])
-    done = []
     while True:
         got = yield ask
-        if got is ENTER and done:
+        if got is ENTER and ctx.own:
             return
-        if ctx.attempt(done, work, p if got is ENTER else sub(got, p)):
+        if ctx.attempt(work, p if got is ENTER else sub(got, p)):
             if got is ENTER or not again:
                 return
             ask = Ask("point", "Điểm đến tiếp theo", base=p, preview=ask.preview)
@@ -72,7 +71,7 @@ def stretch(ctx: Ctx):
         a = yield from need(ctx, Ask("point", "Góc thứ nhất của khung trùm các đỉnh cần kéo"))
         b = yield from need(ctx, Ask("point", "Góc đối diện", base=a, corner=True, preview=frame(a)))
         es = ctx.space.window((max(a[0], b[0]), a[1]), (min(a[0], b[0]), b[1]))         # kiểu chạm khung
-        es = unlocked(ctx, [e for e in es if not chosen or e in chosen])
+        es = ctx.held = usable(ctx, [e for e in es if not chosen or e in chosen])
         show = _stretch_ghost(ctx, es, a, b)
         if show:
             break
@@ -185,8 +184,17 @@ def mirror(ctx: Ctx):
 
     b = yield from need(ctx, Ask("point", "Điểm thứ hai của trục đối xứng", base=a, preview=show),
                         lambda p: sk.unit(sub(p, a)) and p)
-    keep = (yield from need(ctx, Ask("word", "Xoá nét gốc?", YES_NO, default="K"))) == "K"
-    ctx.do(ed.mirror, es if keep else unlocked(ctx, es), a, b, keep)
+    if (yield from need(ctx, Ask("word", "Xoá nét gốc?", YES_NO, default="K"))) == "K":
+        ctx.do(ed.mirror, es, a, b)
+        return
+    stay = [e for e in es if not ctx.draft.editable(e)]
+
+    def flip(d: Draft):
+        ed.mirror(d, [e for e in es if e not in stay], a, b, keep=False)
+        ed.mirror(d, stay, a, b)
+    ctx.do(flip)
+    if stay:
+        ctx.say(f"Giữ lại {len(stay)} nét gốc ở layer đang khoá.")
 
 
 def _not_zero(v: float) -> float:
@@ -224,13 +232,12 @@ def offset(ctx: Ctx):
     size = yield from measured(ctx, Ask("number", "Khoảng offset", default=ctx.last.get("offset"), points=True), dist,
                                lambda v: se._positive(v, "Khoảng offset phải lớn hơn 0."))
     ctx.last["offset"] = size
-    done = []
     while True:
         got = yield Ask("pick", "Bấm nét cần offset", ("U",))
         if got is ENTER:
             return
         if got == "U":
-            ctx.take_back(done)
+            ctx.take_back()
             continue
         e = got.entity
         try:
@@ -238,16 +245,19 @@ def offset(ctx: Ctx):
         except SketchError as err:
             ctx.say(str(err))
             continue
-        mark = ctx.draft.mark()
-        yield from need(ctx, Ask("point", "Bấm về phía đặt nét mới", preview=_offset_preview(e, size)),
+        ctx.held = [e]
+        yield from need(ctx, Ask("point", "Bấm về phía đặt nét mới", preview=_offset_preview(ctx, e, size)),
                         lambda p: ctx.do(ed.offset, e, size, p))
-        done.append(mark)
+        ctx.held = []
 
 
-def _offset_preview(e, size: float) -> Callable:
+def _offset_preview(ctx: Ctx, e, size: float) -> Callable:
     """Kết quả chỉ khác nhau ở phía nào của nét: mỗi phía tính 1 lần, trên 1 bản vẽ nháp."""
-    cur, sides, scratch = curve_or_fail(e), {}, Draft.new()
+    cur = curve_or_fail(e)
     chain = [("A", *cur[1:], 0.0, TAU)] if cur[0] == "C" else sk.prims(cur)
+    if len(chain) > MAX_PREVIEW:
+        return _rough_offset(ctx.space.outline(e.dxf.handle)[0], size)
+    sides, scratch = {}, Draft.new()
 
     def compute(p) -> list:
         try:
@@ -257,8 +267,6 @@ def _offset_preview(e, size: float) -> Callable:
             return []
 
     def show(p) -> list:
-        if len(chain) > MAX_PREVIEW:
-            return []
         left = ed._on_left(chain, p)
         if left not in sides:
             sides[left] = compute(p)
@@ -266,9 +274,32 @@ def _offset_preview(e, size: float) -> Callable:
     return show
 
 
+def _rough_offset(pts: np.ndarray, size: float) -> Callable:
+    """Xem trước offset của đường gấp khúc nhiều đỉnh: dời từng đỉnh, không cắt bỏ chỗ nét mới tự chồng lên nhau."""
+    pts = pts[np.concatenate(([True], np.hypot(*np.diff(pts, axis=0).T) > TINY))]
+    segs = np.hstack((pts[:-1], pts[1:]))
+    way = np.diff(pts, axis=0)
+    way /= np.hypot(*way.T)[:, None]
+    left = np.column_stack((-way[:, 1], way[:, 0]))
+    closed = dist(pts[0], pts[-1]) <= TINY
+    before = np.concatenate((left[-1:] if closed else left[:1], left))
+    after = np.concatenate((left, left[:1] if closed else left[-1:]))
+    sharp = np.maximum(1 + (before * after).sum(axis=1), 0.2)           # góc rất nhọn: không kéo quá xa
+    shift = (before + after) / sharp[:, None] * size
+
+    def show(p) -> list:
+        off = np.asarray(p, float) - _foot(segs, p)
+        far = np.hypot(*off.T)
+        near = far <= far.min() + 1e-9 * max(1.0, far.min())
+        turn = way[near, 0] * off[near, 1] - way[near, 1] * off[near, 0]
+        side = 1 if turn[np.abs(turn).argmax()] >= 0 else -1            # ở góc: theo đoạn mà p lệch khỏi nhiều hơn
+        return [pts + shift * side]
+    return show
+
+
 def _cut_or_reach(ctx: Ctx, works: tuple, texts: tuple, word: str):
     """TRIM và EXTEND: bấm nét nào làm ngay nét đó, mọi nét đang hiện đều là biên. word: lần bấm sau dùng phép còn lại."""
-    done, other = [], False
+    other = False
     while True:
         got = yield Ask("pick", texts[other], (word, "U"))
         if got is ENTER:
@@ -276,8 +307,8 @@ def _cut_or_reach(ctx: Ctx, works: tuple, texts: tuple, word: str):
         if got == word:
             other = not other
         elif got == "U":
-            ctx.take_back(done)
-        elif ctx.attempt(done, works[other], *got, space=ctx.space):
+            ctx.take_back()
+        elif ctx.attempt(works[other], *got, space=ctx.space):
             other = False
 
 
@@ -318,11 +349,11 @@ def _distances(ctx: Ctx):
 def _corner(ctx: Ctx, word: str, setting: Callable, work: Callable):
     """FILLET và CHAMFER. setting(ctx): hỏi lại kích thước khi gõ `word`, lúc nào cũng gõ được; work(draft, nét 1, chỗ bấm 1,
     nét 2, chỗ bấm 2)."""
-    done, many = [], False
+    many = False
 
     def first(got):
         curve_or_fail(got.entity)
-        ctx.draft._check_editable(got.entity)
+        ctx.draft.check_editable(got.entity)
         return got
 
     while True:
@@ -332,14 +363,16 @@ def _corner(ctx: Ctx, word: str, setting: Callable, work: Callable):
         elif got == "M":
             many = True
         elif got == "U":
-            ctx.take_back(done)
+            ctx.take_back()
         else:
+            ctx.held = [got.entity]
             while True:
                 two = yield from need(ctx, Ask("pick", "Bấm nét thứ hai", (word,)))
                 if two == word:
                     yield from setting(ctx)
-                elif ctx.attempt(done, work, *got, *two):
+                elif ctx.attempt(work, *got, *two):
                     break
+            ctx.held = []
             if not many:
                 return
 
@@ -371,7 +404,7 @@ def explode(ctx: Ctx):
             return
         except ERRORS as err:
             ctx.say(str(err))
-            if LOST not in str(err):
+            if not isinstance(err, ed.LostChildren):
                 continue
         if (yield Ask("word", "Vẫn phá?", YES_NO, default="K")) == "C":
             ctx.do(ed.explode, es, force=True)
@@ -401,6 +434,7 @@ def matchprop(ctx: Ctx):
     else:
         ctx.selection.clear()
         src = (yield from need(ctx, Ask("pick", "Bấm nét mẫu"))).entity
+        ctx.held = [src]
     yield from select(ctx, "Chọn nét nhận thuộc tính", lambda es: ctx.do(ed.match_props, src, es), fits=_has_look)
 
 

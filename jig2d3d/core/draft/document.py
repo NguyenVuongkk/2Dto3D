@@ -10,6 +10,7 @@ import os
 import pickle
 import shutil
 import time
+import unicodedata
 from bisect import bisect_left
 from contextlib import contextmanager
 
@@ -21,6 +22,8 @@ from ezdxf.lldxf.validator import is_valid_layer_name
 from . import old_dxf
 
 LOG_MAX = 200_000               # nhật ký thay đổi dài hơn mức này thì bỏ, nơi dùng dựng lại hết
+
+BAD_IN_NAME = {"Cc", "Cs", "Zl", "Zp"}  # loại ký tự không được có trong tên layer: có dấu xuống dòng thì không lưu được file
 
 
 class DraftError(ValueError):
@@ -251,22 +254,40 @@ class Draft:
         """Mốc hiện tại của danh sách hoàn tác, cho `merge`."""
         return len(self._undo), self._undo[-1] if self._undo else None
 
-    def merge(self, mark: object, name: str) -> None:
-        """Gộp các bước làm từ `mark` thành 1 bước tên `name`. Giữa chừng có lưu file thì thành 2 bước, trước và sau lúc lưu, để
-        hoàn tác về đúng chỗ đã lưu vẫn biết là đã lưu. Đã hoàn tác lùi qua mốc thì không gộp gì."""
-        self._idle()
+    def reached(self, mark: object) -> bool:
+        """Mọi bước làm trước `mark` vẫn còn nguyên, chưa bị hoàn tác."""
         count, last = mark
-        if len(self._undo) <= count or (self._undo[count - 1] if count else None) is not last:
+        return len(self._undo) >= count and (self._undo[count - 1] if count else None) is last
+
+    def merge(self, mark: object, name: str, own: list | None = None) -> None:
+        """Gộp các bước làm từ `mark` thành 1 bước tên `name`. own: mốc ngay sau từng bước được gộp; bước khác xen vào giữa (vd
+        người dùng tắt 1 layer) giữ riêng, đúng chỗ của nó. Giữa chừng có lưu file thì cũng tách ở đó, để hoàn tác về đúng chỗ
+        đã lưu vẫn biết là đã lưu. Đã hoàn tác lùi qua mốc thì không gộp gì."""
+        self._idle()
+        if not self.reached(mark):
             return
-        steps = self._undo[count:]
-        cut = steps.index(self._at_save) + 1 if self._at_save in steps else 0
-        del self._undo[count:]
-        for some in filter(None, (steps[:cut], steps[cut:])):
-            one = _Step(name)
-            one.ops = [op for step in some for op in step.ops]
-            self._undo.append(one)
-            if self._at_save is some[-1]:
-                self._at_save = one
+        steps = self._undo[mark[0]:]
+        mine = set(steps) if own is None else {last for _, last in own}
+        del self._undo[mark[0]:]
+        one = None
+        for step in steps:
+            if step not in mine:
+                one = None
+                self._undo.append(step)
+                continue
+            if one is None:
+                one = _Step(name)
+                self._undo.append(one)
+            one.ops += step.ops
+            if self._at_save is step:
+                self._at_save, one = one, None
+
+    def drop(self) -> None:
+        """Bỏ hẳn bước cuối cùng: như `undo` nhưng không làm lại được. Bước đó đã lưu ra file thì bản vẽ tính là chưa lưu."""
+        self._idle()
+        if self._undo:
+            self._turn(self._undo.pop())
+            self._redo.clear()                  # các bước đó đứng trên bước vừa bỏ
 
     def undo(self) -> str | None:
         return self._move(self._undo, self._redo)
@@ -349,6 +370,9 @@ class Draft:
 
     # ------------------------------------------------------------ nét
 
+    def __contains__(self, e: DXFEntity) -> bool:
+        return e in self._order
+
     def entities(self) -> list[DXFEntity]:
         return list(self._msp)
 
@@ -378,13 +402,14 @@ class Draft:
 
     def remove(self, e: DXFEntity) -> None:
         ops = self._step_ops()
-        self._check_editable(e)
+        self.check_editable(e)
         ops.append(("del", e, self._take(e)))
 
-    def change(self, e: DXFEntity) -> None:
-        """Gọi TRƯỚC khi sửa e tại chỗ, mỗi lần sửa."""
+    def change(self, e: DXFEntity, *, locked: bool = False) -> None:
+        """Gọi TRƯỚC khi sửa e tại chỗ, mỗi lần sửa. locked: sửa được cả khi layer khoá, cho nét mà lệnh đang vẽ dở."""
         ops = self._step_ops()
-        self._check_editable(e)
+        if not locked:
+            self.check_editable(e)
         self._index(e)
         self._keep(ops, e)
 
@@ -421,9 +446,10 @@ class Draft:
         self.doc.header["$CLAYER"] = self._need_layer(name).dxf.name
 
     def add_layer(self, name: str, color: int = 7) -> None:
-        if not name.strip() or not is_valid_layer_name(name):
+        name = name.strip()
+        if not name or not is_valid_layer_name(name) or any(unicodedata.category(c) in BAD_IN_NAME for c in name):
             raise DraftError(f"Tên layer '{name}' không hợp lệ.")
-        if self._find_layer(name):
+        if self.find_layer(name):
             raise DraftError(f"Layer '{name}' đã có.")
         _check_color(color)
         with self._joined("Thêm layer"):
@@ -459,9 +485,16 @@ class Draft:
         la = self._find_layer(_layer_name(e))
         return la is None or not (la.is_off() or la.is_frozen())
 
-    def _check_editable(self, e: DXFEntity):
+    def check_editable(self, e: DXFEntity) -> None:
+        """Nét ở layer khoá thì ném DraftError."""
         if not self.editable(e):
             raise DraftError(f"Layer '{_layer_name(e)}' đang khoá.")
+
+    def find_layer(self, name: str) -> str | None:
+        """Tên đúng như trong bảng layer, không phân biệt hoa thường và khoảng trắng ở 2 đầu; không có thì None."""
+        key = self.doc.layers.key
+        la = self._find_layer(name) or next((x for x in self.doc.layers if key(x.dxf.name).strip() == key(name).strip()), None)
+        return la.dxf.name if la else None
 
     def _find_layer(self, name: str):
         return self.doc.layers.entries.get(self.doc.layers.key(name))

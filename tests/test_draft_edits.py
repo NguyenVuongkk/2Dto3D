@@ -986,7 +986,7 @@ def test_explode_thieu_net_thi_bao_loi(d):
     b.add_hatch().paths.add_polyline_path([(0, 0), (1, 0), (1, 1)])
     b.add_circle((0, 0), 0)                     # phóng lệch 2 trục thì phải đổi ra ellipse, bán kính 0 không đổi được
     e = them(d, "INSERT", {"name": "B", "insert": (0, 0), "xscale": 2, "column_count": 2, "column_spacing": 50})
-    with pytest.raises(SketchError, match="2 nét.*CIRCLE"):
+    with pytest.raises(ed.LostChildren, match="2 nét.*CIRCLE"):
         lam(d, ed.explode, [e])
     assert d.entities() == [e]
     got = lam(d, ed.explode, [e], force=True)

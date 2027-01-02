@@ -949,3 +949,83 @@ def test_merge_giua_buoc():
     with d.step("Vẽ"):
         with pytest.raises(RuntimeError):
             d.merge(mark, "Line")
+
+
+def test_merge_chua_buoc_khac_rieng():
+    d = Draft.new()
+    mark, own = d.mark(), []
+    for i in range(4):
+        _mot_net(d, a=(i, 0))
+        own.append(d.mark())
+        if i == 1:
+            d.add_layer("KHAC")
+    d.merge(mark, "Line", own)
+    assert [d.undo() for _ in range(4)] == ["Line", "Thêm layer", "Line", None]
+    assert [d.redo() for _ in range(3)] == ["Line", "Thêm layer", "Line"] and len(d.entities()) == 4
+
+
+def test_drop():
+    d = Draft.new()
+    mark, es = _ba_net(d)
+    later = d.mark()
+    d.drop()
+    assert d.entities() == es[:2] and d.redo() is None
+    assert d.reached(mark) and not d.reached(later)
+    d.undo()
+    d.drop()                                # bước đang chờ làm lại đứng trên bước vừa bỏ: không dùng được nữa
+    assert d.redo() is None and d.undo() is None and not d.entities()
+    d.drop()                                # không còn gì
+
+
+def test_drop_buoc_da_luu(tmp_path):
+    d = Draft.new()
+    _ba_net(d)
+    d.save(str(tmp_path / "a.dxf"))
+    d.drop()
+    assert d.dirty
+    while d.undo():
+        assert d.dirty
+    while d.redo():
+        assert d.dirty
+
+
+def test_net_con_trong_ban_ve():
+    d = Draft.new()
+    e = _mot_net(d)
+    assert e in d
+    d.undo()
+    assert e not in d
+
+
+def test_change_net_dang_ve_tren_layer_khoa():
+    d = Draft.new()
+    e = _mot_net(d)
+    d.set_layer("0", locked=True)
+    with pytest.raises(DraftError):
+        d.check_editable(e)
+    with d.step("Vẽ tiếp"):
+        with pytest.raises(DraftError):
+            d.change(e)
+        d.change(e, locked=True)
+        e.dxf.end = (20, 0)
+    d.undo()
+    assert e.dxf.end == (10, 0, 0)
+
+
+@pytest.mark.parametrize("name", ["a\nb", "a\rb", "a\x00b", "a\tb", "a\x85b", "a\u2028b", "a\ud800b"])
+def test_ten_layer_co_ky_tu_dieu_khien(name):
+    d = Draft.new()
+    with pytest.raises(DraftError):
+        d.add_layer(name)
+    assert d.find_layer(name) is None
+
+
+def test_ten_layer_khac_khoang_trang_hoa_thuong():
+    d = Draft.new()
+    d.add_layer("  F2 Mặt trước ")
+    assert d.find_layer(" f2 MẶT trước  ") == "F2 Mặt trước"
+    d.doc.layers.add("B1 ")                 # file từ nơi khác
+    assert d.find_layer("b1") == "B1 "
+    for name in ("f2 mặt trước", " F2 Mặt trước", "b1"):
+        with pytest.raises(DraftError, match="đã có"):
+            d.add_layer(name)

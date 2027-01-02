@@ -33,6 +33,10 @@ BYBLOCK = {"color": 0, "linetype": "BYBLOCK", "lineweight": -2}
 SIMPLE = {"LINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "TEXT", "MTEXT", "POINT"}       # nét đơn, không có gì để explode
 
 
+class LostChildren(SketchError):
+    """Explode sẽ làm mất nét con không tách được."""
+
+
 def _unique(es) -> list[DXFEntity]:
     return list(dict.fromkeys(es))
 
@@ -300,7 +304,7 @@ def _on_left(ps: list, p) -> bool:
 
 def explode(d: Draft, es, *, force: bool = False) -> list[DXFEntity]:
     """Tách block, đa tuyến, kích thước… thành nét rời -> các nét mới. Nét đơn (LINE, CIRCLE, chữ…) nằm lẫn thì để nguyên.
-    Trong block có nét không tách được thì báo lỗi; force: vẫn làm, bỏ các nét đó."""
+    Trong block có nét không tách được thì ném LostChildren; force: vẫn làm, bỏ các nét đó."""
     es = _unique(es)
     odd = next((e for e in es if not (e.dxftype() in SIMPLE or hasattr(e, "virtual_entities"))), None)
     if odd:
@@ -311,7 +315,7 @@ def explode(d: Draft, es, *, force: bool = False) -> list[DXFEntity]:
     lost: list[str] = []                                    # loại của từng nét không tách được
     out = [new for e in es for new in _explode(d, e, lost)]
     if lost and not force:
-        raise SketchError(f"Có {len(lost)} nét trong block không tách được ({', '.join(sorted(set(lost)))}).")
+        raise LostChildren(f"Có {len(lost)} nét trong block không tách được ({', '.join(sorted(set(lost)))}).")
     return out
 
 

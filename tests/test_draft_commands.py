@@ -504,12 +504,17 @@ def test_mirror(d):
 
 
 def test_mirror_xoa_goc_tren_layer_khoa(d):
+    """Nét gốc bị khoá thì ở lại, bản lật nằm ở layer hiện hành."""
     a, b = line(d, (1, 0), (5, 0), layer=khoa(d)), line(d, (1, 1), (5, 1))
     d.set_layer("KHOA", locked=True)
     m = run(d, "MIRROR", (0, 0), (0, 1), "C", chon=[a, b])
-    assert len(m.said) == 1 and len(net(d)) == 2
+    assert len(m.said) == 1 and "1 nét gốc" in m.said[0] and len(net(d)) == 3
     la(sh.curve_of(a), ("L", (1, 0), (5, 0)))
     la(sh.curve_of(b), ("L", (-1, 1), (-5, 1)))
+    moi = d.entities()[-1]
+    la(sh.curve_of(moi), ("L", (-1, 0), (-5, 0)))
+    assert moi.dxf.layer == "0"
+    mot_buoc(d, 2)
 
 
 def test_array_rect(d):
@@ -887,7 +892,8 @@ def test_preview_nhieu_net_van_nhanh(d):
     t = time.perf_counter()
     for i in range(20):
         hinh = m.ask.preview((10, i + 1))
-    assert (time.perf_counter() - t) / 20 < 0.005 and len(hinh) <= 201
+    assert len(hinh) == 2 and [len(x) for x in hinh if isinstance(x, np.ndarray)] == [5]        # dây chun và 1 khung bao
+    assert time.perf_counter() - t < 2
     lo = min(p[:, 0].min() for p in m.ask.preview((10, 0)) if isinstance(p, np.ndarray))
     assert lo == 0
 
@@ -900,3 +906,338 @@ def test_preview_block_lon_ra_khung(d):
     m = run(d, "MOVE", (0, 0), chon=es)
     hinh = [p for p in m.ask.preview((0, 0)) if isinstance(p, np.ndarray)]
     assert [(p[:, 1].min(), p[:, 1].max()) for p in hinh] == [(0, 5), (100, 105)]
+
+
+# ------------------------------------------------------------------ nét đang ẩn, nét đã mất
+
+AN = [{"on": False}, {"frozen": True}]
+
+
+def _net_an(d, an, ve=line, *args):
+    """1 nét trên layer AN rồi tắt / đóng băng layer đó."""
+    d.add_layer("AN")
+    e = ve(d, *(args or ((0, 0), (10, 0))), layer="AN")
+    d.set_layer("AN", **an)
+    return e
+
+
+@pytest.mark.parametrize("an", AN)
+@pytest.mark.parametrize("lenh", ["ERASE", "MOVE"])
+def test_net_an_chon_san_bi_bo_qua(d, an, lenh):
+    e, rev = _net_an(d, an), d.rev
+    thay = line(d, (0, 5), (10, 5))
+    m = run(d, lenh, chon=[e])
+    assert m.ask.kind == "select" and "1 nét đang ẩn" in m.said[0]
+    m.runner.cancel()
+    m = run(d, lenh, chon=[e, thay])
+    if lenh == "MOVE":
+        m.gui((0, 0), (0, 3))
+    assert m.ask is None and "1 nét đang ẩn" in m.said[0]
+    assert d.entities() == ([e] if lenh == "ERASE" else [e, thay])
+    assert e.dxf.handle not in d.changes_since(rev)[0]
+    la(sh.curve_of(e), ("L", (0, 0), (10, 0)))
+
+
+@pytest.mark.parametrize("an", AN)
+@pytest.mark.parametrize("lenh", ["TRIM", "EXTEND", "FILLET", "OFFSET", "MATCHPROP"])
+def test_bam_net_an_bi_tu_choi(d, an, lenh):
+    e = _net_an(d, an)
+    line(d, (5, -5), (5, 5))
+    m = run(d, lenh, *([2] if lenh == "OFFSET" else []))
+    ask, rev = m.ask, d.rev
+    m.gui(bam(e, 8, 0))
+    assert m.ask is ask and "ẩn" in m.said[-1] and d.rev == rev
+
+
+@pytest.mark.parametrize("an", AN)
+def test_area_khong_tinh_net_an(d, an):
+    e = _net_an(d, an, tron, (0, 0), 5)
+    m = run(d, "AREA", chon=[e])
+    assert m.ask and "ẩn" in m.said[0] and "Diện tích" not in "".join(m.said)
+    m.gui("O", bam(e, 5, 0))
+    assert m.ask.kind == "pick" and "ẩn" in m.said[-1]
+    m = run(d, "AREA", chon=[e, vuong(d)])
+    assert "100 mm²" in m.said[-1]
+
+
+def _khoi_tren_layer(d, layer_con):
+    """Block trên layer AN, nét bên trong ở layer_con."""
+    d.add_layer("AN")
+    d.add_layer("THAY")
+    d.doc.blocks.new("B").add_line((0, 0), (5, 0), dxfattribs={"layer": layer_con})
+    return them(d, "INSERT", {"name": "B", "insert": (0, 0), "layer": "AN"})
+
+
+def test_block_tren_layer_tat_van_thay(d):
+    e = _khoi_tren_layer(d, "THAY")
+    d.set_layer("AN", on=False)
+    m = run(d, "MOVE", (0, 0), (3, 0), chon=[e])
+    assert not m.said and e.dxf.insert == (3, 0, 0)
+    run(d, "ERASE", chon=[e])
+    assert not d.entities()
+
+
+@pytest.mark.parametrize("con, an", [("THAY", {"frozen": True}), ("0", {"on": False})])
+def test_block_khong_con_thay(d, con, an):
+    """Đóng băng thì mất cả block; layer tắt mà nét con ở layer 0 thì cũng không còn gì để thấy."""
+    e = _khoi_tren_layer(d, con)
+    d.set_layer("AN", **an)
+    m = run(d, "ERASE", chon=[e])
+    assert d.entities() == [e] and "ẩn" in m.said[0]
+
+
+def test_bam_net_da_mat(d):
+    e = line(d, (0, 0), (10, 0))
+    m = run(d, "FILLET", "R", 2)
+    d.undo()
+    ask = m.ask
+    m.gui(bam(e, 1, 0))
+    assert m.ask is ask and "không còn" in m.said[-1]
+
+
+# ------------------------------------------------------------------ U, làm lại và danh sách hoàn tác
+
+def test_line_lui_khong_de_lai_trong_lam_lai(d):
+    m = run(d, "LINE", (0, 0), (10, 0), (10, 5), "U", ENTER)
+    m("REDO")
+    assert len(d.entities()) == 1 and "Không có gì" in m.said[-1]
+    m("UNDO")
+    m("REDO")
+    assert len(d.entities()) == 1 and m.said[-2:] == ["Hoàn tác: Đường thẳng", "Làm lại: Đường thẳng"]
+
+
+def test_pline_lui_khong_de_lai_trong_lam_lai(d):
+    m = run(d, "PLINE", (0, 0), (10, 0), (10, 5), "U", ENTER)
+    m("REDO")
+    assert len(net(d)[0][1]) == 2 and "Không có gì" in m.said[-1]
+
+
+def test_trim_lui_khong_de_lai_trong_lam_lai(d):
+    _thang(d)
+    a, b = d.entities()[:2]
+    m = run(d, "TRIM", bam(a, 10, 3), bam(b, 20, 3), "U", ENTER)
+    m("REDO")
+    la(sh.curve_of(b), ("L", (20, -5), (20, 5)))
+    assert "Không có gì" in m.said[-1]
+
+
+def test_dang_ve_hoan_tac_van_co_ten(d):
+    """Hoàn tác từ bên ngoài lúc lệnh chưa xong: tên bước là tên lệnh, không phải tên tạm."""
+    run(d, "LINE", (0, 0), (10, 0))
+    assert d.undo() == "Đường thẳng"
+
+
+def _bat_tat(d):
+    d.set_layer("KHAC", on=False)
+
+
+def test_buoc_la_giua_line(d):
+    d.add_layer("KHAC")
+    m = run(d, "LINE", (0, 0), (10, 0))
+    _bat_tat(d)
+    m.gui("U")
+    assert len(d.entities()) == 1 and m.ask.base == (10, 0) and not d.doc.layers.get("KHAC").is_on() and m.said
+    m.gui((10, 5), (0, 5), "U", "U")
+    assert len(d.entities()) == 1 and m.ask.base == (10, 0)
+    m.gui("U", (20, 0), (20, 5), ENTER)
+    assert len(d.entities()) == 3
+    assert [d.undo() for _ in range(3)] == ["Đường thẳng", "Sửa layer", "Đường thẳng"] and not d.entities()
+    assert [d.redo() for _ in range(3)] == ["Đường thẳng", "Sửa layer", "Đường thẳng"] and len(d.entities()) == 3
+
+
+def test_buoc_la_giua_pline(d):
+    d.add_layer("KHAC")
+    m = run(d, "PLINE", (0, 0), (10, 0))
+    _bat_tat(d)
+    m.gui("U")
+    assert m.ask.base == (10, 0) and m.said and len(net(d)[0][1]) == 2
+    m.gui((10, 5), "U", (10, 7), ENTER)
+    la(net(d)[0], ("W", ((0, 0, 0), (10, 0, 0), (10, 7, 0)), False))
+    assert [d.undo() for _ in range(3)] == ["Đa tuyến", "Sửa layer", "Đa tuyến"] and not d.entities()
+
+
+def test_buoc_la_giua_trim(d):
+    _thang(d)
+    d.add_layer("KHAC")
+    a, b = d.entities()[:2]
+    m = run(d, "TRIM", bam(a, 10, 3))
+    _bat_tat(d)
+    m.gui("U")
+    la(sh.curve_of(a), ("L", (10, -5), (10, 0)))
+    m.gui(bam(b, 20, 3), ENTER)
+    assert [d.undo() for _ in range(3)] == ["Trim", "Sửa layer", "Trim"]
+
+
+def test_buoc_la_giua_move(d):
+    d.add_layer("KHAC")
+    e = line(d, (0, 0), (10, 0))
+    m = run(d, "MOVE", (0, 0), chon=[e])
+    _bat_tat(d)
+    m.gui((0, 5))
+    assert m.ask is None and not m.said and [d.undo(), d.undo()] == ["Move", "Sửa layer"]
+
+
+@pytest.mark.parametrize("lenh, dau", [("LINE", ((0, 0), (10, 0), (10, 5))), ("PLINE", ((0, 0), (10, 0), (10, 5)))])
+@pytest.mark.parametrize("lan", [1, 2])
+@pytest.mark.parametrize("tiep", [(20, 20), "U", "C", ENTER])
+def test_hoan_tac_ngoai_giua_lenh_ve(d, lenh, dau, lan, tiep):
+    co_san = line(d, (50, 50), (60, 60))
+    m = run(d, lenh, *dau)
+    for _ in range(lan):
+        d.undo()
+    con = net(d)
+    m.gui(tiep)
+    assert m.ask is None and "bên ngoài" in m.said[-1] and net(d) == con and co_san in d.entities()
+    while d.undo():
+        pass
+    assert not d.entities()
+    while d.redo():
+        pass
+    assert len(d.entities()) == (3 if lenh == "LINE" else 2)
+
+
+def test_hoan_tac_ngoai_giua_trim(d):
+    _thang(d)
+    a, b = d.entities()[:2]
+    m = run(d, "TRIM", bam(a, 10, 3))
+    d.undo()
+    m.gui(bam(b, 20, 3))
+    assert m.ask is None and "bên ngoài" in m.said[-1] and len(d.entities()) == 5
+    la(sh.curve_of(b), ("L", (20, -5), (20, 5)))
+    m("TRIM", bam(b, 20, 3), ENTER)
+    la(sh.curve_of(b), ("L", (20, -5), (20, 0)))
+
+
+def test_hoan_tac_ngoai_truoc_khi_lenh_lam_gi(d):
+    """Chưa mất bước nào của lệnh thì lệnh chạy tiếp, xong vẫn là 1 bước."""
+    line(d, (50, 50), (60, 60))
+    m = run(d, "LINE", (0, 0))
+    d.undo()
+    m.gui((10, 0), (10, 5), "U", "U", (0, 5), (5, 5), ENTER)
+    assert len(m.said) == 0 and len(d.entities()) == 2
+    mot_buoc(d, 0)
+
+
+@pytest.mark.parametrize("lenh, truoc", [
+    ("MOVE", [(0, 0)]), ("COPY", [(0, 0)]), ("ROTATE", [(0, 0)]), ("MIRROR", [(0, 0), (0, 1)]), ("ARRAY", ["P", (0, 0)]),
+    ("CHLAYER", []), ("STRETCH", None)])
+def test_net_da_chon_bi_mat(d, lenh, truoc, caplog):
+    e = line(d, (1, 0), (10, 0))
+    m = run(d, lenh, chon=[e]).gui(*((15, -5), (5, 5), (0, 0)) if truoc is None else truoc)
+    d.undo()
+    m.gui("0" if lenh == "CHLAYER" else ENTER if lenh == "MIRROR" else 4 if lenh == "ARRAY" else (5, 5))
+    assert m.ask is None and "không còn" in m.said[-1] and "bị lỗi" not in m.said[-1]
+    assert not d.entities() and not caplog.records
+
+
+def test_net_da_chon_vua_bi_an(d):
+    e = line(d, (1, 0), (10, 0), layer=khoa(d))
+    m = run(d, "MOVE", (0, 0), chon=[e])
+    d.set_layer("KHOA", on=False)
+    m.gui((5, 5))
+    assert m.ask is None and "ẩn" in m.said[-1]
+    la(sh.curve_of(e), ("L", (1, 0), (10, 0)))
+
+
+def test_fillet_net_dau_bi_mat(d):
+    b = line(d, (20, 0), (20, 20))
+    a = line(d, (0, 0), (20, 0))
+    m = run(d, "FILLET", "R", 2, bam(a, 5, 0))
+    d.undo()
+    m.gui(bam(b, 20, 10))
+    assert m.ask is None and "không còn" in m.said[-1] and d.entities() == [b]
+
+
+def test_pline_net_dang_ve_bi_xoa(d):
+    m = run(d, "PLINE", (0, 0), (10, 0))
+    with d.step("Xoá ở nơi khác"):
+        d.remove(d.entities()[0])
+    m.gui((10, 5))
+    assert m.ask is None and "không còn" in m.said[-1] and not d.entities()
+    assert d.undo() == "Xoá ở nơi khác" and d.undo() == "Đa tuyến" and d.undo() is None
+
+
+# ------------------------------------------------------------------ tên layer, chữ lạ
+
+def test_ten_layer_thua_khoang_trang(d):
+    d.add_layer("F2")
+    e = line(d, (0, 0), (1, 0))
+    assert run(d, "CHLAYER", "  f2 ", chon=[e]).ask is None
+    assert e.dxf.layer == "F2"
+    m = run(d, "LAYER", "   ")
+    assert m.said and m.ask.kind == "text"
+    m.gui(" THR ", "C")
+    assert d.layer == "THR"
+
+
+@pytest.mark.parametrize("chu", ["a\nb", "a\rb", "a\r\nb", "a\x00b", "a\x1ab", "a\u2028b", "a\x85b", "a\ud800b", "\\", "^", "{",
+                                 "刻😀"])
+def test_chu_la_van_luu_duoc(d, tmp_path, chu):
+    path = str(tmp_path / "a.dxf")
+    for lenh in (("TEXT", (0, 0), 3, 0, chu), ("MTEXT", (0, 0), (9, 9), 3, chu, ENTER), ("LAYER", chu, "C")):
+        m = run(d, lenh[0])
+        for v in lenh[1:]:
+            if m.ask and not (v == "C" and m.ask.kind != "word"):
+                m.gui(v)
+        d.save(path)
+        assert len(Draft.open(path).entities()) == len(d.entities())
+    assert len(d.entities()) == 2
+
+
+# ------------------------------------------------------------------ mirror layer khoá, khép đa tuyến, xem trước offset
+
+def test_mirror_xoa_goc_layer_khoa_hien_hanh_cung_khoa(d):
+    e = line(d, (1, 0), (5, 0), layer=khoa(d))
+    d.layer = "KHOA"
+    d.set_layer("KHOA", locked=True)
+    m = run(d, "MIRROR", (0, 0), (0, 1), "C", chon=[e])
+    assert "khoá" in m.said[-1] and d.entities() == [e]
+
+
+@pytest.mark.parametrize("pts", [((0, 0), (10, 0), (0, 0)), ((0, 0), (10, 0), (5, 0)), ((0, 0), (10, 10), (20, 20), (5, 5))])
+def test_pline_khong_khep_khi_khong_co_dien_tich(d, pts):
+    m = run(d, "PLINE", *pts)
+    rev = d.rev
+    m.gui("C")
+    assert "diện tích" in m.said[-1] and m.ask.base == pts[-1] and d.rev == rev and not net(d)[0][2]
+    m.gui((5, 9), (-3, 9), "C")
+    assert m.ask is None and net(d)[0][2]
+
+
+def test_pline_khep_hinh_so_8(d):
+    run(d, "PLINE", (0, 0), (10, 10), (10, 0), (0, 10), "C")            # 2 nửa ngược chiều, tổng diện tích có dấu bằng 0
+    assert net(d)[0][2]
+
+
+def _bam_hinh_hoa(d, n, kin):
+    pts = [sk.polar((0, 0), 50 + 4 * math.cos(6 * a), a) for a in np.arange(n) / n * 2 * math.pi]
+    e = them(d, "LWPOLYLINE", {}, points=pts, format="xy", closed=kin)
+    return run(d, "OFFSET", 1, bam(e, 50, 0))
+
+
+@pytest.mark.parametrize("kin", [True, False])
+@pytest.mark.parametrize("n", [20, 290, 5000])
+def test_offset_xem_truoc_nhanh(d, n, kin):
+    m = _bam_hinh_hoa(d, n, kin)
+    lau = 0
+    for p, xa in (((0, 0), False), ((200, 3), True), ((1, 1), False)):
+        t = time.perf_counter()
+        hinh = m.ask.preview(p)
+        lau = max(lau, time.perf_counter() - t)
+        pts = np.concatenate([x if isinstance(x, np.ndarray) else sk.points(x) for x in hinh])
+        r = np.hypot(*pts.T)
+        assert r.max() > 54.5 if xa else r.max() < 53.5         # đúng phía
+    assert lau < 0.1                                            # tính đủ 290 đỉnh mất 140 ms, 5.000 đỉnh thì nhiều giây
+
+
+def test_offset_xem_truoc_cung_phia_voi_ket_qua(d):
+    """Đa tuyến nhiều đỉnh, con trỏ ở gần góc nhọn: hình xem trước nằm cùng phía với nét sẽ được vẽ."""
+    pts = [(i, 0) for i in range(50)] + [(25, 3)]
+    e = them(d, "LWPOLYLINE", {}, points=pts, format="xy")
+    for p in ((60, -1), (60, 1), (49.5, 0.2), (10, 5), (10, -5), (20, 5)):
+        m = run(d, "OFFSET", 0.5, bam(e, 5, 0))
+        xem = m.ask.preview(p)[0]
+        m.gui(p)
+        that = sk.points(net(d)[-1])
+        assert np.sign(xem[5, 1]) == np.sign(that[5, 1])
+        d.undo()

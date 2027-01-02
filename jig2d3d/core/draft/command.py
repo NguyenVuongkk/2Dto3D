@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import numpy as np
@@ -117,43 +117,57 @@ class Ctx:
     zoom_all: Callable[[], None] | None = None                  # None: không có khung nhìn
     zoom_window: Callable[[tuple, tuple], None] | None = None
 
+    title: str = field(default="Sửa", init=False)                # tên các bước hoàn tác, Runner đặt theo lệnh
+    own: list = field(default_factory=list, init=False)          # (mốc trước, mốc sau) từng bước lệnh đang chạy đã làm
+    held: list = field(default_factory=list, init=False)         # nét đã chọn hoặc bấm, lệnh còn dùng ở các lần hỏi sau
+
     def do(self, work: Callable, *args, **kw):
         """work(draft, …) trong 1 bước hoàn tác."""
+        before = self.draft.mark()
         try:
-            with self.draft.step("Lệnh"):
-                return work(self.draft, *args, **kw)
+            with self.draft.step(self.title):
+                got = work(self.draft, *args, **kw)
         finally:
             self.space.sync()
+        after = self.draft.mark()
+        if after != before:
+            self.own.append((before, after))
+        return got
 
-    def attempt(self, done: list, work: Callable, *args, **kw) -> bool:
-        """Như `do`, ghi mốc vào `done` để `take_back` lùi được. Không làm được thì báo và trả False."""
-        mark = self.draft.mark()
+    def attempt(self, work: Callable, *args, **kw) -> bool:
+        """Như `do`, nhưng không làm được thì báo và trả False."""
         try:
             self.do(work, *args, **kw)
         except ERRORS as err:
             self.say(str(err))
             return False
-        done.append(mark)
         return True
 
-    def take_back(self, done: list) -> bool:
-        """Lựa chọn U trong lệnh: lùi lần làm cuối cùng, không lùi quá lúc bắt đầu lệnh."""
-        if not done:
+    def take_back(self) -> bool:
+        """Lựa chọn U trong lệnh: bỏ hẳn bước cuối cùng của lệnh. Bước cuối của bản vẽ không phải của lệnh thì không lùi."""
+        if not self.own:
             self.say("Không còn gì để lùi trong lệnh này.")
             return False
-        if self.draft.mark() != done.pop():
-            self.draft.undo()
-            self.space.sync()
+        if self.draft.mark() != self.own[-1][1]:
+            self.say("Bản vẽ vừa có thay đổi khác (vd bật tắt layer), không lùi qua đó được.")
+            return False
+        self.own.pop()
+        self.draft.drop()
+        self.space.sync()
         return True
 
 
 class Runner:
+    """Chạy 1 lệnh: `start`, rồi `send` giá trị cho từng lời hỏi.
+
+    Giao diện muốn hoàn tác lúc lệnh đang chạy thì gọi `cancel` rồi `start("UNDO")`. Gọi thẳng `draft.undo()` mà làm mất bước
+    của lệnh đang chạy, hoặc nét lệnh đang giữ bị mất hay bị ẩn, thì lần `send` sau lệnh tự dừng và báo."""
+
     def __init__(self, ctx: Ctx):
         self.ctx = ctx
         self.ask: Ask | None = None         # đang chờ gì; None = rảnh
         self._cmd: Command | None = None    # lệnh đang chạy, hoặc vừa chạy xong
         self._gen = None
-        self._mark = None
 
     def start(self, name: str) -> None:
         self.cancel()
@@ -161,19 +175,36 @@ class Runner:
         if cmd is None:
             self.ctx.say(f"Không có lệnh '{name}'.")
             return
-        self.ctx.space.sync()
-        self._cmd, self._mark, self._gen = cmd, self.ctx.draft.mark(), cmd.run(self.ctx)
+        ctx = self.ctx
+        ctx.space.sync()
+        ctx.title, ctx.own, ctx.held = cmd.text, [], []
+        self._cmd, self._gen = cmd, cmd.run(ctx)
         self._go(None)
 
     def send(self, value) -> None:
         if self.ask is None:
             return
+        self.ctx.space.sync()
+        broken = self._broken()
+        if broken:
+            self.ctx.say(broken)
+            self.cancel()
+            return
         try:
-            value = _read(self.ask, value)
+            value = _read(self.ctx, self.ask, value)
         except DraftError as err:
             self.ctx.say(str(err))
             return
         self._go(value)
+
+    def _broken(self) -> str | None:
+        """Lý do lệnh không chạy tiếp được vì bản vẽ bị đổi từ bên ngoài."""
+        ctx = self.ctx
+        if ctx.own and not ctx.draft.reached(ctx.own[-1][1]):
+            return "Phần lệnh này vừa làm đã bị hoàn tác từ bên ngoài, lệnh dừng ở đây."
+        if not all(e in ctx.draft and ctx.space.is_shown(e) for e in ctx.held):
+            return "Nét đã chọn không còn trong bản vẽ hoặc vừa bị ẩn, lệnh dừng ở đây."
+        return None
 
     def cancel(self) -> None:
         if self._gen:
@@ -199,11 +230,12 @@ class Runner:
 
     def _end(self):
         self.ask = self._gen = None
-        if self._cmd.merge:
-            self.ctx.draft.merge(self._mark, self._cmd.text)
+        own = self.ctx.own
+        if self._cmd.merge and own:
+            self.ctx.draft.merge(own[0][0], self._cmd.text, [after for _, after in own])
 
 
-def _read(ask: Ask, value):
+def _read(ctx: Ctx, ask: Ask, value):
     """Giá trị gửi vào -> đúng dạng mà lời hỏi cần; không hợp thì DraftError."""
     if value is ENTER or isinstance(value, str) and not value:
         return ENTER if ask.default is None else ask.default
@@ -220,6 +252,10 @@ def _read(ask: Ask, value):
             raise DraftError("Hãy bấm vào 1 nét.")
         if value.entity is None:
             raise DraftError("Không trúng nét nào.")
+        if value.entity not in ctx.draft:
+            raise DraftError("Nét này không còn trong bản vẽ.")
+        if not ctx.space.is_shown(value.entity):
+            raise DraftError("Nét này đang ẩn.")
         return value
     if ask.kind == "select":
         if isinstance(value, Picked) or not isinstance(value, (list, tuple, set)):
@@ -264,14 +300,15 @@ def need(ctx: Ctx, ask: Ask, use: Callable | None = None):
 def select(ctx: Ctx, text: str, use: Callable | None = None, *, fits: Callable | None = None, locked: bool = False):
     """Nét chọn sẵn, không có thì hỏi -> use(các nét) (không có use: chính các nét đó). fits(nét): loại nét lệnh dùng được.
     locked: lấy cả nét ở layer khoá. Nét bị bỏ qua thì báo số lượng."""
-    es = _usable(ctx, ctx.selection, fits, locked)
+    es = usable(ctx, ctx.selection, fits, locked)
     ctx.selection.clear()
     while True:
         if not es:
             got = yield from need(ctx, Ask("select", text))
-            es = _usable(ctx, got, fits, locked)
+            es = usable(ctx, got, fits, locked)
             continue
         if use is None:
+            ctx.held = es
             return es
         try:
             return use(es)
@@ -280,20 +317,20 @@ def select(ctx: Ctx, text: str, use: Callable | None = None, *, fits: Callable |
             es = []
 
 
-def _usable(ctx: Ctx, es: Iterable, fits, locked: bool) -> list[DXFEntity]:
-    es = [e for e in dict.fromkeys(es) if e.is_alive and e.dxf.owner is not None]      # owner None: đã ra khỏi bản vẽ
-    kind = [e for e in es if fits is None or fits(e)]
-    if len(kind) < len(es):
-        ctx.say(f"Bỏ qua {len(es) - len(kind)} nét không dùng được cho lệnh này.")
-    return kind if locked else unlocked(ctx, kind)
+def usable(ctx: Ctx, es: Iterable, fits: Callable | None = None, locked: bool = False) -> list[DXFEntity]:
+    """Bỏ nét không còn trong bản vẽ, nét đang ẩn, nét sai loại, nét ở layer khoá (trừ khi `locked`) và báo số lượng."""
+    es = _keep(ctx, list(dict.fromkeys(es)), lambda e: e in ctx.draft, "không còn trong bản vẽ")
+    es = _keep(ctx, es, ctx.space.is_shown, "đang ẩn")
+    if fits:
+        es = _keep(ctx, es, fits, "không dùng được cho lệnh này")
+    return es if locked else _keep(ctx, es, ctx.draft.editable, "ở layer đang khoá")
 
 
-def unlocked(ctx: Ctx, es: list) -> list[DXFEntity]:
-    """Bỏ nét ở layer khoá và báo số lượng."""
-    free = [e for e in es if ctx.draft.editable(e)]
-    if len(free) < len(es):
-        ctx.say(f"Bỏ qua {len(es) - len(free)} nét ở layer đang khoá.")
-    return free
+def _keep(ctx: Ctx, es: list, good: Callable, why: str) -> list:
+    out = [e for e in es if good(e)]
+    if len(out) < len(es):
+        ctx.say(f"Bỏ qua {len(es) - len(out)} nét {why}.")
+    return out
 
 
 def measured(ctx: Ctx, ask: Ask, measure: Callable, check: Callable = lambda v: None):
@@ -316,13 +353,18 @@ def heading(a, b) -> float:
 
 def layer_name(ctx: Ctx, text: str, default: str | None = None):
     """Tên 1 layer, đúng như trong bảng layer; chưa có thì hỏi để tạo."""
+    def clean(name: str) -> str:
+        if not name.strip():
+            raise DraftError("Hãy gõ tên layer.")
+        return name.strip()
+
     while True:
-        name = yield from need(ctx, Ask("text", text, default=default))
-        layers = ctx.draft.doc.layers
-        if layers.has_entry(name):
-            return layers.get(name).dxf.name
+        name = yield from need(ctx, Ask("text", text, default=default), clean)
+        found = ctx.draft.find_layer(name)
+        if found:
+            return found
         ctx.say(f"Không có layer '{name}'.")
-        if (yield Ask("word", "Tạo layer mới?", YES_NO, default="K")) == "C" and ctx.attempt([], Draft.add_layer, name):
+        if (yield Ask("word", "Tạo layer mới?", YES_NO, default="K")) == "C" and ctx.attempt(Draft.add_layer, name):
             return name
 
 

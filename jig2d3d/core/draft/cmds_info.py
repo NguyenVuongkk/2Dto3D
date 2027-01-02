@@ -6,7 +6,7 @@ import math
 from .. import sketch_geo as sk
 from ..sketch_geo import SketchError, cross, dist, dot, sub
 from . import shapes as sh
-from .command import ENTER, Ask, Ctx, Picked, command, frame, heading, layer_name, need, rubber
+from .command import ENTER, Ask, Ctx, Picked, command, frame, heading, layer_name, need, rubber, usable
 from .corners import _leg
 
 FINE = 1e-6                     # mm – ellipse, spline kín đổi thành đường gấp khúc lệch tối đa chừng này để tính diện tích
@@ -94,15 +94,15 @@ def area(ctx: Ctx):
     def report(sizes: list):
         ctx.say(f"Diện tích: {_num(sum(a for a, _ in sizes))} mm², chu vi: {_num(sum(p for _, p in sizes))} mm")
 
-    sizes = []
-    for e in ctx.selection:
+    sizes, es = [], usable(ctx, ctx.selection, locked=True)
+    for e in es:
         try:
             sizes.append(_area(e))
         except SketchError:
             pass
     if sizes:
-        if len(sizes) < len(ctx.selection):
-            ctx.say(f"Bỏ qua {len(ctx.selection) - len(sizes)} nét không kín.")
+        if len(sizes) < len(es):
+            ctx.say(f"Bỏ qua {len(es) - len(sizes)} nét không kín.")
         report(sizes)
         return
     got = yield from need(ctx, Ask("point", "Điểm đầu tiên của vùng, hoặc O để bấm nét kín", ("O",)))

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import math
 
+from shapely.geometry import LineString
+from shapely.ops import polygonize, unary_union
+
 from .. import sketch_edit as se
 from .. import sketch_geo as sk
 from ..sketch_geo import TAU, SketchError, add, cross, dist, dot, mul, perp, sub
@@ -33,19 +36,19 @@ def _new_line(d: Draft, a, b):
 
 @command("LINE", "L", text="Đường thẳng", group="Vẽ")
 def line(ctx: Ctx):
-    pts, done = [(yield from need(ctx, Ask("point", "Điểm đầu")))], []
+    pts = [(yield from need(ctx, Ask("point", "Điểm đầu")))]
     while True:
         words = ("C", "U") if len(pts) > 2 else ("U",)
         got = yield Ask("point", "Điểm tiếp theo", words, base=pts[-1], preview=rubber(pts[-1]))
         if got is ENTER:
             return
         if got == "U":
-            if ctx.take_back(done):
+            if ctx.take_back():
                 pts.pop()
         elif got == "C":
-            if dist(pts[-1], pts[0]) < SAME or ctx.attempt(done, _new_line, pts[-1], pts[0]):
+            if dist(pts[-1], pts[0]) < SAME or ctx.attempt(_new_line, pts[-1], pts[0]):
                 return
-        elif ctx.attempt(done, _new_line, pts[-1], got):
+        elif ctx.attempt(_new_line, pts[-1], got):
             pts.append(got)
 
 
@@ -86,15 +89,15 @@ class _Path:
 
     def close(self, d: Draft) -> None:
         start = self.v[0][:2]
-        if dist(self.end, start) < SAME:
-            self._write(d, self.v[:-1], True)
-        else:
-            self._write(d, [*self.v[:-1], (*self.end, self.bulge(start))], True)
+        v = self.v[:-1] if dist(self.end, start) < SAME else [*self.v[:-1], (*self.end, self.bulge(start))]
+        if not _encloses(("W", tuple(v), True)):
+            raise SketchError("Đa tuyến này khép lại thì không có diện tích.")
+        self._write(d, v, True)
 
     def _write(self, d: Draft, v: list, closed: bool) -> None:
         cur = ("W", tuple(v), closed)
         if self.entity:
-            d._keep(d._step_ops(), self.entity)             # như `change`, nhưng layer hiện hành đang khoá vẫn vẽ tiếp được
+            d.change(self.entity, locked=True)              # layer hiện hành đang khoá vẫn vẽ tiếp được
             sh.write_curve(self.entity, cur)
         else:
             self.entity = sh.new_from(d, cur)
@@ -106,25 +109,36 @@ class _Path:
             self.entity = None
 
 
+def _encloses(cur) -> bool:
+    """Nét kín có bao được vùng nào không, kể cả khi tự cắt (hình số 8)."""
+    pts = sk.points(cur)
+    pts[-1] = pts[0]                        # cung về điểm đầu còn lệch phần lẻ rất nhỏ
+    ring = LineString(pts)
+    return sum(p.area for p in polygonize(unary_union(ring))) > SAME * ring.length
+
+
 @command("PLINE", "PL", text="Đa tuyến", group="Vẽ")
 def pline(ctx: Ctx):
-    path, done = _Path((yield from need(ctx, Ask("point", "Điểm đầu")))), []
+    path = _Path((yield from need(ctx, Ask("point", "Điểm đầu"))))
     while True:
         words = ("L" if path.arc else "A", *(("C",) if path.closable() else ()), "U")
         text = "Điểm cuối của cung" if path.arc else "Điểm tiếp theo"
         got = yield Ask("point", text, words, base=path.end, preview=path.preview)
         if got is ENTER:
             return
+        if path.entity and path.entity not in ctx.draft:
+            ctx.say("Đa tuyến đang vẽ không còn trong bản vẽ, lệnh dừng ở đây.")
+            return
         if got in ("A", "L"):
             path.arc = got == "A"
         elif got == "U":
-            if ctx.take_back(done):
+            if ctx.take_back():
                 path.take_back()
         elif got == "C":
-            if ctx.attempt(done, path.close):
+            if ctx.attempt(path.close):
                 return
         else:
-            ctx.attempt(done, path.extend, got)
+            ctx.attempt(path.extend, got)
 
 
 # ---------------------------------------------------------------- đường tròn, cung, ellipse

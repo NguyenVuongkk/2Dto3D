@@ -84,6 +84,10 @@ class Space:
         if rows:
             self._measure(rows)
 
+    def is_shown(self, e: DXFEntity) -> bool:
+        """Người dùng có đang thấy nét này không (gọi sau `sync`). Block trên layer tắt: thấy khi còn nét bên trong hiện."""
+        return self._is_shown(e) and (self.draft.visible(e) or bool(self.parts(e.dxf.handle)))
+
     def _is_shown(self, e: DXFEntity) -> bool:
         """Như AutoCAD: block trên layer tắt vẫn hiện nét ở layer khác (`parts` đã bỏ nét theo layer tắt), đóng băng mới mất."""
         if e.dxf.hasattr("invisible") and e.dxf.invisible:
