@@ -171,8 +171,6 @@ ZH_THIET_KE = {
     "Đang lấy hình từ AutoCAD...": "正在从 AutoCAD 获取图形…",
     "Đang đọc bản vẽ...": "正在读取图纸…",
     "Không có nét vẽ nào để đưa vào.": "没有可导入的线条。",
-    "Không hỏi được UCS từ AutoCAD (AutoCAD đã đóng bản vẽ, hoặc chạy bằng quyền khác), nên nét được đặt theo gốc World (WCS). "
-    "Hãy kiểm tra lại vị trí.": "无法从 AutoCAD 读取 UCS（图纸已关闭或权限不同），因此按世界坐标系（WCS）放置。请检查位置。",
     "Mặt cong không đặt sketch được, hãy chọn mặt phẳng.": "曲面上不能放置草图，请选择平面。",
     "Chọn 1 mặt phẳng trước.": "请先选择一个平面。",
     "Sketch chưa có nét nào.": "草图中还没有线条。",
@@ -197,7 +195,7 @@ ZH_THIET_KE = {
     "Cạnh dài {n} mm": "边长 {n} mm",
     "Khối {x} × {y} × {z} mm, thể tích {v} cm³": "实体 {x} × {y} × {z} mm，体积 {v} cm³",
     "Không lấy: {list}.": "未导入：{list}。",
-    "Đã dán {n} nét theo gốc World.": "已按世界原点粘贴 {n} 条线。",
+    "Đã dán {n} nét, gốc UCS của AutoCAD trùng gốc sketch.": "已粘贴 {n} 条线，AutoCAD 的 UCS 原点与草图原点重合。",
     "Đã đưa vào {n} nét, giữ vị trí theo UCS (gốc UCS ở X {x}, Y {y} của World, xoay {a}°).":
         "已导入 {n} 条线，位置按 UCS 保持（UCS 原点位于世界坐标 X {x}，Y {y}，旋转 {a}°）。",
 }

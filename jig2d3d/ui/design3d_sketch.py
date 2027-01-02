@@ -162,9 +162,9 @@ class SketchMixin(SnapMixin, LiveMixin, DimMixin, OpsMixin):
         self._hist.append((before.curves, before.rules))
         self._future.clear()
 
-    def set_curves(self, curves, keep: bool = False, rules=None, live: bool = False):
+    def set_curves(self, curves, keep: bool = False, rules=None, live: bool = False, draw: bool = True):
         """Đổi nét của sketch đang vẽ. rules: ràng buộc đi kèm (None: dò lại theo nét). keep: không ghi thêm 1 bước hoàn tác.
-        live: đang kéo chuột, chỉ vẽ lại phần cần thiết."""
+        live: đang kéo chuột, chỉ vẽ lại phần cần thiết. draw=False: nơi gọi tự vẽ lại sau."""
         curves, old = tuple(curves), self.sketch
         if rules is None:
             rules = old.rules and sr.carry(tuple(c for c, _ in old.curves), tuple(c for c, _ in curves), old.rules)
@@ -178,7 +178,8 @@ class SketchMixin(SnapMixin, LiveMixin, DimMixin, OpsMixin):
         self.chosen = {i for i in self.chosen if i < len(curves)}
         self.refs = [r for r in self.refs if r[0] < len(curves)]
         self.hot = None
-        self._draw_sketch(live)
+        if draw:
+            self._draw_sketch(live)
 
     def sketch_step(self, src: list, dst: list):
         """Hoàn tác / làm lại 1 bước khi đang vẽ: nét và ràng buộc đi cùng nhau."""
@@ -634,17 +635,15 @@ class SketchMixin(SnapMixin, LiveMixin, DimMixin, OpsMixin):
             return
         self.set_tool("select")
         n = len(self.sketch.curves)
-        self.set_curves((*self.sketch.curves, *got.curves), rules=(*self.sketch.rules, *st.concentric([c for c, _ in got.curves], n)))
+        self.set_curves((*self.sketch.curves, *got.curves), rules=(*self.sketch.rules, *st.concentric([c for c, _ in got.curves], n)),
+                        draw=False)
         self._drop_pick()
         self.chosen = set(range(n, len(self.sketch.curves)))
-        self._draw_sketch()
-        self.normal_to()
+        self.normal_to()                                    # vẽ lại sketch luôn: hình lớn vẽ 1 lần thôi
         lost = ", ".join(f"{k} {t}" for t, k in sorted(got.skipped.items()))
         note = " " + tr("Không lấy: {list}.", list=lost) if lost else ""
         if got.ucs is None:
-            self.warn(tr("Không hỏi được UCS từ AutoCAD (AutoCAD đã đóng bản vẽ, hoặc chạy bằng quyền khác), nên nét được đặt theo gốc "
-                         "World (WCS). Hãy kiểm tra lại vị trí."))
-            self.say(tr("Đã dán {n} nét theo gốc World.", n=len(got.curves)) + note, "warning")
+            self.say(tr("Đã dán {n} nét, gốc UCS của AutoCAD trùng gốc sketch.", n=len(got.curves)) + note)
             return
         o, a = got.ucs.org, math.degrees(math.atan2(got.ucs.x[1], got.ucs.x[0]))
         self.say(tr("Đã đưa vào {n} nét, giữ vị trí theo UCS (gốc UCS ở X {x}, Y {y} của World, xoay {a}°).", n=len(got.curves),

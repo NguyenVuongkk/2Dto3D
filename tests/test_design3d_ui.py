@@ -8,7 +8,6 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from PySide6 import QtCore, QtGui
 
 from jig2d3d import i18n
-from jig2d3d.core import cad_paste as cp
 from jig2d3d.core import part3d as p3
 from jig2d3d.core import sketch_geo as sk
 
@@ -187,12 +186,11 @@ def test_revolve_bam_chon_truc(win):
 def test_dan_tu_autocad(win, monkeypatch, tmp_path):
     import ezdxf
     doc = ezdxf.new()
-    doc.modelspace().add_lwpolyline([(110, 70), (130, 70), (130, 80), (110, 80)], close=True)
+    doc.modelspace().add_lwpolyline([(10, 20), (30, 20), (30, 30), (10, 30)], close=True)
     f = str(tmp_path / "c.dxf")
     doc.saveas(f)
-    monkeypatch.setattr(cp, "live_ucs", lambda: cp.Ucs((100, 50, 0)))
     mime = QtCore.QMimeData()
-    mime.setData('application/x-qt-windows-mime;value="AutoCAD.r24"', f.encode("utf-16-le") + b"\0\0")
+    mime.setData('application/x-qt-windows-mime;value="AutoCAD.r22"', f.encode("utf-16-le") + b"\0\0")
 
     class Clip:
         def mimeData(self):
@@ -203,6 +201,7 @@ def test_dan_tu_autocad(win, monkeypatch, tmp_path):
     win._pick(("plane", "TOP"), False)
     assert win.mode == "sketch" and len(win.sketch.curves) == 4
     assert np.allclose(sk.bbox([c for c, _ in win.sketch.curves]), ((10, 20), (30, 30)))
+    assert win.chosen == {0, 1, 2, 3} and not win.view.fault
     win.start_feature(p3.EXTRUDE)
     win.panel.depth.setValue(5)
     win.finish_feature()

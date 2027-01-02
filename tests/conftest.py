@@ -77,6 +77,13 @@ def _isolated_step_cache(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_hidden_autocad(monkeypatch):
+    """Mở cửa sổ Thiết kế 3D trong test không được khởi động AutoCAD chạy ngầm."""
+    from jig2d3d.core import cad_paste
+    monkeypatch.setattr(cad_paste, "warm", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_3d_render_on_ci(monkeypatch):
     """Máy build của GitHub không có card đồ hoạ: dựng ảnh 3D làm sập cả pytest (access violation).
     Ở đó thay bằng ảnh giả; phần còn lại (dàn trang PDF, hộp thoại) vẫn được kiểm."""

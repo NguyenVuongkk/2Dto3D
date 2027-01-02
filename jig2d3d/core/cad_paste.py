@@ -1,21 +1,19 @@
 """Đưa nét vẽ từ AutoCAD vào sketch của cửa sổ Thiết kế 3D, giữ đúng vị trí so với gốc UCS.
 
-Ctrl+C trong AutoCAD: AutoCAD ghi phần đã chọn ra 1 file DWG tạm (toạ độ WCS) rồi để đường dẫn file đó trong clipboard
-(định dạng 'AutoCAD.r24'… tuỳ đời). DWG được đổi sang DXF bằng `accoreconsole.exe` có sẵn trong bộ cài AutoCAD (chạy ngầm).
-File đó KHÔNG ghi UCS (đã kiểm: DXFOUT chọn đối tượng cũng để UCSORG = 0), nên UCS được hỏi thẳng AutoCAD đang mở qua COM
-(chỉ đọc biến hệ thống), rồi mọi nét được quy đổi: gốc UCS -> gốc sketch, trục X / Y của UCS -> trục ngang / dọc sketch."""
+Ctrl+C trong AutoCAD: AutoCAD ghi phần đã chọn ra 1 file DWG tạm rồi để đường dẫn file đó trong clipboard (định dạng
+'AutoCAD.r22'… tuỳ đời). Toạ độ trong file đó ĐÃ tính theo UCS đang dùng lúc chép (đã thử trên AutoCAD 2022, UCS dời và xoay): gốc UCS
+nằm đúng (0, 0), nên lấy nguyên số, đừng trừ gốc UCS thêm lần nữa. Đầu file ghi UCSORG = 0.
+DWG được đổi sang DXF bằng `accoreconsole.exe` có sẵn trong bộ cài AutoCAD, giữ chạy ngầm cho nhanh (`cad_console.py`)."""
 from __future__ import annotations
 
 import glob
 import logging
-import json
 import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import ezdxf
@@ -23,6 +21,7 @@ import numpy as np
 from ezdxf import recover
 from ezdxf.math import Matrix44
 
+from . import cad_console
 from . import sketch_geo as sk
 from .sketch_geo import SketchError
 
@@ -54,7 +53,7 @@ class Ucs:
 class Imported:
     curves: list = field(default_factory=list)      # [(nét đơn, là nét phụ / đường tâm)]
     skipped: dict = field(default_factory=dict)     # loại đối tượng không lấy được -> số lượng
-    ucs: Ucs | None = None                          # None: không hỏi được AutoCAD, đang tính theo WCS
+    ucs: Ucs | None = None                          # UCS đã dùng để quy đổi; None: toạ độ có sẵn theo UCS (clipboard)
 
 
 def read_file(path: str, ucs: Ucs | None = None) -> Imported:
@@ -198,6 +197,11 @@ def find_console() -> str | None:
     return max(found, key=lambda p: ([int(n) for n in re.findall(r"\d{4}", p)] or [0])[-1], default=None)
 
 
+def warm():
+    """Mở sẵn AutoCAD chạy ngầm để lần dán đầu tiên cũng nhanh."""
+    cad_console.warm(find_console)
+
+
 def _registry_consoles() -> list[str]:
     """AutoCAD cài ở ổ khác: hỏi Registry."""
     try:
@@ -233,7 +237,8 @@ def _registry_consoles() -> list[str]:
 
 
 def dwg_to_dxf(path: str, folder: str, console: str | None = None) -> str:
-    """Đổi DWG sang DXF trong `folder` bằng AutoCAD chạy ngầm."""
+    """Đổi DWG sang DXF trong `folder` bằng AutoCAD chạy ngầm đang chờ sẵn; bản đó hỏng (hoặc chỉ định `console`) thì mở bản mới."""
+    ready = console is None
     console = console or find_console()
     if console is None:
         raise SketchError("Không tìm thấy AutoCAD trên máy này để đọc DWG. Hãy lưu bản vẽ thành DXF rồi bấm Nhập DXF.")
@@ -242,6 +247,8 @@ def dwg_to_dxf(path: str, folder: str, console: str | None = None) -> str:
         shutil.copyfile(path, src)                     # làm trên bản chép: file gốc có thể đang mở trong AutoCAD
     except OSError as e:
         raise SketchError("Không đọc được file DWG.") from e
+    if ready and cad_console.convert(src, out, lambda: console):
+        return out
     # đưa lệnh qua stdin (qua /s có khi treo); không đụng FILEDIA vì biến đó lưu chung với AutoCAD của người dùng
     keys = "_.DXFOUT\r\nra.dxf\r\n16\r\n_.QUIT\r\n_Y\r\n"
     try:
@@ -276,48 +283,8 @@ def read_clip(formats: dict) -> Imported | None:
             path = clip_path(data)
             if path is None or not os.path.isfile(path):
                 raise SketchError("Không thấy dữ liệu AutoCAD vừa chép. Hãy bấm Ctrl+C lại trong AutoCAD rồi dán.")
-            with ThreadPoolExecutor(1) as pool, tempfile.TemporaryDirectory(prefix="jig2d3d_") as folder:
-                asked = pool.submit(live_ucs)                   # hỏi UCS trong lúc đổi file
-                dxf = dwg_to_dxf(path, folder) if path.lower().endswith(".dwg") else path
-                ucs = asked.result()
-                got = read_dxf(dxf, ucs or Ucs())
-            got.ucs = ucs
+            got = read_file(path, Ucs())
+            got.ucs = None
             return got
     return None
 
-
-# ------------------------------------------------------------------ UCS của AutoCAD đang mở
-_ASK_UCS = r"""
-$ErrorActionPreference = 'Stop'
-$inv = [Globalization.CultureInfo]::InvariantCulture
-$app = [Runtime.InteropServices.Marshal]::GetActiveObject('AutoCAD.Application')
-$doc = [__ComObject].InvokeMember('ActiveDocument', [Reflection.BindingFlags]::GetProperty, $null, $app, $null)
-$rows = foreach ($n in 'UCSORG', 'UCSXDIR', 'UCSYDIR') {
-  $v = [__ComObject].InvokeMember('GetVariable', [Reflection.BindingFlags]::InvokeMethod, $null, $doc, @($n))
-  '[' + (($v | ForEach-Object { ([double]$_).ToString('R', $inv) }) -join ',') + ']'
-}
-'[' + ($rows -join ',') + ']'
-"""
-
-
-def live_ucs() -> Ucs | None:
-    """UCS của bản vẽ đang mở trong AutoCAD (chỉ đọc). Không hỏi được (AutoCAD đã đóng, chạy quyền khác…) -> None."""
-    if os.name != "nt":
-        return None
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _ASK_UCS], timeout=20,
-                           stdin=subprocess.DEVNULL, capture_output=True, creationflags=_NO_WINDOW)
-        return parse_ucs(r.stdout.decode("ascii", "ignore")) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def parse_ucs(text: str) -> Ucs | None:
-    try:
-        rows = json.loads(text.strip())
-        ucs = Ucs(*(tuple(float(v) for v in row) for row in rows))
-        if any(len(v) != 3 for v in (ucs.org, ucs.x, ucs.y)) or np.linalg.norm(np.cross(ucs.x, ucs.y)) < 0.5:
-            return None
-        return ucs
-    except (ValueError, TypeError):
-        return None

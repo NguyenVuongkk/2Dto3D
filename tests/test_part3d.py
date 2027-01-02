@@ -1,10 +1,12 @@
 """Lõi Thiết kế 3D: dựng khối theo cây lệnh, bám mặt / cạnh khi sửa kích thước, dán từ AutoCAD theo UCS, xuất STEP và block."""
 import math
+import os
 
 import ezdxf
 import numpy as np
 import pytest
 
+from jig2d3d.core import cad_console as cc
 from jig2d3d.core import cad_paste as cp
 from jig2d3d.core import part3d as p3
 from jig2d3d.core import sketch_geo as sk
@@ -174,42 +176,110 @@ def test_tia_chon_mat():
 
 
 # ------------------------------------------------------------------ AutoCAD
-def _cad(tmp_path):
-    """Bản vẽ đặt lệch: gốc UCS ở (100, 50), xoay 30°; tấm vẽ ở (10, 20)–(30, 30) theo UCS."""
-    a = math.radians(30)
-    u = cp.Ucs((100, 50, 7), (math.cos(a), math.sin(a), 0), (-math.sin(a), math.cos(a), 0))
-    w = lambda x, y: (100 + x * math.cos(a) - y * math.sin(a), 50 + x * math.sin(a) + y * math.cos(a), 7)  # noqa: E731
+def _cad(tmp_path, w=lambda x, y: (x, y)):
+    """Bản vẽ có tấm ở (10, 20)–(30, 30), lỗ, cung, đường tâm, chữ; w: đổi toạ độ UCS -> toạ độ ghi trong file."""
     doc = ezdxf.new("R2018", setup=True)
     m = doc.modelspace()
-    m.add_lwpolyline([w(*p)[:2] for p in ((10, 20), (30, 20), (30, 30), (10, 30))], close=True, dxfattribs={"elevation": 7})
+    m.add_lwpolyline([w(*p) for p in ((10, 20), (30, 20), (30, 30), (10, 30))], close=True)
     m.add_circle(w(50, 0), 5)
     m.add_arc(w(0, 0), 4, 30, 120)
     m.add_line(w(0, -5), w(0, 5), dxfattribs={"linetype": "CENTER"})
     m.add_text("x")
     f = str(tmp_path / "clip.dxf")
     doc.saveas(f)
-    return f, u
+    return f
 
 
-def test_dan_autocad_giu_vi_tri_theo_ucs(tmp_path, monkeypatch):
-    f, u = _cad(tmp_path)
-    monkeypatch.setattr(cp, "live_ucs", lambda: u)
-    got = cp.read_clip({'application/x-qt-windows-mime;value="AutoCAD.r24"': f.encode("utf-16-le") + b"\0" * 40})
-    assert got.ucs == u and got.skipped == {"TEXT": 1}
+def test_dan_autocad_lay_nguyen_toa_do_trong_clipboard(tmp_path):
+    """AutoCAD ghi clipboard theo UCS sẵn rồi: trừ gốc UCS thêm lần nữa thì hình văng ra xa gốc."""
+    f = _cad(tmp_path)
+    got = cp.read_clip({'application/x-qt-windows-mime;value="AutoCAD.r22"': f.encode("utf-16-le") + b"\0" * 40})
+    assert got.ucs is None and got.skipped == {"TEXT": 1}
     lines = [c for c, aux in got.curves if c[0] == "L" and not aux]
     assert np.allclose(sk.bbox(lines), ((10, 20), (30, 30)))
     assert ("C", (50, 0), 5) in [(c[0], pytest.approx(c[1]), pytest.approx(c[2])) for c, _ in got.curves]
-    arc = next(c for c, _ in got.curves if c[0] == "A")
-    assert arc[3] % sk.TAU == pytest.approx(0, abs=1e-9) and arc[4] == pytest.approx(PI / 2)
     assert [aux for _, aux in got.curves].count(True) == 1               # đường tâm thành nét phụ
-    monkeypatch.setattr(cp, "live_ucs", lambda: None)                    # không hỏi được: theo WCS và nói rõ
-    assert cp.read_clip({"AutoCAD.r24": f.encode("utf-16-le") + b"\0\0"}).ucs is None
     assert cp.read_clip({"text/plain": b"x"}) is None
 
 
-def test_doc_cau_tra_loi_ucs():
-    assert cp.parse_ucs("[[1,2,0],[0,1,0],[-1,0,0]]\r\n") == cp.Ucs((1, 2, 0), (0, 1, 0), (-1, 0, 0))
-    assert cp.parse_ucs("") is None and cp.parse_ucs("[[0,0,0],[0,0,0],[0,0,0]]") is None
+def test_nhap_file_quy_doi_theo_ucs(tmp_path):
+    """File bản vẽ thì ghi theo WCS: phải quy đổi sang UCS dời và xoay."""
+    a = math.radians(30)
+    u = cp.Ucs((100, 50, 0), (math.cos(a), math.sin(a), 0), (-math.sin(a), math.cos(a), 0))
+    f = _cad(tmp_path, lambda x, y: (100 + x * math.cos(a) - y * math.sin(a), 50 + x * math.sin(a) + y * math.cos(a)))
+    got = cp.read_file(f, u)
+    assert got.ucs == u and np.allclose(sk.bbox([c for c, aux in got.curves if c[0] == "L" and not aux]), ((10, 20), (30, 30)))
+    arc = next(c for c, _ in got.curves if c[0] == "A")
+    assert arc[3] % sk.TAU == pytest.approx(0, abs=1e-9) and arc[4] == pytest.approx(PI / 2)
+
+
+class _FakeConsole:
+    def __init__(self, good=True):
+        self.good, self.closed, self.seen = good, False, []
+
+    def alive(self):
+        return not self.closed
+
+    def convert(self, src, out):
+        self.seen.append(src)
+        if self.good:
+            with open(out, "w") as f:
+                f.write("dxf")
+        return self.good
+
+    def close(self):
+        self.closed = True
+
+
+def test_dung_lai_autocad_chay_ngam(tmp_path, monkeypatch):
+    """Lần sau dùng lại bản đang chờ; bản đó hỏng thì bỏ đi và đổi bằng bản mới."""
+    made = []
+    monkeypatch.setattr(cc, "_ready", None)
+    monkeypatch.setattr(cc, "Console", lambda exe: made.append(_FakeConsole()) or made[-1])
+    monkeypatch.setattr(cp, "find_console", lambda: "x.exe")
+    once = []
+    monkeypatch.setattr(cp.subprocess, "run", lambda *a, **k: once.append(a) or (tmp_path / "ra.dxf").write_text("moi"))
+    src = tmp_path / "a.dwg"
+    src.write_bytes(b"x")
+    for _ in range(2):
+        cp.dwg_to_dxf(str(src), str(tmp_path))
+    assert len(made) == 1 and len(made[0].seen) == 2 and not once
+    made[0].good = False
+    (tmp_path / "ra.dxf").unlink()
+    assert cp.dwg_to_dxf(str(src), str(tmp_path)) and made[0].closed and len(once) == 1
+    cp.dwg_to_dxf(str(src), str(tmp_path))
+    assert len(made) == 2
+    cc.stop()
+    assert made[1].closed
+
+
+@pytest.mark.skipif(not cp.find_console(), reason="máy không có AutoCAD")
+def test_autocad_chay_ngam_that(tmp_path):
+    """File hỏng không được trả về hình của lần trước; tắt thì không còn tiến trình và thư mục tạm."""
+    dwg = str(tmp_path / "a.dwg")
+    exe = cp.find_console()
+    try:
+        one = cc.Console(exe)
+    except OSError:
+        pytest.skip("AutoCAD chạy ngầm không mở được (vd thư mục người dùng tạm, thiếu bản vẽ mẫu)")
+    try:
+        assert one.job
+        one._send("_.LINE\r\n1,2\r\n11,2\r\n\r\n_.SAVEAS\r\n2018\r\nsan.dwg\r\n" + cc._MARK.format(f="luu.txt"))
+        assert one._answer("luu.txt", 10)
+        cc.shutil.copyfile(os.path.join(one.folder, "san.dwg"), dwg)
+        out = str(tmp_path / "1.dxf")
+        for _ in range(2):
+            assert one.convert(dwg, out)
+            assert [c for c, _ in cp.read_dxf(out).curves] == [("L", (1, 2), (11, 2))]
+        (tmp_path / "hong.dwg").write_bytes(b"khong phai dwg")
+        cc_seconds, cc.CONVERT_SECONDS = cc.CONVERT_SECONDS, 4
+        try:
+            assert not one.convert(str(tmp_path / "hong.dwg"), str(tmp_path / "2.dxf"))
+        finally:
+            cc.CONVERT_SECONDS = cc_seconds
+    finally:
+        one.close()
+    assert not one.alive() and not os.path.exists(one.folder)
 
 
 # ------------------------------------------------------------------ xuất

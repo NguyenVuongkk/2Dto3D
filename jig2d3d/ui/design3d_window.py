@@ -15,6 +15,7 @@ from dataclasses import replace
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core import cad_console, cad_paste
 from ..core import part3d as p3
 from ..core import sketch_geo as sk
 from ..core.sketch_geo import SketchError
@@ -792,6 +793,7 @@ class DesignWindow(SketchMixin, FeatureMixin, LookMixin, MenuMixin, FileMixin, Q
             self._opened = True
             QtCore.QTimer.singleShot(0, self, self.place_floats)
             QtCore.QTimer.singleShot(300, self, self.offer_restore)
+            cad_paste.warm()
 
     def closeEvent(self, ev):
         if not self.keep_changes():
@@ -803,5 +805,6 @@ class DesignWindow(SketchMixin, FeatureMixin, LookMixin, MenuMixin, FileMixin, Q
         self.drafts.drop()
         self.view.stop_flying()
         self.view.close_plotter()
+        cad_console.stop(wait=False)
         super().closeEvent(ev)
         self.closed.emit()

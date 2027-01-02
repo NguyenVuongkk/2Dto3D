@@ -305,8 +305,9 @@ Bản chưa lưu được ghi phòng hờ vài giây 1 lần; phần mềm bị 
 
 **Lấy sketch từ AutoCAD**
 - Trong AutoCAD đặt UCS như ý, chọn hình, `Ctrl+C`; sang cửa sổ này bấm `Ctrl+V`. **Gốc UCS thành gốc sketch, trục X / Y của UCS thành trục
-  ngang / dọc**, nên không phải đặt lại vị trí. Đừng đổi UCS hoặc sang bản vẽ khác trước khi dán: phần mềm hỏi UCS của bản vẽ đang mở đúng lúc dán.
-- Máy phải có AutoCAD (mỗi lần dán chờ khoảng 2 giây). Không hỏi được UCS thì đặt theo gốc World và có báo.
+  ngang / dọc**, nên không phải đặt lại vị trí. Tính theo UCS lúc bấm `Ctrl+C`; chép xong đổi UCS, sang bản vẽ khác hay đóng AutoCAD đều không ảnh hưởng.
+- Máy phải có cài AutoCAD. Phần mềm mở sẵn 1 AutoCAD chạy ngầm (không hiện cửa sổ) khi mở Thiết kế 3D nên dán gần như tức thì; chỉ khi dán
+  ngay lúc cửa sổ vừa mở mới phải chờ khoảng 2 giây.
 - **Nhập DXF / DWG** hoặc kéo thả file: vị trí theo UCS đang dùng lúc lưu file.
 - Lấy đường thẳng, cung, tròn, elip, đa tuyến, spline, kể cả trong block. Nét kiểu CENTER thành nét phụ (đường tâm). Chữ, kích thước, hatch
   không lấy. Chỗ nét hở hoặc chia nhánh hiện chấm đỏ.
