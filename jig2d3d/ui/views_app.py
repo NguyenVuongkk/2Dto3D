@@ -291,9 +291,10 @@ class Window(QtWidgets.QMainWindow):
 
 def main():
     os.environ.setdefault("QT_API", "pyside6")
-    from ..main import app_icon_path, safe_streams, setup_logging
+    from ..main import app_icon_path, safe_streams, set_taskbar_id, setup_logging
     setup_logging()
     safe_streams()
+    set_taskbar_id("Jig2D3D.Views")
     app = QtWidgets.QApplication(sys.argv)
     apply_theme(app)
     ico = app_icon_path()
