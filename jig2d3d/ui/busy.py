@@ -6,10 +6,12 @@
 """
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 
 from PySide6 import QtCore, QtWidgets
 
+from ..i18n import tr
 from . import lazy
 
 QUICK_MS = 250
@@ -17,11 +19,12 @@ QUICK_MS = 250
 
 class WaitDialog(QtWidgets.QProgressDialog):
     """Hộp tiến trình không tắt được bằng Esc / nút ✕: tắt giữa chừng là bấm được vào dữ liệu đang tính dở.
-    Chỉ đóng khi phần mềm gọi close()."""
+    Chỉ đóng khi phần mềm gọi close(). cancel: chữ của nút huỷ; có nút này thì Esc, ✕ cũng là huỷ (tín hiệu `canceled`)."""
 
-    def __init__(self, parent, text: str, n: int = 0):
-        super().__init__(text, None, 0, n, parent)
+    def __init__(self, parent, text: str, n: int = 0, cancel: str | None = None):
+        super().__init__(text, cancel, 0, n, parent)
         self._finished = False
+        self._can_cancel = cancel is not None
         self.setWindowTitle("Jig 2D → 3D")
         self.setWindowModality(QtCore.Qt.ApplicationModal)
         self.setMinimumDuration(0)
@@ -38,10 +41,16 @@ class WaitDialog(QtWidgets.QProgressDialog):
             super().closeEvent(ev)
         else:
             ev.ignore()
+            if self._can_cancel:
+                self.canceled.emit()
 
     def close(self):
         self._finished = True
         return super().close()
+
+
+class Cancelled(Exception):
+    """Người dùng bấm Huỷ."""
 
 
 class _Call(QtCore.QThread):
@@ -57,21 +66,43 @@ class _Call(QtCore.QThread):
             self.error = e
 
 
-def run(parent, text: str, fn):
-    """Chạy `fn()` ở luồng nền, chờ xong rồi trả kết quả (lỗi thì ném ra ở đây)."""
-    job = _Call(fn)
+def run(parent, text: str, fn, cancel: bool = False):
+    """Chạy `fn()` ở luồng nền, chờ xong rồi trả kết quả (lỗi thì ném ra ở đây).
+
+    cancel: hộp chờ có nút Huỷ, chạy `fn(check)`; fn gọi check() thường xuyên, người dùng đã bấm Huỷ thì check ném `Cancelled`
+    và hàm này cũng ném `Cancelled`. Luôn chờ luồng nền dừng hẳn rồi mới trả về: bỏ nó chạy tiếp thì nó tranh máy với việc sau."""
+    stop = threading.Event()
+
+    def check():
+        if stop.is_set():
+            raise Cancelled
+
+    job = _Call((lambda: fn(check)) if cancel else fn)
     loop = QtCore.QEventLoop()
     job.finished.connect(loop.quit)
     # tắt bộ dọn rác vòng trong lúc chờ: nó mà chạy ở luồng nền thì có thể huỷ đối tượng Qt sai luồng
     with lazy.no_gc():
         job.start()
         if not job.wait(QUICK_MS):
-            dlg = WaitDialog(parent, text)
-            dlg.show()
+            boxes = [WaitDialog(parent, text, cancel=tr("Huỷ") if cancel else None)]
+
+            def give_up():
+                if not (stop.is_set() or job.isFinished()):     # xong rồi: Qt cũng phát `canceled` khi hộp tự đóng
+                    stop.set()
+                    boxes.append(WaitDialog(parent, tr("Đang huỷ...")))
+                    boxes[1].show()
+                    boxes[0].close()
+
+            if cancel:
+                boxes[0].canceled.connect(give_up)
+            boxes[0].show()
             loop.exec()
             job.wait()
-            dlg.close()
-            dlg.deleteLater()
+            for dlg in boxes:
+                dlg.close()
+                dlg.deleteLater()
+    if stop.is_set():
+        raise Cancelled
     if job.error is not None:
         raise job.error
     return job.value

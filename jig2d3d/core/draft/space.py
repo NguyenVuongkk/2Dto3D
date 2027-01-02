@@ -23,10 +23,19 @@ MAX_CROSS = 40                  # chỉ tìm giao điểm của chừng này đo
 TOL = 1e-6                      # mm
 
 
+def _watched(items, check):
+    """Như items, cứ 1 quãng lại gọi check()."""
+    for k, item in enumerate(items):
+        if k % 500 == 0:
+            check()
+        yield item
+
+
 class Space:
     """Mỗi nét giữ 1 hàng cố định, kể cả sau khi xoá, nên thứ tự hàng là thứ tự vẽ."""
 
-    def __init__(self, draft: Draft):
+    def __init__(self, draft: Draft, check=None):
+        """check: gọi đều đặn trong lúc dựng lần đầu, ném lỗi thì dừng."""
         self.draft = draft
         self._rev = -1                                      # chưa đọc gì
         self._row: dict[str, int] = {}                      # handle -> hàng
@@ -38,11 +47,11 @@ class Space:
         self._shown = np.empty(0, bool)
         self._prims: dict[int, _Prims] = {}                 # hàng -> hình để bắt điểm, dựng khi cần
         self._segs: dict[int, np.ndarray] = {}              # hàng -> đoạn thẳng (n, 4), dựng khi cần
-        self.sync()
+        self.sync(check)
 
     # ------------------------------------------------------------ cập nhật
 
-    def sync(self) -> None:
+    def sync(self, check=None) -> None:
         """Theo kịp bản vẽ, chỉ tính lại nét đã đổi. Layer đổi thì nét thường chỉ tính lại màu, block vẽ lại hết."""
         diff, rev = self.draft.changes_since(self._rev), self.draft.rev
         if diff is None:
@@ -53,7 +62,7 @@ class Space:
             changed, gone = [db[h] for h in sorted(diff[0], key=lambda h: int(h, 16))], diff[1] & self._row.keys()
         for h in gone:
             self._clear(self._row[h])
-        self._refresh(changed)
+        self._refresh(_watched(changed, check) if check else changed)
         self._rev = rev                                     # hỏng giữa chừng thì lần sau tính lại đúng các nét đó
 
     def _clear(self, row: int):

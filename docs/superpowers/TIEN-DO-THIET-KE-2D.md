@@ -6,7 +6,7 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 
 - Mã nằm ở nhánh `claude/focused-bohr-9cab65`, thư mục `C:\Users\Administrator\2Dto3D\2Dto3D\focused-bohr-9cab65`. **Chưa gộp, chưa đẩy**: nhánh chính chưa có gì của phần này, người dùng chưa nhận được thay đổi nào.
 - Phiên mới đứng ở thư mục khác thì làm trong thư mục trên, hoặc gộp nhánh đó vào nhánh đang đứng. Không viết lại từ đầu.
-- Đợt 1: **xong 10/12 việc**. Việc tiếp theo: **việc 11, mở file lớn ở luồng nền**.
+- Đợt 1: **xong 11/12 việc**. Việc tiếp theo: **việc 12, kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy**.
 - Bản thiết kế đã duyệt: `docs/superpowers/specs/2027-01-02-thiet-ke-2d-design.md`. Kế hoạch đợt 1, có test từng việc: `docs/superpowers/plans/2027-01-02-thiet-ke-2d-dot-1.md`. Chỉ đọc mục của việc đang làm.
 
 ## Người dùng đã chốt
@@ -30,10 +30,10 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 | 8. Cửa sổ, dòng lệnh, nút, chép dán, bản dịch | xong, đã soát 1 lần (gồm cả commit 1169531) |
 | 9. Bảng layer, bảng thuộc tính | xong, đã soát 1 lần trong phiên |
 | 10. Lưu dự phòng, theo dõi file | xong, đã soát 1 lần trong phiên |
-| 11. Mở file lớn ở luồng nền | chưa |
+| 11. Mở file lớn ở luồng nền | xong, đã soát 1 lần trong phiên |
 | 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | chưa |
 
-Test sau việc 10: mọi test `test_draft_*` và mọi test có dùng màn hình chính hoặc `dxf_watch` đều đạt (1.324 test). `test_draft_canvas::test_lan_chuot_khong_khung[nang-False]` đo thời gian, chạy chung nhiều nhóm thì có thể hỏng, chạy riêng 3 lần đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
+Test sau việc 11: mọi test `test_draft_*` và 32 file test có dùng `busy`, `lazy`, màn hình chính, các cửa sổ khác: chỉ hỏng `test_wave_pick::test_pick_jig_pcb_zone_by_mouse` (hỏng sẵn từ trước đợt 1). `test_draft_canvas::test_lan_chuot_khong_khung[nang-False]` đo thời gian, chạy chung nhiều nhóm thì có thể hỏng, chạy riêng 3 lần đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
 
 ## Cách dùng phần đã có
 
@@ -48,7 +48,6 @@ Test sau việc 10: mọi test `test_draft_*` và mọi test có dùng màn hìn
 ## Việc 8: đã làm gì, việc sau cần biết gì
 
 - `ui/draft/window.py`: `DraftWindow` (mỗi tab 1 `Sheet`: `draft`, `ctx`, `runner`, `canvas`). Luôn còn ít nhất 1 tab. Chạy lệnh từ bên ngoài khung vẽ qua `run(tên)`; đổi gì khác thì gọi `after()` (vẽ lại + `_sync`). `_sync` cập nhật lời hỏi, nút sáng, dấu `*`.
-- **Việc 11:** `_read` đang đọc ngay trên luồng giao diện (con trỏ chờ), dùng chung cho mở, nạp lại và khôi phục; `Sheet(...)` dựng `Space` và `Canvas` cũng mất thời gian với file lớn.
 - `ui/draft/command_line.py`: ô gõ thật (Unikey), lịch sử, mũi tên gọi lại. Phím của khung vẽ chuyển qua `canvas.handle_key`.
 - `core/draft/clip.py`: COPYCLIP / CUTCLIP / PASTECLIP chép qua 1 tài liệu riêng bằng `ezdxf.xref`. Block trùng tên khác nội dung thành `<tên>_2`, dán lại thì dùng lại `_2`. Layer mới ghi vào bước hoàn tác bằng `Draft.adopt_layers`. Nạp gerber ở đợt 2 có thể dùng lại `_load` và `_Names`.
 - `i18n_ve_2d.py`: thêm câu mới trong `core/draft/` hoặc `ui/draft/` mà quên dịch thì `tests/test_draft_i18n.py` báo đúng dòng. Câu trùng với cửa sổ khác thì bản dịch có trước được dùng.
@@ -68,9 +67,17 @@ Test sau việc 10: mọi test `test_draft_*` và mọi test có dùng màn hìn
 
 - `ui/draft/autosave.py`: mỗi tab có 1 `Slot` (`<giờ>_<pid>_<số>.dxf` + `.json` + `.lock` trong `~/.jig2d3d/du_phong/`). `AutoSave.tick` chạy 5 giây một lần: có thay đổi quá 5 phút thì ghi, nhưng đang giữa lệnh, đang rê chuột hoặc gõ dở thì chờ, chờ tới 10 phút thì vẫn ghi. Ghi 60.000 nét mất 1,4 giây trên luồng giao diện.
 - Hỏi khôi phục: `window.offer_restore`, `main_window.open_draft` gọi sau khi hiện cửa sổ và trước khi mở file. Bản vừa khôi phục nhận luôn bản dự phòng cũ (`Slot.adopt`), `Draft.recovered` đánh dấu chưa lưu.
-- File đổi bên ngoài: mỗi tab 1 `DxfWatcher`. `watcher.stale()` xem thẳng trên đĩa, lúc lưu đè hỏi theo cái này chứ không đợi thanh báo. Trạng thái file phải lấy **trước** khi đọc (`file_state`), **việc 11** chuyển sang luồng nền phải giữ thứ tự đó.
+- File đổi bên ngoài: mỗi tab 1 `DxfWatcher`. `watcher.stale()` xem thẳng trên đĩa, lúc lưu đè hỏi theo cái này chứ không đợi thanh báo. Trạng thái file phải lấy **trước** khi đọc (`file_state`).
 - Lưu ở Thiết kế 2D mà màn hình chính đang mở cùng file thì màn hình chính vẫn hiện nút **Cập nhật bản vẽ**: đúng ý, vì khối 3D ở đó còn theo bản cũ.
 - Test: `conftest` đưa bản dự phòng sang thư mục tạm; `win.autosave.tick(giờ)` để khỏi đợi thật.
+
+## Việc 11: đã làm gì, việc sau cần biết gì
+
+- `window._read` (mở, nạp lại, khôi phục) đọc file và dựng `Space` ở luồng nền qua `busy.run(..., cancel=True)`; chỉ `Canvas` và các bảng dựng ở luồng giao diện. Bản 60.000 nét: mở khoảng 3 giây, cửa sổ đứng lâu nhất 0,25 giây.
+- Huỷ: `check()` được gọi giữa các khúc đọc (`old_dxf._lines`) và trong `Space`. ezdxf dựng nét xong mới dừng được, nên bấm Huỷ giữa chừng có lúc phải chờ "Đang huỷ..." 1–2 giây.
+- `lazy.long_lived`: không có nó thì bộ dọn rác quét cả bản vẽ vừa đọc ngay lúc bật lại, cửa sổ đứng thêm 0,4 giây. Nạp gerber ở đợt 2 nên dùng lại.
+- Đang đọc thì không mở chồng file khác, không đóng cửa sổ (`window._reading`). Thả nhiều file thì mở lần lượt.
+- `QProgressDialog` phát `canceled` cả khi tự đóng: xem điều kiện trong `busy.run`.
 
 ## Việc nhỏ còn nợ
 

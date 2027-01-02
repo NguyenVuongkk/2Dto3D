@@ -31,6 +31,7 @@ ZH_VE_2D = {
     "Đã lưu: {fn}": "已保存：{fn}",
     "File này đang mở ở tab khác, hãy lưu với tên khác:\n{fn}": "该文件已在其他标签页中打开，请用其他名称保存：\n{fn}",
     "Bản vẽ {fn} chưa lưu. Lưu lại không?": "图纸 {fn} 尚未保存，是否保存？",
+    "Đang mở {fn}...": "正在打开 {fn}…", "Đang huỷ...": "正在取消…", "Đã huỷ mở file.": "已取消打开文件。",
     # file đổi bên ngoài, bản dự phòng
     "File này vừa bị sửa từ bên ngoài": "该文件刚被其他程序修改", "Nạp lại": "重新加载", "Đọc lại file từ đĩa": "从磁盘重新读取文件",
     "Giữ bản đang vẽ. Lúc lưu phần mềm sẽ hỏi trước khi ghi đè": "保留当前图纸，保存时会先询问是否覆盖",

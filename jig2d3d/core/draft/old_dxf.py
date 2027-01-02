@@ -9,6 +9,10 @@ import io
 import locale
 import re
 import unicodedata
+from collections.abc import Callable
+from functools import partial
+from itertools import chain
+from types import SimpleNamespace
 
 import ezdxf
 from ezdxf.document import Drawing
@@ -22,14 +26,16 @@ from ezdxf.render.arrows import ARROWS
 from ezdxf.tools.codepage import toencoding
 
 UTF8_FROM = "AC1021"            # từ R2007 DXF luôn là UTF-8
+BATCH = 1 << 20                 # đọc chừng này chữ 1 lượt
 _CODE = re.compile(r"\\U\+([Dd][89ABab][0-9A-Fa-f]{2})\\U\+([Dd][C-Fc-f][0-9A-Fa-f]{2})"       # 1 chữ ghi thành 2 nửa
                    r"|\\U\+([0-9A-Fa-f]{4})|\\M\+[1-5][0-9A-Fa-f]{4}")
 _LOST = re.compile("[\udc80-\udcff]")       # byte không có trong bảng mã (surrogateescape)
 _CODEPAGE = re.compile(rb"\$DWGCODEPAGE(?:\s+3\s+|\0\x03\0?)([^\s\0]+)")      # file chữ | file nhị phân
 
 
-def read(path: str) -> tuple[Drawing, str | None]:
-    """(tài liệu, đời của file nếu đã phải nâng lên R2010). Lỗi như ezdxf.readfile."""
+def read(path: str, check: Callable[[], None] = lambda: None) -> tuple[Drawing, str | None]:
+    """(tài liệu, đời của file nếu đã phải nâng lên R2010). Lỗi như ezdxf.readfile.
+    check: gọi đều đặn trong lúc đọc, ném lỗi thì dừng đọc."""
     binary = is_binary_dxf_file(path)
     if not binary and not is_dxf_file(path):
         raise ezdxf.DXFStructureError(f"{path} không phải DXF")
@@ -37,19 +43,33 @@ def read(path: str) -> tuple[Drawing, str | None]:
         data = fh.read()
     info = binary_dxf_info(data) if binary else dxf_file_info(path)
     if info.version >= UTF8_FROM:
-        return ezdxf.readfile(path), None
+        if binary:
+            return ezdxf.readfile(path), None
+        with open(path, encoding=info.encoding, errors="surrogateescape") as fh:
+            doc = ezdxf.read(_lines(fh, check))
+        doc.filename = path
+        return doc, None
     if binary:
         doc = Drawing.load(_binary_tags(data))
     else:
         encoding = _declared(data) or _guess(data)
         text = data.decode(encoding, "surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
-        doc = ezdxf.read(io.StringIO(_decode(text, encoding)))
+        doc = ezdxf.read(_lines(io.StringIO(_decode(text, encoding)), check))
     doc.filename = path
     r12 = doc.dxfversion == "AC1009"
     doc.dxfversion = "AC1024"
     if r12:
         _add_arrows(doc)
     return doc, info.release
+
+
+def _lines(fh, check: Callable[[], None]) -> SimpleNamespace:
+    """Chỗ để ezdxf đọc từng dòng của fh, giữa các lượt có gọi check; không chậm hơn đọc thẳng vì không thêm hàm Python mỗi dòng."""
+    def batches():
+        while got := fh.readlines(BATCH):
+            check()
+            yield got
+    return SimpleNamespace(readline=partial(next, chain.from_iterable(batches()), ""))
 
 
 def _declared(data: bytes) -> str | None:

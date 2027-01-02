@@ -15,7 +15,7 @@ from ...core.draft.space import Space
 from ...core.draft.typed import find_typed, parse
 from ...core.safe_file import why
 from ...i18n import Bind, tr
-from .. import theme
+from .. import busy, lazy, theme
 from ..dxf_watch import DxfWatcher, file_state
 from ..icons import load_icon
 from . import autosave
@@ -43,9 +43,9 @@ CLIP_KEYS = {Qt.Key_C: "COPYCLIP", Qt.Key_X: "CUTCLIP", Qt.Key_V: "PASTECLIP"}
 class Sheet:
     """1 bản vẽ đang mở: dữ liệu, bộ chạy lệnh, khung vẽ."""
 
-    def __init__(self, draft: Draft, name: str, clipboard: Clipboard, say):
+    def __init__(self, draft: Draft, name: str, clipboard: Clipboard, say, space: Space | None = None):
         self.draft, self.name = draft, name                 # name: tên tạm khi chưa lưu
-        self.ctx = Ctx(draft, Space(draft), [], {}, say, clipboard=clipboard)
+        self.ctx = Ctx(draft, space or Space(draft), [], {}, say, clipboard=clipboard)
         self.runner = Runner(self.ctx)
         self.canvas = Canvas(draft, self.runner)
         self.slot = autosave.Slot()                         # bản dự phòng
@@ -76,6 +76,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         self.tx = Bind()
         self.sheets: list[Sheet] = []                       # theo thứ tự mở, thứ tự tab người dùng kéo được
         self.clipboard = Clipboard()
+        self._reading = False                               # đang đọc 1 file ở luồng nền
         self._count = 0                                     # số bản vẽ mới đã tạo
         self.resize(1360, 850)
         self.setAcceptDrops(True)
@@ -238,9 +239,10 @@ class DraftWindow(QtWidgets.QMainWindow):
     def canvas(self) -> Canvas:
         return self.sheet.canvas
 
-    def _add(self, draft: Draft, name: str = "", at: int | None = None, loaded: tuple | None = None) -> Sheet:
+    def _add(self, draft: Draft, name: str = "", at: int | None = None, loaded: tuple | None = None,
+             space: Space | None = None) -> Sheet:
         """Mở tab cho bản vẽ. at: chỗ của tab, không có thì cuối hàng. loaded: trạng thái file lúc bắt đầu đọc."""
-        s = Sheet(draft, name, self.clipboard, self.say)
+        s = Sheet(draft, name, self.clipboard, self.say, space)
         s.canvas.typed.connect(self.line.begin)
         s.canvas.changed.connect(self._sync)
         s.canvas.moved.connect(self._moved)
@@ -402,15 +404,26 @@ class DraftWindow(QtWidgets.QMainWindow):
         return True
 
     def _read(self, path: str, at: int | None = None, backup: autosave.Backup | None = None) -> Sheet | None:
-        """Đọc file vào 1 tab mới; không được thì báo và trả None. backup: đọc bản dự phòng này của `path`."""
-        s, problem = None, ""
-        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        """Đọc file vào 1 tab mới; không được thì báo, người dùng huỷ thì thôi, đều trả None. backup: đọc bản dự phòng này của
+        `path`. Đọc ở luồng nền: trong lúc chờ cửa sổ vẫn vẽ lại, đồng hồ vẫn chạy, chỉ không bấm được gì ngoài nút Huỷ."""
+        if self._reading:
+            return None
+        s, problem, self._reading = None, "", True
+
+        def load(check):
+            draft = Draft.open(backup.path if backup else path, check)
+            return draft, Space(draft, check)
+
         try:
             loaded = backup.state if backup else file_state(path)       # lấy trước khi đọc: đang đọc mà bị sửa thì vẫn biết
-            draft = Draft.open(backup.path if backup else path)
-            if backup:
-                draft.recovered(path or None)
-            s = self._add(draft, backup.name if backup else "", at, loaded)
+            name = os.path.basename(path) or backup.name
+            with lazy.long_lived():
+                draft, space = busy.run(self, tr("Đang mở {fn}...", fn=name), load, cancel=True)
+                if backup:
+                    draft.recovered(path or None)
+                s = self._add(draft, backup.name if backup else "", at, loaded, space)
+        except busy.Cancelled:
+            self.say("Đã huỷ mở file.")
         except DraftError as err:
             problem = f"{tr(str(err))}\n{path}"
         except OSError as err:
@@ -419,7 +432,7 @@ class DraftWindow(QtWidgets.QMainWindow):
             LOG.exception("Lỗi mở bản vẽ %s", path)
             problem = f"{tr('Không đọc được file DXF.')}\n{path}"
         finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
+            self._reading = False
         if problem:
             self.warn(problem)
         return s
@@ -566,7 +579,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         return True
 
     def closeEvent(self, ev):
-        if not all(self._keep(s) for s in list(self.sheets)):
+        if self._reading or not all(self._keep(s) for s in list(self.sheets)):
             ev.ignore()
             return
         ev.accept()
@@ -582,8 +595,8 @@ class DraftWindow(QtWidgets.QMainWindow):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
-        for name in _dropped(ev):                           # trả lời phần mềm kéo thả trước rồi mới đọc file
-            QtCore.QTimer.singleShot(0, self, lambda name=name: self.open_path(name))
+        names = _dropped(ev)                                # trả lời phần mềm kéo thả trước rồi mới đọc file, lần lượt từng file
+        QtCore.QTimer.singleShot(0, self, lambda: [self.open_path(name) for name in names])
 
 
 def _dropped(ev) -> list[str]:

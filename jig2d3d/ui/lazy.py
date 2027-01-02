@@ -38,6 +38,18 @@ def no_gc():
             gc.enable()
 
 
+@contextmanager
+def long_lived():
+    """Như `no_gc`, và mọi đối tượng vừa tạo được xếp thẳng vào nhóm sống lâu: không thì bộ dọn rác quét hết chúng ngay lúc bật
+    lại, bản vẽ 60.000 nét đứng cửa sổ 0,4 giây. Rác vòng trong đó đợi tới lần quét toàn bộ mới được dọn."""
+    with no_gc():
+        try:
+            yield
+        finally:
+            gc.freeze()
+            gc.unfreeze()                   # trả về nhóm già nhất, không quét gì
+
+
 class lazy:
     """Đại diện cho 1 hàm / lớp chỉ được import ở lần dùng đầu. Dùng làm decorator cho hàm trả về đối tượng đó."""
 

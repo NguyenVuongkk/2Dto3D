@@ -163,16 +163,17 @@ class Draft:
         return cls(doc)
 
     @classmethod
-    def open(cls, path: str) -> Draft:
-        """File không đọc được thì ném OSError; đọc được mà nội dung sai thì DraftError."""
+    def open(cls, path: str, check=lambda: None) -> Draft:
+        """File không đọc được thì ném OSError; đọc được mà nội dung sai thì DraftError. check: xem `old_dxf.read`."""
         with open(path, "rb"):                  # ezdxf báo 'không phải DXF' cũng bằng OSError
             pass
         try:
-            doc, upgraded = old_dxf.read(path)
+            doc, upgraded = old_dxf.read(path, check)
         except (OSError, ezdxf.DXFError, ValueError, LookupError, StopIteration) as e:     # file cụt, thiếu dòng
             if isinstance(e, OSError) and e.errno is not None:
                 raise
             raise DraftError("Không đọc được file DXF.") from e
+        check()
         _add_missing_layers(doc)
         draft = cls(doc, path)
         draft.upgraded = upgraded
