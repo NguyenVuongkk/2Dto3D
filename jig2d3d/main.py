@@ -85,6 +85,18 @@ def app_icon_path() -> str | None:
     return None
 
 
+def set_taskbar_id(name: str = "Jig2D3D.Main") -> None:
+    """Mã riêng trên taskbar, phải gọi trước khi tạo cửa sổ. Không có thì Windows coi mọi phần mềm chạy bằng
+    pythonw.exe là một, có khi lấy icon của lối tắt phần mềm khác (đã gặp: hiện icon DWG-DXF)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(name)
+    except (AttributeError, OSError):
+        pass
+
+
 def selftest() -> int:
     """Kiểm tra nhanh (dùng khi build .exe): đọc DXF mẫu và dựng 3D, không mở cửa sổ."""
     import tempfile
@@ -182,6 +194,7 @@ def main():
     from jig2d3d.ui import lazy
     from jig2d3d.ui.main_window import MainWindow
     from jig2d3d.ui.theme import apply_theme
+    set_taskbar_id()
     app = QtWidgets.QApplication(sys.argv)
     apply_theme(app)
     ico = app_icon_path()

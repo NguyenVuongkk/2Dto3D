@@ -8,6 +8,7 @@ import ezdxf
 import pytest
 
 from jig2d3d.core import model as M
+from jig2d3d.main import app_icon_path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -156,3 +157,20 @@ def test_issue_buttons_do_not_pop_up_as_their_own_window():
     finally:
         app.removeEventFilter(watch)
         box.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="taskbar Windows")
+def test_taskbar_co_ma_rieng():
+    """Không có mã riêng thì Windows lấy nhầm icon của phần mềm khác cũng chạy bằng pythonw.exe."""
+    code = ("import ctypes; from jig2d3d.main import set_taskbar_id; set_taskbar_id(); p = ctypes.c_wchar_p();"
+            "ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(p)); print(p.value)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+    assert out.stdout.strip() == "Jig2D3D.Main"
+
+
+def test_icon_du_co():
+    """Icon có đủ cỡ nhỏ vẽ riêng cho taskbar, không để Windows tự thu nhỏ làm nhoè chữ 2D / 3D."""
+    with open(app_icon_path(), "rb") as f:
+        data = f.read()
+    sizes = {data[6 + 16 * i] or 256 for i in range(int.from_bytes(data[4:6], "little"))}
+    assert {16, 24, 32, 48, 256} <= sizes
