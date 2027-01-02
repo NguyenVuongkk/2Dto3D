@@ -995,6 +995,28 @@ def test_bam_net_da_mat(d):
     assert m.ask is ask and "không còn" in m.said[-1]
 
 
+@pytest.mark.parametrize("an", AN)
+def test_stretch_chon_san_co_net_an(d, an):
+    e = _net_an(d, an)
+    thay = line(d, (0, 1), (10, 1))
+    m = run(d, "STRETCH", chon=[e, thay])
+    assert "1 nét đang ẩn" in m.said[0]
+    m.gui((8, -5), (15, 5), (0, 0), (2, 0))
+    la(sh.curve_of(thay), ("L", (0, 1), (12, 1)))
+    la(sh.curve_of(e), ("L", (0, 0), (10, 0)))
+
+
+@pytest.mark.parametrize("an", AN)
+def test_stretch_chon_san_toan_net_an_thi_chon_bang_khung(d, an):
+    e = _net_an(d, an)
+    thay = line(d, (0, 1), (10, 1))
+    m = run(d, "STRETCH", chon=[e])
+    assert "1 nét đang ẩn" in m.said[0]
+    m.gui((8, -5), (15, 5), (0, 0), (2, 0))
+    la(sh.curve_of(thay), ("L", (0, 1), (12, 1)))
+    la(sh.curve_of(e), ("L", (0, 0), (10, 0)))
+
+
 # ------------------------------------------------------------------ U, làm lại và danh sách hoàn tác
 
 def test_line_lui_khong_de_lai_trong_lam_lai(d):

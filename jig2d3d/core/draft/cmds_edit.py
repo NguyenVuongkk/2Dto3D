@@ -65,7 +65,7 @@ def copy(ctx: Ctx):
 
 @command("STRETCH", "S", text="Stretch", group="Sửa")
 def stretch(ctx: Ctx):
-    chosen = set(ctx.selection)
+    chosen = set(usable(ctx, ctx.selection, locked=True))          # không còn nét nào thì chọn bằng khung trên mọi nét
     ctx.selection.clear()
     while True:
         a = yield from need(ctx, Ask("point", "Góc thứ nhất của khung trùm các đỉnh cần kéo"))

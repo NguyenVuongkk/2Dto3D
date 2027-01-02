@@ -192,6 +192,38 @@ def test_fillet_line_khong_cham_cung(d):
     assert sh.curve_of(c)[2] == 3 and sh.curve_of(c)[1][0] < 10
 
 
+def _tron_va_net(d, loai):
+    """Đường tròn cắt ngang 1 đường xiên từ (8.559, 10) tới (18.718, 15); loai "W": đường đó là đoạn cuối của đa tuyến hở."""
+    a = tron(d, (10, 15), 2.111)
+    if loai == "L":
+        return a, line(d, (8.559, 10), (18.718, 15))
+    return a, poly(d, [(8.559, 2), (8.559, 10), (18.718, 15)])
+
+
+@pytest.mark.parametrize("truoc_tron", [True, False])
+def test_fillet_bam_qua_dau_duong_thang(d, truoc_tron):
+    """Bấm quá đầu (18.718, 15): giữ phía đầu đó."""
+    a, b = _tron_va_net(d, "L")
+    chon = [(a, (12.111, 15)), (b, (23.02, 15))]
+    c = lam(d, ed.fillet, *(chon if truoc_tron else chon[::-1])[0], *(chon if truoc_tron else chon[::-1])[1], 1)
+    giu = sh.curve_of(b)
+    tiep_tuyen(c, sh.curve_of(a), giu)
+    assert sh.curve_of(c)[2] == 1 and giu[2] == pytest.approx((18.718, 15)) and giu[1][0] > 10
+
+
+@pytest.mark.parametrize("loai, cham", [("L", (3, 7.3)), ("W", (3, 7.3)), ("W", (23.02, 15))])
+def test_fillet_bam_qua_dau_net_khong_loi_kho_hieu(d, loai, cham):
+    """Bấm quá đầu nào thì cũng bo được, hoặc báo lý do."""
+    a, b = _tron_va_net(d, loai)
+    try:
+        c = lam(d, ed.fillet, a, (12.111, 15), b, cham, 1)
+    except SketchError as err:
+        assert "quá lớn" in str(err) or "đa tuyến hở" in str(err)
+    else:
+        tiep_tuyen(c, sh.curve_of(a), sh.curve_of(b))
+        assert sh.curve_of(c)[2] == 1
+
+
 def test_fillet_cung_cung(d):
     a, b = cung(d, (0, 0), 10, 0, 180), cung(d, (16, 0), 10, 0, 180)
     c = lam(d, ed.fillet, a, (0, 10), b, (16, 10), 4)

@@ -463,7 +463,10 @@ def _round(a: tuple, p1, b: tuple, p2, r: float) -> _Joint:
         raise SketchError(TOO_BIG, corner)
 
     def kept(s, k, x, p):
-        return k is None or sk.length(_upto(s, k, p)) <= sk.length(_upto(s, k, x)) + 1e-6
+        if k is None:
+            return True
+        to_pick = _upto(s, k, p)                # None: bấm quá đầu k, tức là về phía đầu được giữ
+        return to_pick is None or sk.length(to_pick) <= sk.length(_upto(s, k, x)) + 1e-6
 
     some = [j for j in _tangent_arcs(a, b, r, *((None,) if s[0] == "C" else (0, 1) for s in (a, b)))
             if kept(a, j.k1, j.x, p1) and kept(b, j.k2, j.y, p2)]
