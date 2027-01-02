@@ -6,7 +6,7 @@ import ezdxf
 import numpy as np
 import pytest
 from ezdxf.math import Matrix44
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from jig2d3d.core import sketch_geo as sk
 from jig2d3d.core.draft import edits as ed
@@ -577,6 +577,111 @@ def test_offset_polyline_ho_gan_dau_tu_do(d):
     got = lam(d, ed.offset, e, 3, (5, 1))
     for x in got:
         assert all(sk.nearest(sh.curve_of(e), p)[0] > 3 - 1e-5 for p in sk.points(sh.curve_of(x), 0.05))
+
+
+NHAT = [(0, 0), (20, 0), (20, 10), (0, 10)]
+CAU = [(0, 0), (20, 0), (20, 20), (0, 20), (0, 10), (8, 10), (8, 14), (12, 14), (12, 6), (8, 6), (8, 10), (0, 10)]
+VUONG, CUA = [(0, 0), (20, 0), (20, 20), (0, 20)], [(8, 6), (12, 6), (12, 14), (8, 14)]
+# tên: (đỉnh, điểm bấm, [các vòng sạch giới hạn phía đã bấm])
+TU_CAT = {
+    "đóng quá tay": ([*NHAT, (0, -0.5)], (5, 5), [NHAT]),
+    "đóng quá tay, ngoài": ([*NHAT, (0, -0.5)], (40, 5), [NHAT]),
+    "quá tay 0,001": ([*NHAT, (0, -0.001)], (5, 5), [NHAT]),
+    "quá tay 0,001, ngoài": ([*NHAT, (0, -0.001)], (40, 5), [NHAT]),
+    "móc ở góc": ([*NHAT, (0.3, -0.3)], (5, 5), [[(0.3 * 10 / 10.3, 0), *NHAT[1:]]]),
+    "móc ở góc, ngoài": ([*NHAT, (0.3, -0.3)], (40, 5),
+                         [[(0, 0), (0.3, -0.3), (0.3 * 10 / 10.3, 0), *NHAT[1:], (0.3 * 10 / 10.3, 0)]]),
+    "góc chéo nhau": ([*NHAT[:3], (0.5, 10), (0.5, -0.5), (0, -0.5)], (5, 5), [[(0.5, 0), (20, 0), (20, 10), (0.5, 10)]]),
+    "góc chéo nhau, ngoài": ([*NHAT[:3], (0.5, 10), (0.5, -0.5), (0, -0.5)], (40, 5),
+                             [[(0, 0), (0, -0.5), (0.5, -0.5), (0.5, 0), (20, 0), (20, 10), (0.5, 10), (0.5, 0)]]),
+    "nơ trái": ([(0, 0), (20, 10), (20, 0), (0, 10)], (2, 5), [[(0, 0), (10, 5), (0, 10)]]),
+    "nơ phải": ([(0, 0), (20, 10), (20, 0), (0, 10)], (18, 5), [[(20, 0), (20, 10), (10, 5)]]),
+    "nơ ngoài": ([(0, 0), (20, 10), (20, 0), (0, 10)], (40, 5), [[(0, 0), (10, 5), (0, 10)], [(20, 0), (20, 10), (10, 5)]]),
+    "cầu, ngoài": (CAU, (40, 5), [VUONG, CUA]),
+    "cầu, trong vật liệu": (CAU, (2, 2), [VUONG, CUA]),
+    "cầu, trong cửa sổ": (CAU, (10, 10), [CUA]),
+    "cầu, cửa sổ vẽ ngược chiều": ([*CAU[:6], *CAU[9:5:-1], *CAU[10:]], (40, 5), [VUONG, CUA]),
+    "lùi 0,1": ([(0, 0), (12, 0), (11.9, 0), *NHAT[1:]], (5, 5), [NHAT]),
+    "lùi 0,1, ngoài": ([(0, 0), (12, 0), (11.9, 0), *NHAT[1:]], (40, 5), [NHAT]),
+}
+
+
+def vung_offset(vong, bam, kc):
+    """Lời giải riêng bằng shapely cho các vòng thẳng cạnh -> diện tích giới hạn bởi các nét offset (góc nhọn)."""
+    hinh = [Polygon(v) for v in vong]
+    vat = hinh[0]
+    for h in hinh[1:]:
+        vat = vat.symmetric_difference(h)
+    if vat.contains(Point(bam)):
+        return vat.buffer(-kc, join_style="mitre", mitre_limit=10)
+    if any(h.contains(Point(bam)) for h in hinh):                       # trong cửa sổ
+        return hinh[-1].buffer(-kc, join_style="mitre", mitre_limit=10)
+    return vat.buffer(kc, join_style="mitre", mitre_limit=10)
+
+
+@pytest.mark.parametrize("goc", [0, 30])
+@pytest.mark.parametrize("dao", [False, True])
+@pytest.mark.parametrize("kc", [0.5, 1, 2.3])
+@pytest.mark.parametrize("ten", TU_CAT)
+def test_offset_bien_dang_tu_cat(d, ten, kc, dao, goc):
+    pts, bam, vong = TU_CAT[ten]
+    c, s = math.cos(math.radians(goc)), math.sin(math.radians(goc))
+    e = poly(d, sk.transform(("W", tuple((*p, 0.0) for p in (pts[::-1] if dao else pts)), True), ((c, -s), (s, c)))[1], True)
+    bam_quay = c * bam[0] - s * bam[1], s * bam[0] + c * bam[1]
+    mong = vung_offset(vong, bam, kc)
+    if mong.is_empty:
+        with pytest.raises(SketchError, match="quá lớn"):
+            lam(d, ed.offset, e, kc, bam_quay)
+        return
+    got = lam(d, ed.offset, e, kc, bam_quay)
+    ra = Polygon()
+    for x in got:
+        assert x.closed
+        v = Polygon([p[:2] for p in sk.transform(sh.curve_of(x), ((c, s), (-s, c)))[1]])
+        assert v.is_valid
+        ra = ra.symmetric_difference(v)
+    assert ra.symmetric_difference(mong).area < 1e-3
+    if ten.startswith(("đóng", "quá", "lùi")):
+        assert [len(x) for x in got] == [4]                 # không để lại đỉnh thừa của đoạn đè
+
+
+@pytest.mark.parametrize("trong", [True, False])
+@pytest.mark.parametrize("dao", [False, True])
+def test_offset_qua_tay_khi_goc_da_bo(d, dao, trong):
+    """Biên dạng bo R2 cả 4 góc, nét cuối đè quá lên cung đầu 0,5 mm rồi quay lại."""
+    b = math.tan(math.pi / 8)
+    sach = [(2, 0, 0), (18, 0, b), (20, 2, 0), (20, 8, b), (18, 10, 0), (2, 10, b), (0, 8, 0), (0, 2, b)]
+    a = math.radians(180) + 0.25
+    qua = (2 + 2 * math.cos(a), 2 + 2 * math.sin(a))
+    k = math.tan(0.25 / 4)
+    v = [*sach[:7], (0, 2, k), (*qua, -k), (0, 2, b)]
+    if dao:
+        v = [(*p[:2], -q[2]) for p, q in zip(v[::-1], [*v[-2::-1], v[-1]])]
+    bam = (5, 5) if trong else (40, 5)
+    e, f = poly(d, v, True), poly(d, sach, True)
+    x, = lam(d, ed.offset, e, 1, bam)
+    y, = lam(d, ed.offset, f, 1, bam)
+    assert x.closed and len(x) == len(y) == 8
+    assert hop(d, x) == pytest.approx(hop(d, y), abs=1e-6) and dien_tich(x) == pytest.approx(dien_tich(y), abs=1e-5)
+
+
+@pytest.mark.parametrize("lech", [0, 9e-7])
+@pytest.mark.parametrize("bam, mong", [((5, 5), 18 * 8), ((40, 5), 22 * 12)])
+def test_offset_ho_ma_dau_trung_cuoi(d, bam, mong, lech):
+    """Người dùng tự đóng về điểm đầu mà không gõ C: offset như biên dạng kín, ra đa tuyến kín."""
+    e = poly(d, [*NHAT, (lech, 0)])
+    x, = lam(d, ed.offset, e, 1, bam)
+    assert x.closed and len(x) == 4 and dien_tich(x) == pytest.approx(mong, abs=1e-4)
+
+
+def test_offset_tu_cat_khong_go_duoc(d, monkeypatch):
+    """Không gỡ được thì nói rõ là biên dạng tự cắt và ở đâu, không bảo thử khoảng khác."""
+    from jig2d3d.core.draft import parallel as pl
+    monkeypatch.setattr(pl, "_faces", lambda *a: None)
+    e = poly(d, [(100, 0), (120, 10), (120, 0), (100, 10)], True)
+    with pytest.raises(SketchError, match="tự cắt") as err:
+        lam(d, ed.offset, e, 1, (102, 5))
+    assert err.value.at == pytest.approx((110, 5)) and "thử khoảng" not in str(err.value)
 
 
 # ---------------------------------------------------------------- move, rotate, scale, mirror

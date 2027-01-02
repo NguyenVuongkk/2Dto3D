@@ -27,6 +27,7 @@ __all__ = ["move", "copy", "rotate", "scale", "mirror", "array_rect", "array_pol
 
 LOG = logging.getLogger("jig2d3d")
 OVER = Matrix44.scale(-1, 1, -1)            # đổi giữa WCS và hệ toạ độ của nét lật (extrusion z = -1), chiều nào cũng vậy
+TOUCHING = 1e-6                             # mm – đầu và cuối đa tuyến gần hơn mức này là đã khép kín
 STRAIGHT = 1e-6                             # mm – lệch dưới mức này là thẳng hàng
 BYBLOCK = {"color": 0, "linetype": "BYBLOCK", "lineweight": -2}
 SIMPLE = {"LINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "TEXT", "MTEXT", "POINT"}       # nét đơn, không có gì để explode
@@ -266,12 +267,14 @@ def offset(d: Draft, e: DXFEntity, dist: float, side) -> list[DXFEntity]:
     se._positive(dist, "Khoảng offset phải lớn hơn 0.")
     cur = curve_or_fail(e)
     ps, closed = sk.prims(cur), sk.is_closed(cur)
+    if cur[0] == "W" and not closed and len(ps) > 2:
+        closed = sk.dist(sk.at(ps[0], 0), sk.at(ps[-1], 1)) <= TOUCHING        # tự đóng về điểm đầu mà chưa bật cờ kín
     if cur[0] == "C":
         left = sk.dist(side, cur[1]) < cur[2]
     else:
         left = _on_left(ps, side)
     if cur[0] == "W":
-        runs = parallel(ps if left else reverse(ps), closed, dist)
+        runs = parallel(ps if left else reverse(ps), closed, dist, side)
         got = [polyline_of(c if left else reverse(c), loop) for c, loop in runs]
     else:
         got = se._offset_chain(ps, closed, dist if left else -dist)
