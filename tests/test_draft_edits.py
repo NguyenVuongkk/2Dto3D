@@ -6,6 +6,7 @@ import ezdxf
 import numpy as np
 import pytest
 from ezdxf.math import Matrix44
+from shapely.geometry import Polygon
 
 from jig2d3d.core import sketch_geo as sk
 from jig2d3d.core.draft import edits as ed
@@ -511,6 +512,73 @@ def test_offset_cac_canh_gan_thang_hang(d):
     assert got.closed and hop(d, got)[1] == pytest.approx((14.1, 4.1), abs=0.01)
 
 
+# tên: (đỉnh, khoảng offset, điểm bấm, [(bề ngang, bề cao, diện tích) từng vòng phải ra])
+KHE_VUA = {
+    "tai": ([(0, 0), (30, 0), (30, 20), (17, 20), (17, 26), (13, 26), (13, 20), (0, 20)], 2, (5, 5), [(26, 16, 416)]),
+    "khe": ([(0, 0), (30, 0), (30, 20), (17, 20), (17, 10), (13, 10), (13, 20), (0, 20)], 2, (-5, 5), [(34, 24, 816)]),
+    "khe đáy tròn": ([(0, 0), (30, 0), (30, 20), (17, 20), (17, 10, -1), (13, 10), (13, 20), (0, 20)], 2, (-5, 5),
+                     [(34, 24, 816)]),
+    "chữ L": ([(0, 0), (30, 0), (30, 20), (26, 20), (26, 12), (0, 12)], 2, (5, 5), [(26, 8, 208)]),
+    "chữ H": ([(0, 0), (10, 0), (10, 8), (20, 8), (20, 0), (30, 0), (30, 20), (20, 20), (20, 12), (10, 12), (10, 20), (0, 20)],
+              2, (5, 5), [(6, 16, 96), (6, 16, 96)]),
+    "3 khoang": ([(0, 0), (20, 0), (20, 8), (26, 8), (26, 0), (46, 0), (46, 8), (52, 8), (52, 0), (72, 0), (72, 20), (52, 20),
+                  (52, 11), (46, 11), (46, 20), (26, 20), (26, 12), (20, 12), (20, 20), (0, 20)], 2, (5, 5),
+                 [(16, 16, 256), (16, 16, 256), (16, 16, 256)]),
+}
+
+
+@pytest.mark.parametrize("goc", [0, 30])
+@pytest.mark.parametrize("xa", [0, 1e6])
+@pytest.mark.parametrize("dao", [False, True])
+@pytest.mark.parametrize("ten", KHE_VUA)
+def test_offset_khe_rong_vua_2_lan(d, ten, dao, xa, goc):
+    """Tai, khe, cổ rộng đúng 2 lần khoảng offset: 2 mép dời trùng nhau thì khe biến mất, phần còn lại phải đủ."""
+    pts, kc, bam, mong = KHE_VUA[ten]
+    cur = ("W", tuple((*p[:2], p[2] if len(p) > 2 else 0.0) for p in pts), True)
+    c, s = math.cos(math.radians(goc)), math.sin(math.radians(goc))
+    m = (c, -s), (s, c)
+    if dao:
+        cur = sk.curve([sk.part(p, 1, 0) for p in sk.prims(cur)[::-1]], True)
+    e = poly(d, sk.transform(cur, m, (xa, xa))[1], True)
+    got = lam(d, ed.offset, e, kc, (c * bam[0] - s * bam[1] + xa, s * bam[0] + c * bam[1] + xa))
+    ra = []
+    for x in got:
+        assert x.closed and len(x) == 4
+        back = sk.transform(sk.move(sh.curve_of(x), (-xa, -xa)), ((c, s), (-s, c)))
+        lo, hi = sk.bbox([back])
+        ra.append((*(hi - lo), abs(sum(sk.cross(p[1], p[2]) for p in sk.prims(back))) / 2))
+    assert np.array(sorted(ra)) == pytest.approx(np.array(mong), abs=1e-5)
+
+
+def test_offset_co_hep_ra_2_vong(d):
+    """Cổ hẹp, góc nhọn kéo dài đè qua nhau: tách thành 2 vòng, không ra 1 vòng tự cắt."""
+    e = poly(d, [(0, 0), (20, 0), (21.83, 8.09), (28.75, 7.44), (30, 0), (50, 0), (50, 20), (30, 20), (29.73, 12.87),
+                 (23.02, 12.44), (20, 20), (0, 20)], True)
+    got = lam(d, ed.offset, e, 2.12, (5, 5))
+    assert len(got) == 2 and all(x.closed for x in got)
+    a, b = (Polygon([p[:2] for p in sh.curve_of(x)[1]]) for x in got)
+    assert a.is_valid and b.is_valid and a.intersection(b).area < 1e-6 and min(a.area, b.area) > 200
+
+
+def test_offset_cung_vun_ban_kinh_bang_khoang_offset(d):
+    """Góc bo R2 bị xuất thành đoạn thẳng 1°, offset vào đúng 2: cả chùm nét dời co về 1 điểm, vẫn phải ra hình chữ nhật."""
+    pts = []
+    for x, y, a in ((28, 2, -90), (28, 18, 0), (2, 18, 90), (2, 2, 180)):
+        pts += [(round(x + 2 * math.cos(math.radians(a + k)), 4), round(y + 2 * math.sin(math.radians(a + k)), 4))
+                for k in range(91)]
+    got, = lam(d, ed.offset, poly(d, pts, True), 2, (10, 10))
+    assert got.closed and hop(d, got) == pytest.approx(np.array([(2, 2), (28, 18)]), abs=2e-3)
+    assert dien_tich(got) == pytest.approx(26 * 16, abs=0.05)
+
+
+def test_offset_polyline_ho_gan_dau_tu_do(d):
+    """Nét offset không lại gần đầu hở của chính đa tuyến hơn khoảng đã nhập."""
+    e = poly(d, [(0, 0), (20, 0), (20, 10), (10, 10), (10, 5)])
+    got = lam(d, ed.offset, e, 3, (5, 1))
+    for x in got:
+        assert all(sk.nearest(sh.curve_of(e), p)[0] > 3 - 1e-5 for p in sk.points(sh.curve_of(x), 0.05))
+
+
 # ---------------------------------------------------------------- move, rotate, scale, mirror
 
 def _ve(d, ten):
@@ -595,7 +663,8 @@ def test_mirror_chu_van_doc_duoc(d, kieu, truc, goc, mong):
         e = them(d, "INSERT", {"name": "B", "insert": (0, 0)})
         chu = e.add_attrib("MA", "AB", (10, 20), dxfattribs={"height": 5, "rotation": goc})
         if "nhiều" in kieu:
-            chu.embed_mtext(chen(d, lambda b: b.add_mtext("AB", dxfattribs={"insert": (10, 20), "char_height": 5, "rotation": goc})))
+            kieu_chu = {"insert": (10, 20), "char_height": 5, "rotation": goc}
+            chu.embed_mtext(chen(d, lambda b: b.add_mtext("AB", dxfattribs=kieu_chu)))
     lam(d, ed.mirror, [e], *truc, False)
     if kieu == "ATTRIB nhiều dòng":
         chu = chu.virtual_mtext_entity()
@@ -797,8 +866,42 @@ def test_explode_net_hong_khong_chan_net_khac(d, monkeypatch):
             raise ValueError("hỏng")
         return goc(self, m)
     monkeypatch.setattr(ezdxf.entities.Line, "transform", transform)
-    got = lam(d, ed.explode, [them(d, "INSERT", {"name": "B", "insert": (0, 0)})])
+    e = them(d, "INSERT", {"name": "B", "insert": (0, 0)})
+    with pytest.raises(SketchError, match="1 nét.*LINE"):
+        lam(d, ed.explode, [e])
+    got = lam(d, ed.explode, [e], force=True)
     assert [sh.curve_of(x) for x in got] == [("L", (0, 0), (2, 0))]
+
+
+def test_explode_thieu_net_thi_bao_loi(d):
+    """Nét không tách được vì bất cứ lý do gì: báo số lượng, loại nét và không đổi gì; force thì vẫn làm."""
+    b = d.doc.blocks.new("B")
+    b.add_line((0, 0), (2, 0))
+    b.add_text("A", height=1)
+    b.add_hatch().paths.add_polyline_path([(0, 0), (1, 0), (1, 1)])
+    b.add_circle((0, 0), 0)                     # phóng lệch 2 trục thì phải đổi ra ellipse, bán kính 0 không đổi được
+    e = them(d, "INSERT", {"name": "B", "insert": (0, 0), "xscale": 2, "column_count": 2, "column_spacing": 50})
+    with pytest.raises(SketchError, match="2 nét.*CIRCLE"):
+        lam(d, ed.explode, [e])
+    assert d.entities() == [e]
+    got = lam(d, ed.explode, [e], force=True)
+    assert not {"CIRCLE", "ELLIPSE"} & {x.dxftype() for x in got} and len([x for x in got if x.dxftype() == "LINE"]) == 2
+    assert e not in d.entities()
+
+
+def test_explode_net_ezdxf_bo_qua(d, monkeypatch):
+    b = d.doc.blocks.new("B")
+    b.add_line((0, 0), (2, 0))
+    b.add_point((1, 1))
+
+    def transform(self, m):
+        raise NotImplementedError                               # ezdxf bắt lỗi này và chỉ gọi skipped_entity_callback
+    monkeypatch.setattr(ezdxf.entities.Point, "transform", transform)
+    e = them(d, "INSERT", {"name": "B", "insert": (0, 0)})
+    with pytest.raises(SketchError, match="1 nét.*POINT"):
+        lam(d, ed.explode, [e])
+    assert d.entities() == [e]
+    assert [x.dxftype() for x in lam(d, ed.explode, [e], force=True)] == ["LINE"]
 
 
 def test_explode_minsert_va_kich_thuoc_trong_block(d):
@@ -863,6 +966,17 @@ def test_join_lon_xon(d):
         lam(d, ed.join, [e])
 
 
+@pytest.mark.parametrize("vun", [[(10.003, 0.004)], [(10.003, 0.004), (10.005, 0.001), (10.008, 0.002), (10.004, 0.006)]])
+@pytest.mark.parametrize("cuoi", [[(10, 10)], [(10, 10), (0, 10), (0, 0)], []])
+def test_join_co_doan_ngan_hon_tol(d, vun, cuoi):
+    pts = [(0, 0), (10, 0), *vun, *cuoi]
+    cac = [line(d, *((q, p) if k % 2 else (p, q))) for k, (p, q) in enumerate(zip(pts, pts[1:]))]
+    e = lam(d, ed.join, [cac[0], *cac[:0:-1]])
+    cur = sh.curve_of(e)
+    assert cur[2] == (len(cuoi) == 3)
+    assert np.array([p[:2] for p in cur[1]]) == pytest.approx(np.array(pts[:-1] if cur[2] else pts))
+
+
 # ---------------------------------------------------------------- stretch, chép thuộc tính
 
 def test_stretch(d):
@@ -897,6 +1011,93 @@ def test_match_props(d):
     lam(d, ed.match_props, src, [e, src])
     assert (e.dxf.layer, e.dxf.color, e.dxf.lineweight) == ("THR", 3, 50)
     assert not e.dxf.hasattr("linetype") and not e.dxf.hasattr("true_color")
+
+
+# ---------------------------------------------------------------- cao độ, bề dày, nét lật
+
+def dat(e, lat):
+    """Đưa nét lên cao độ 5, dày 2, lật nếu cần; hình nhìn từ trên giữ nguyên."""
+    cur = sh.curve_of(e)
+    if lat:
+        e.dxf.extrusion = (0, 0, -1)
+    z = -5 if lat else 5
+    if e.dxftype() == "LINE":
+        e.dxf.start, e.dxf.end = e.dxf.start.replace(z=5), e.dxf.end.replace(z=5)
+    elif e.dxftype() == "LWPOLYLINE":
+        e.dxf.elevation = z
+    else:
+        e.dxf.center = e.dxf.center.replace(z=z)
+    e.dxf.thickness = 2
+    assert sh.write_curve(e, cur)
+    return e
+
+
+def cao_do(e):
+    s = -1 if tuple(e.dxf.get("extrusion", (0, 0, 1))) == (0, 0, -1) else 1
+    z = (e.dxf.start.z if e.dxftype() == "LINE" else s * (e.dxf.elevation if e.dxftype() == "LWPOLYLINE" else e.dxf.center.z))
+    return z, s, e.dxf.get("thickness", 0)
+
+
+@pytest.mark.parametrize("lat", [False, True])
+@pytest.mark.parametrize("phep", ["trim line", "trim tròn", "trim đa tuyến", "offset", "offset tròn", "offset line", "explode",
+                                  "join", "fillet", "fillet nhập", "chamfer"])
+def test_giu_cao_do(d, phep, lat):
+    cat = [line(d, (x, -50), (x, 50)) for x in (5, 12)]
+    if phep.startswith("trim") or phep.startswith("offset") or phep == "explode":
+        e = {"line": lambda: line(d, (0, 0), (20, 0)), "tròn": lambda: tron(d, (8, 0), 10)}.get(
+            phep.split()[-1], lambda: poly(d, [(0, 0), (20, 0, 0.5), (20, 10)]))()
+        es = [dat(e, lat)]
+    else:
+        es = [dat(line(d, (0, 0), (20, 0)), lat),
+              dat(poly(d, [(20, 0), (20, 10), (30, 10)]) if phep == "fillet nhập" else line(d, (20, 0), (20, 10)), lat)]
+    hinh = sh.curve_of(es[0])
+    if phep.startswith("trim"):
+        got = lam(d, ed.trim, es[0], (8, 10) if "tròn" in phep else (8, 0), cat)
+        assert len(got) == (1 if "tròn" in phep else 2)
+    elif phep.startswith("offset"):
+        got = lam(d, ed.offset, es[0], 1, (8, 2))
+    elif phep == "explode":
+        got = lam(d, ed.explode, es)
+        assert len(got) == 2 and all(sk.nearest(hinh, sk.at(sh.curve_of(x), t))[0] < 1e-9 for x in got for t in (0, 0.5, 1))
+    elif phep == "join":
+        got = [lam(d, ed.join, es)]
+    else:
+        args = (es[0], (5, 0), es[1], (20, 5))
+        got = [lam(d, ed.chamfer, *args, 1, 1) if phep == "chamfer" else lam(d, ed.fillet, *args, 1)]
+    assert [cao_do(x) for x in got] == [(5, -1 if lat else 1, 2)] * len(got)
+    if phep.startswith("trim") or phep.startswith("offset"):
+        kc = 1 if phep.startswith("offset") else 0
+        giua = [sk.at(p, 0.5) for x in got for p in sk.prims(sh.curve_of(x))]
+        assert [sk.nearest(hinh, q)[0] for q in giua] == pytest.approx([kc] * len(giua), abs=1e-6)
+
+
+def test_khac_cao_do_khong_noi(d):
+    a, b = dat(line(d, (0, 0), (20, 0)), False), line(d, (20, 0), (20, 10))
+    for ham, args in ((ed.fillet, (1,)), (ed.fillet, (0,)), (ed.chamfer, (1, 1))):
+        with pytest.raises(SketchError, match="cao độ"):
+            lam(d, ham, a, (5, 0), b, (20, 5), *args)
+    with pytest.raises(SketchError, match="cao độ"):
+        lam(d, ed.join, [a, b])
+
+
+# ---------------------------------------------------------------- chép từ layer khoá
+
+@pytest.mark.parametrize("phep", [lambda d, e: ed.copy(d, [e], (0, 5)), lambda d, e: ed.offset(d, e, 1, (5, 5)),
+                                  lambda d, e: ed.mirror(d, [e], (0, 9), (1, 9))])
+def test_chep_tu_layer_khoa(d, phep):
+    for ten in ("KHOA", "VE", "THR"):
+        d.add_layer(ten)
+    d.layer = "VE"
+    khoa, mo = line(d, (0, 0), (10, 0), layer="KHOA"), line(d, (0, 0), (10, 0), layer="THR")
+    d.set_layer("KHOA", locked=True)
+    assert [lam(d, phep, e)[0].dxf.layer for e in (khoa, mo)] == ["VE", "THR"]
+    assert khoa.dxf.layer == "KHOA"
+    d.set_layer("VE", locked=True)
+    n = len(d.entities())
+    with pytest.raises(DraftError, match="VE.*khoá"):
+        lam(d, phep, khoa)
+    assert len(d.entities()) == n
+    assert lam(d, phep, mo)[0].dxf.layer == "THR"
 
 
 # ---------------------------------------------------------------- hoàn tác

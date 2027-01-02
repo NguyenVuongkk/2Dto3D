@@ -67,11 +67,45 @@ def _width(e: DXFEntity) -> float:
     return float(w[0, 0]) if w.any() and (w == w[0, 0]).all() else e.dxf.get("const_width", 0.0)
 
 
+def _height(e: DXFEntity) -> float:
+    """Cao độ (WCS) của nét nằm phẳng."""
+    kind, dxf = e.dxftype(), e.dxf
+    if kind == "LINE":
+        return dxf.start.z
+    if kind == "LWPOLYLINE":
+        return sh._side(e) * dxf.elevation
+    return sh._side(e) * (sh._vertices(e)[0].dxf.location.z if kind == "POLYLINE" else dxf.center.z)
+
+
+def same_height(*es: DXFEntity) -> None:
+    """Báo lỗi khi các nét không cùng cao độ."""
+    z = [_height(e) for e in es]
+    if max(z) - min(z) > 1e-6:
+        raise SketchError("Các nét nằm ở cao độ khác nhau, không nối với nhau được.")
+
+
+def _place(new: DXFEntity, like: DXFEntity, thick: bool = True) -> None:
+    """Đưa nét mới tới cao độ, phía lật và bề dày của `like`; hình nhìn từ trên giữ nguyên."""
+    cur, z, side, dxf = sh.curve_of(new), _height(like), sh._side(like), new.dxf
+    if side < 0:
+        dxf.extrusion = like.dxf.extrusion
+    if thick and like.dxf.get("thickness"):
+        dxf.thickness = like.dxf.thickness
+    if cur[0] == "L":
+        dxf.start, dxf.end = dxf.start.replace(z=z), dxf.end.replace(z=z)
+    elif cur[0] == "W":
+        dxf.elevation = side * z
+    else:
+        dxf.center = dxf.center.replace(z=side * z)
+    sh.write_curve(new, cur)                        # toạ độ của nét lật có dấu x ngược lại
+
+
 def add_like(d: Draft, cur: tuple, like: DXFEntity) -> DXFEntity:
-    """Nét mới cùng layer, màu, kiểu nét, độ dày và bề rộng với nét `like`."""
+    """Nét mới cùng layer, màu, kiểu nét, độ dày, bề rộng, cao độ, phía lật với nét `like`."""
     new, w = sh.new_from(d, cur, like), _width(like)
     if w and cur[0] == "W":
         new.dxf.const_width = w
+    _place(new, like)
     return new
 
 
@@ -534,6 +568,7 @@ def _add_link(d: Draft, link: tuple, e1: DXFEntity, e2: DXFEntity) -> DXFEntity:
     for name in sh.LOOK & one.keys() & two.keys():
         if one[name] == two[name] or name == "layer" and same(one[name]) == same(two[name]):
             new.dxf.set(name, one[name])
+    _place(new, e1, sh._side(e1) == sh._side(e2) and e1.dxf.get("thickness") == e2.dxf.get("thickness"))
     return new
 
 
@@ -549,6 +584,7 @@ def fillet(d: Draft, e1: DXFEntity, p1, e2: DXFEntity, p2, r: float) -> DXFEntit
         j = _round_inside(one.ps[a], one.ps[b], r, None if arc else sk.at(one.ps[a], 1))
         new = _join_inside(d, one, a, b, j)
     else:
+        same_height(e1, e2)
         j = _round(one.seg, one.p, two.seg, two.p, r)
         new = _join_two(d, one, two, j)
     return new if j.link else None
@@ -568,6 +604,7 @@ def chamfer(d: Draft, e1: DXFEntity, p1, e2: DXFEntity, p2, d1: float, d2: float
         j = _bevel(s, 0, d1, t, 1, d2, _bevel_corner(s, t, sk.at(s, 1)))
         new = _join_inside(d, one, a, b, j)
     else:
+        same_height(e1, e2)
         s, t = one.seg, two.seg
         corner = _bevel_corner(s, t, one.p)
         j = _bevel(s, _keep_end(s, corner, one.p), d1, t, _keep_end(t, corner, two.p), d2, corner)

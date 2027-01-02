@@ -18,15 +18,15 @@ from .. import sketch_edit as se
 from .. import sketch_geo as sk
 from ..sketch_geo import SketchError, add, cross, dist, dot, sub
 from . import shapes as sh
-from .corners import TINY, add_like, chamfer, curve_or_fail, extend, fillet, polyline_of, put, reverse, trim
-from .document import Draft
+from .corners import TINY, add_like, chamfer, curve_or_fail, extend, fillet, polyline_of, put, reverse, same_height, trim
+from .document import Draft, DraftError
+from .parallel import parallel
 
 __all__ = ["move", "copy", "rotate", "scale", "mirror", "array_rect", "array_polar", "offset", "trim", "extend", "fillet",
            "chamfer", "explode", "join", "stretch", "match_props"]
 
 LOG = logging.getLogger("jig2d3d")
 OVER = Matrix44.scale(-1, 1, -1)            # đổi giữa WCS và hệ toạ độ của nét lật (extrusion z = -1), chiều nào cũng vậy
-SAME = 1e-5                                 # mm – 2 đầu nét vừa tính ra gần hơn mức này là nối nhau
 STRAIGHT = 1e-6                             # mm – lệch dưới mức này là thẳng hàng
 BYBLOCK = {"color": 0, "linetype": "BYBLOCK", "lineweight": -2}
 SIMPLE = {"LINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "TEXT", "MTEXT", "POINT"}       # nét đơn, không có gì để explode
@@ -184,13 +184,22 @@ def _clone(e: DXFEntity) -> DXFEntity:
     return new
 
 
+def _to_open_layer(d: Draft, e: DXFEntity, new: DXFEntity) -> DXFEntity:
+    """Nét chép từ nét trên layer khoá thì nằm ở layer hiện hành."""
+    if not d.editable(e):
+        new.dxf.layer = d.layer
+        if not d.editable(new):
+            raise DraftError(f"Layer '{d.layer}' đang khoá.")
+    return new
+
+
 def _copies(d: Draft, es, matrices) -> list[DXFEntity]:
     out, es = [], _unique(es)
     for m in matrices:
         for e in es:
             new = _clone(e)
             _transform(new, m)
-            out.append(d.insert(new))
+            out.append(d.insert(_to_open_layer(d, e, new)))
     return out
 
 
@@ -261,42 +270,15 @@ def offset(d: Draft, e: DXFEntity, dist: float, side) -> list[DXFEntity]:
         left = sk.dist(side, cur[1]) < cur[2]
     else:
         left = _on_left(ps, side)
-    d_left = dist if left else -dist
     if cur[0] == "W":
-        runs = _parallel(ps, closed, d_left)
-        if closed and not all(loop for _, loop in runs) or not runs:
-            # góc nhọn kéo dài đâm sang phía bên kia làm đứt vòng: lượn quanh các góc thay vì kéo nhọn
-            runs = _parallel(ps, closed, d_left, sharp=False)
-        got = [polyline_of(c, loop) for c, loop in runs if loop or not closed]
+        runs = parallel(ps if left else reverse(ps), closed, dist)
+        got = [polyline_of(c if left else reverse(c), loop) for c, loop in runs]
     else:
-        got = se._offset_chain(ps, closed, d_left)
+        got = se._offset_chain(ps, closed, dist if left else -dist)
     got = [c for c in got if c]
     if not got:
         raise SketchError("Khoảng offset quá lớn, không còn nét nào.")
-    return [add_like(d, c, e) for c in got]
-
-
-def _parallel(ps: list, closed: bool, d: float, sharp: bool = True) -> list[tuple[list, bool]]:
-    """Các chuỗi đoạn cách đều `ps` khoảng d về bên trái (âm: bên phải) -> [(chuỗi, kín)]. sharp: góc nhọn như AutoCAD.
-
-    Cung nhỏ hơn d thì mất hẳn, góc lồi cạnh nó không còn nét để kéo dài cho khít. Góc như vậy (hoặc mọi góc lồi, khi không
-    `sharp`) được thay bằng cung bán kính gần bằng 0 để nét offset lượn quanh góc."""
-    chain = []
-    for i, p in enumerate(ps):
-        chain.append(p)
-        if i + 1 == len(ps) and not closed:
-            break
-        q = ps[(i + 1) % len(ps)]
-        a, b = se._heading(p, 1), se._heading(q, 0)
-        turn = math.atan2(cross(a, b), dot(a, b))
-        if turn * d < -1e-7 * abs(d) and (not sharp or None in (se._shift(p, d), se._shift(q, d))):
-            chain.append(("A", sk.at(p, 1), TINY, sk.angle(sk.perp(a)) + (0 if d > 0 else math.pi), turn))
-    runs = _chains([[p] for p in se._offset_chain(chain, closed, d)], SAME)
-    broken = [c for c, loop in runs if not loop]
-    if closed and broken or len(broken) > 1:
-        # 2 đoạn gần thẳng hàng: chỗ cắt nhau không rõ, đầu nét chồng quá nhau vài phần nghìn của d
-        runs = [r for r in runs if r[1]] + _chains(broken, max(SAME, 4e-3 * abs(d)))
-    return runs
+    return [_to_open_layer(d, e, add_like(d, c, e)) for c in got]
 
 
 def _on_left(ps: list, p) -> bool:
@@ -311,49 +293,11 @@ def _on_left(ps: list, p) -> bool:
     return max(turns, key=abs) >= 0
 
 
-def _chains(items: list[list], tol: float) -> list[tuple[list, bool]]:
-    """Nối các chuỗi đoạn rời chạm đầu nhau -> [(chuỗi đoạn, kín)]."""
-    runs, _ = _link(items, tol)
-    return [([p for i, back in run for p in (reverse(items[i]) if back else items[i])], loop) for run, loop in runs]
-
-
-def _link(items: list[list], tol: float) -> tuple[list[tuple[list, bool]], bool]:
-    """Nối các chuỗi đoạn theo đầu mút cách nhau không quá tol -> ([([(số thứ tự, đi ngược)], kín)], có chỗ chia nhánh)."""
-    nodes, grid, at = [], {}, {}
-
-    def node(p):
-        gx, gy = math.floor(p[0] / tol), math.floor(p[1] / tol)
-        near = [k for x in (gx - 1, gx, gx + 1) for y in (gy - 1, gy, gy + 1) for k in grid.get((x, y), ())]
-        k = min(near, key=lambda k: dist(p, nodes[k]), default=None)
-        if k is None or dist(p, nodes[k]) > tol:
-            k = len(nodes)
-            nodes.append(p)
-            grid.setdefault((gx, gy), []).append(k)
-        return k
-
-    links = [(node(sk.at(c[0], 0)), node(sk.at(c[-1], 1))) for c in items]
-    for i, pair in enumerate(links):
-        for k in pair:
-            at.setdefault(k, []).append(i)
-    left, out = set(range(len(items))), []
-    for start in [*(k for k, v in at.items() if len(v) == 1), *at]:            # chuỗi hở đi từ đầu tự do trước
-        here, run = start, []
-        while (i := next((i for i in at[here] if i in left), None)) is not None:
-            left.discard(i)
-            back = links[i][0] != here
-            run.append((i, back))
-            here = links[i][0 if back else 1]
-            if here == start:
-                break
-        if run:
-            out.append((run, here == start))
-    return out, any(len(v) > 2 for v in at.values())
-
-
 # ---------------------------------------------------------------- explode, join
 
-def explode(d: Draft, es) -> list[DXFEntity]:
-    """Tách block, đa tuyến, kích thước… thành nét rời -> các nét mới. Nét đơn (LINE, CIRCLE, chữ…) nằm lẫn thì để nguyên."""
+def explode(d: Draft, es, *, force: bool = False) -> list[DXFEntity]:
+    """Tách block, đa tuyến, kích thước… thành nét rời -> các nét mới. Nét đơn (LINE, CIRCLE, chữ…) nằm lẫn thì để nguyên.
+    Trong block có nét không tách được thì báo lỗi; force: vẫn làm, bỏ các nét đó."""
     es = _unique(es)
     odd = next((e for e in es if not (e.dxftype() in SIMPLE or hasattr(e, "virtual_entities"))), None)
     if odd:
@@ -361,15 +305,19 @@ def explode(d: Draft, es) -> list[DXFEntity]:
     es = [e for e in es if e.dxftype() not in SIMPLE]
     if not es:
         raise SketchError("Nét đã chọn là nét đơn, không có gì để explode.")
-    return [new for e in es for new in _explode(d, e)]
+    lost: list[str] = []                                    # loại của từng nét không tách được
+    out = [new for e in es for new in _explode(d, e, lost)]
+    if lost and not force:
+        raise SketchError(f"Có {len(lost)} nét trong block không tách được ({', '.join(sorted(set(lost)))}).")
+    return out
 
 
-def _explode(d: Draft, e: DXFEntity) -> list[DXFEntity]:
+def _explode(d: Draft, e: DXFEntity, lost: list[str]) -> list[DXFEntity]:
     cur = sh.curve_of(e)
     if cur:
         out = [add_like(d, c, e) for c in sk.split(cur)]
     elif isinstance(e, Insert):
-        out = _explode_insert(d, e)
+        out = _explode_insert(d, e, lost)
     else:
         try:
             parts = list(e.virtual_entities())
@@ -382,12 +330,17 @@ def _explode(d: Draft, e: DXFEntity) -> list[DXFEntity]:
     return out
 
 
-def _explode_insert(d: Draft, e: Insert) -> list[DXFEntity]:
+def _explode_insert(d: Draft, e: Insert, lost: list[str]) -> list[DXFEntity]:
     block = e.block()
     if block is None:
         raise SketchError(f"Bản vẽ không có block '{e.dxf.name}'.")
     children = [x for x in block if x.dxftype() != "ATTDEF"]
     out = []
+
+    def skip(child, reason):
+        LOG.warning("Explode: bỏ qua nét %s trong block '%s': %s", child, e.dxf.name, reason)
+        lost.append(child.dxftype())
+
     for one in e.multi_insert() if e.mcount > 1 else (e,):
         m = one.matrix44()
         for child in children:
@@ -404,11 +357,12 @@ def _explode_insert(d: Draft, e: Insert) -> list[DXFEntity]:
                             raise
                     out.append(new)
                 else:
-                    out += [d.insert(_inherit(x, e)) for x in virtual_block_reference_entities(sh._OneChild(child, m))]
-            except Exception as err:                        # 1 nét hỏng không được chặn các nét khác
-                LOG.warning("Explode: bỏ qua nét hỏng %s trong block '%s': %s", child, e.dxf.name, err)
+                    some = virtual_block_reference_entities(sh._OneChild(child, m), skipped_entity_callback=skip)
+                    out += [d.insert(_inherit(x, e)) for x in some]
+            except Exception as err:                        # file ngoài: 1 nét hỏng không được chặn các nét khác
+                skip(child, err)
         out += [d.insert(_inherit(_attrib_text(x), e)) for x in one.attribs if not x.is_invisible]
-    if children and not out:
+    if children and not out and not lost:
         raise SketchError(f"Không đọc được nét nào trong block '{e.dxf.name}'.")
     return out
 
@@ -447,6 +401,7 @@ def join(d: Draft, es, tol: float = 0.01) -> DXFEntity:
         raise SketchError("Hãy chọn từ 2 nét trở lên để nối.")
     if any(map(sk.is_closed, curves)):
         raise SketchError("Nét kín không nối thêm được.")
+    same_height(*es)
     new = _one_line(curves, tol) or _one_polyline(curves, tol)
     for e in es[1:]:
         d.remove(e)
@@ -474,16 +429,42 @@ def _one_line(curves: list, tol: float) -> tuple | None:
 
 def _one_polyline(curves: list, tol: float) -> tuple:
     items = [sk.prims(c) for c in curves]
-    runs, branched = _link(items, tol)
-    if branched:
-        raise SketchError("Các nét đã chọn chia nhánh, hãy chọn 1 đường liên tục.")
-    if len(runs) > 1:
+    tips = [(sk.at(c[0], 0), sk.at(c[-1], 1)) for c in items]
+    mate = _mates(tips, tol)
+    start = (0, 0)                                          # (nét, đầu đi vào): đi theo chiều của nét đầu
+    while start in mate:                                    # lùi về đầu hở của chuỗi
+        j, k = mate[start]
+        start = j, 1 - k
+        if start == (0, 0):                                 # chuỗi kín
+            break
+    run, here = [], start
+    while here and (here != start or not run):
+        run.append(here)
+        here = mate.get((here[0], 1 - here[1]))
+    used = {i for i, _ in run}
+    if len(used) < len(items):
+        rest = [p for i, two in enumerate(tips) if i not in used for p in two]
+        if any(dist(p, q) <= tol for p in rest for i in used for q in tips[i]):
+            raise SketchError("Các nét đã chọn chia nhánh, hãy chọn 1 đường liên tục.")
         raise SketchError("Các nét chưa nối liền nhau.")
-    run, closed = runs[0]
-    chain = [p for i, back in run for p in (reverse(items[i]) if back else items[i])]
-    if dict(run)[0]:                                        # đi theo chiều của nét đầu
-        chain = reverse(chain)
-    return polyline_of(chain, closed)
+    return polyline_of([p for i, k in run for p in (reverse(items[i]) if k else items[i])], here == start)
+
+
+def _mates(ends: list[tuple], tol: float) -> dict[tuple, tuple]:
+    """Ghép từng cặp đầu mút cách nhau không quá tol của 2 nét khác nhau, cặp gần nhất ghép trước nên đoạn ngắn hơn tol vẫn đúng
+    chỗ. Đầu mút là (nét thứ mấy, 0 | 1)."""
+    grid, pairs, mate = {}, [], {}
+    for i, two in enumerate(ends):
+        for k, p in enumerate(two):
+            x, y = math.floor(p[0] / tol), math.floor(p[1] / tol)
+            for a in (x - 1, x, x + 1):
+                for b in (y - 1, y, y + 1):
+                    pairs += [(dist(p, ends[j][n]), (j, n), (i, k)) for j, n in grid.get((a, b), ()) if j != i]
+            grid.setdefault((x, y), []).append((i, k))
+    for off, a, b in sorted(pairs):
+        if off <= tol and a not in mate and b not in mate:
+            mate[a], mate[b] = b, a
+    return mate
 
 
 # ---------------------------------------------------------------- stretch, chép thuộc tính
