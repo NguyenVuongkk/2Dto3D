@@ -372,3 +372,95 @@ def test_transform_xong_van_khop(d):
     (p,) = sh.outline(d, e)
     assert hop([p]) == pytest.approx(hop_ezdxf(e), abs=0.02)
     assert Vec3(e.dxf.extrusion).z == -1
+
+
+# ---------------------------------------------------------------- màu và layer từng nét vẽ
+
+def _khoi(d, ten, *nets):
+    """Block gồm các LINE dài 1 xếp theo y = 0, 1, 2…; nets: thuộc tính từng nét."""
+    b = d.doc.blocks.new(ten)
+    for y, a in enumerate(nets):
+        b.add_line((0, y), (1, y), dxfattribs=a)
+    return b
+
+
+def _theo_y(d, e):
+    return {round(float(p[0][1])): (rgb, la) for rgb, la, p in sh.parts(d, e)}
+
+
+def test_parts_net_don(d):
+    d.add_layer("F2", 1)
+    e = them(d, "LINE", {"start": (0, 0), "end": (1, 2), "layer": "f2"})
+    ((rgb, la, p),) = sh.parts(d, e)
+    assert (rgb, la) == ((255, 0, 0), "F2") and p.tolist() == [[0, 0], [1, 2]]      # tên đúng như trong bảng layer
+    assert d not in sh._DRAWERS                             # nét thường không đi qua bộ vẽ của ezdxf
+
+
+def test_parts_trong_block(d):
+    for ten, mau in (("F2", 1), ("B1", 3), ("PHOI", 5), ("AN", 6)):
+        d.add_layer(ten, mau)
+    _khoi(d, "CON", {"layer": "0"}, {"layer": "0", "color": 0}, {"layer": "B1"}, {"layer": "B1", "true_color": 0x010203},
+          {"layer": "b1", "color": 4}, {"layer": "AN"})
+    cha = d.doc.blocks.new("CHA")
+    cha.add_blockref("CON", (0, 0), dxfattribs={"layer": "F2", "color": 2})
+    cha.add_blockref("CON", (0, 10), dxfattribs={"layer": "0", "color": 0})
+    e = them(d, "INSERT", {"name": "CHA", "insert": (0, 0), "layer": "PHOI", "true_color": 0x0A0B0C})
+    d.set_layer("AN", on=False)
+    vang, xam = (255, 255, 0), (10, 11, 12)
+    assert _theo_y(d, e) == {
+        0: ((255, 0, 0), "F2"), 1: (vang, "F2"), 2: ((0, 255, 0), "B1"), 3: ((1, 2, 3), "B1"), 4: ((0, 255, 255), "B1"),
+        10: ((0, 0, 255), "PHOI"), 11: (xam, "PHOI"), 12: ((0, 255, 0), "B1"), 13: ((1, 2, 3), "B1"), 14: ((0, 255, 255), "B1")}
+    assert [p.tolist() for p in sh.outline(d, e)] == [p.tolist() for _, _, p in sh.parts(d, e)]
+
+
+def test_parts_block_con_tren_layer_dong_bang(d):
+    """Như CAD: block con chèn trên layer đóng băng thì mất cả block, layer chỉ tắt thì nét ở layer khác vẫn hiện."""
+    d.add_layer("L1")
+    d.add_layer("L2")
+    _khoi(d, "CON", {"layer": "0"}, {"layer": "L2"})
+    d.doc.blocks.new("CHA").add_blockref("CON", (0, 0), dxfattribs={"layer": "L1"})
+    e = them(d, "INSERT", {"name": "CHA", "insert": (0, 0)})
+    assert set(_theo_y(d, e)) == {0, 1}
+    d.set_layer("L1", on=False)
+    assert set(_theo_y(d, e)) == {1}
+    d.set_layer("L1", on=True, frozen=True)
+    assert set(_theo_y(d, e)) == set()
+
+
+def test_parts_kich_thuoc_theo_mau_cua_no(d):
+    """Hình của kích thước là 1 block: nét BYBLOCK lấy màu, nét ở layer 0 lấy layer của chính kích thước."""
+    d.add_layer("DIM", 3)
+    e = _ve(d, "DIMENSION")
+    with d.step("Sửa"):
+        d.change(e)
+        e.dxf.color, e.dxf.layer = 1, "DIM"
+        for sub in e.get_geometry_block():
+            if sub.dxftype() == "LINE":
+                sub.dxf.color = 0
+    assert {(rgb, la) for rgb, la, _ in sh.parts(d, e) if la != "Defpoints"} == {((255, 0, 0), "DIM"), ((0, 255, 0), "DIM")}
+
+
+def test_outline_theo_kieu_chu_moi(d):
+    """Thêm kiểu chữ, đổi font sau khi đã vẽ: chữ phải vẽ bằng font mới."""
+    d.doc.styles.add("A", font="arial.ttf")
+    chu = lambda kieu: them(d, "TEXT", {"text": "Wim", "height": 5, "insert": (0, 0), "style": kieu})  # noqa: E731
+    a = chu("A")
+    arial = hop(sh.outline(d, a))
+    d.doc.styles.add("B", font="cour.ttf")
+    courier = hop(sh.outline(d, chu("B")))
+    assert abs(courier - arial).max() > 0.3
+    d.doc.styles.get("A").dxf.font = "cour.ttf"
+    assert hop(sh.outline(d, a)) == pytest.approx(courier)
+
+
+@pytest.mark.parametrize("ext", [(0, 0, 1), LAT])
+@pytest.mark.parametrize("dau, quet", [(1.0, -0.5), (0.2, -3.0), (1.0, -sk.TAU)])
+def test_ghi_cung_quet_am(d, dau, quet, ext):
+    """Góc quét âm vẫn là đúng cung đó, không thành phần cung bù."""
+    am, duong = ("A", (1, 2), 3, dau, quet), ("A", (1, 2), 3, (dau + quet) % sk.TAU, -quet)
+    e = them(d, "ARC", {"center": (0, 0), "radius": 1, "start_angle": 0, "end_angle": 9, "extrusion": ext})
+    assert sh.write_curve(e, am)
+    with d.step("Vẽ"):
+        moi = sh.new_from(d, am)
+    for x in (e, moi):
+        assert so(sh.curve_of(x)) == pytest.approx(so(duong))

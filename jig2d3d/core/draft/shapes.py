@@ -14,8 +14,9 @@ from ezdxf.addons.drawing import Frontend, RenderContext
 from ezdxf.addons.drawing.backend import Backend
 from ezdxf.addons.drawing.config import Configuration, HatchPolicy, ImagePolicy, LinePolicy, TextPolicy
 from ezdxf.addons.drawing.gfxproxy import DXFGraphicProxy
+from ezdxf.addons.drawing.properties import layer_key
 from ezdxf.colors import aci2rgb, int2rgb
-from ezdxf.entities import DXFEntity, DXFGraphic
+from ezdxf.entities import Dimension, DXFEntity, DXFGraphic, Insert, Text
 from ezdxf.path import from_vertices
 
 from .. import sketch_geo as sk
@@ -79,6 +80,45 @@ def _vertices(e) -> list:
     return [v for v in e.vertices if not v.dxf.flags & FRAME]
 
 
+def snap_curves(e) -> list[tuple]:
+    """Hình để bắt điểm vào chính e, không mở block: nét như `curve_of`, và điểm riêng lẻ (loại bắt điểm, điểm) của ellipse,
+    spline, chữ, block. LINE có 2 đầu khác cao độ: lấy hình chiếu."""
+    kind, dxf = e.dxftype(), e.dxf
+    if kind == "LINE":
+        return [("L", (dxf.start.x, dxf.start.y), (dxf.end.x, dxf.end.y))]
+    if kind == "ELLIPSE":
+        return _ellipse_marks(e)
+    if kind == "SPLINE":
+        tool = e.construction_tool()
+        return [_mark("END", tool.point(t)) for t in (0, tool.max_t)]
+    if kind == "MTEXT":
+        return [_mark("END", dxf.insert)]
+    if isinstance(e, Text):
+        return [_mark("END", e.ocs().to_wcs(e.get_placement()[1]))]
+    if isinstance(e, Insert):
+        return [_mark("END", e.ocs().to_wcs(dxf.insert))]
+    cur = curve_of(e)
+    return [cur] if cur else []
+
+
+def _mark(kind: str, p) -> tuple:
+    return kind, (float(p[0]), float(p[1]))
+
+
+def _ellipse_marks(e) -> list[tuple]:
+    c, a, b = (np.array((v.x, v.y)) for v in (e.dxf.center, e.dxf.major_axis, e.minor_axis))
+    t0 = e.dxf.start_param
+    span = (e.dxf.end_param - t0) % sk.TAU
+    out = [_mark("CEN", c)]
+    if 1e-9 < span < sk.TAU - 1e-9:
+        t = np.linspace(t0, t0 + span, 2001)
+        speed = np.hypot(*(np.outer(b, np.cos(t)) - np.outer(a, np.sin(t))))
+        run = np.concatenate(([0.0], np.cumsum(speed[1:] + speed[:-1])))
+        mid = np.interp(run[-1] / 2, run, t)            # giữa theo độ dài, không theo tham số
+        out += [_mark(k, c + a * math.cos(u) + b * math.sin(u)) for k, u in (("END", t0), ("END", t0 + span), ("MID", mid))]
+    return out
+
+
 # ---------------------------------------------------------------- ghi
 
 def write_curve(e, cur) -> bool:
@@ -102,6 +142,8 @@ def write_curve(e, cur) -> bool:
     dxf.radius = cur[2]
     if cur[0] == "A":
         a, span = math.degrees(cur[3]), math.degrees(cur[4])
+        if span < 0:                        # quét ngược: cùng cung đó tính từ đầu kia
+            a, span = a + span, -span
         if s < 0:
             a = 180 - a - span
         a %= 360
@@ -147,35 +189,55 @@ def new_from(draft: Draft, cur, like=None) -> DXFEntity:
     return e
 
 
+def look_of(draft: Draft, e) -> tuple[tuple[int, int, int], str]:
+    """(màu hiện trên nền tối, tên layer như trong bảng layer) của nét nằm ngoài block."""
+    look = e.graphic_properties()
+    rgb, aci, name = look.get("true_color"), look.get("color", BYLAYER), look.get("layer", "0")
+    layers = draft.doc.layers
+    if layers.has_entry(name):
+        la = layers.get(name)
+        name = la.dxf.name
+        if rgb is None and aci == BYLAYER:
+            rgb, aci = la.dxf.get("true_color"), la.color
+    return tuple(int2rgb(rgb) if rgb is not None else aci2rgb(aci if 0 < aci < 256 else 7)), name
+
+
 def color_of(draft: Draft, e) -> tuple[int, int, int]:
     """Màu hiện trên nền tối, đã giải BYLAYER / BYBLOCK (màu 7 là trắng)."""
-    look = e.graphic_properties()
-    rgb, aci = look.get("true_color"), look.get("color", BYLAYER)
-    if rgb is None and aci == BYLAYER:
-        layers, name = draft.doc.layers, look.get("layer", "0")
-        if layers.has_entry(name):
-            la = layers.get(name)
-            rgb, aci = la.dxf.get("true_color"), la.color
-    return tuple(int2rgb(rgb) if rgb is not None else aci2rgb(aci if 0 < aci < 256 else 7))
+    return look_of(draft, e)[0]
 
 
 # ---------------------------------------------------------------- đường gấp khúc
 
+Part = tuple[tuple[int, int, int], str, np.ndarray]     # màu, layer, đường gấp khúc
+
+
+def parts(draft: Draft, e) -> list[Part]:
+    """(màu, layer, đường gấp khúc) từng nét vẽ của e, kể cả nét trong block lồng nhau: đã giải BYLAYER, BYBLOCK và layer 0
+    theo block, bỏ nét trên layer ẩn. Đường gấp khúc như `outline`."""
+    return detail(draft, e)[0]
+
+
 def outline(draft: Draft, e) -> list[np.ndarray]:
     """Các đường gấp khúc (n, 2), n ≥ 2, của nét; điểm là đoạn dài 0. Hatch, mảng tô: đường bao. Nét đứt: nét liền.
     Nét không vẽ được -> danh sách rỗng, có ghi log. Không xét layer của chính e đang ẩn hay hiện."""
+    return [pts for _, _, pts in parts(draft, e)]
+
+
+def detail(draft: Draft, e) -> tuple[list[Part], list[tuple]]:
+    """(`parts`, `snap_curves` của e và của mọi nét hiện trong block) – mở block 1 lần cho cả hai."""
     try:
         pts = _quick(e)
         if pts is not None:
-            return [pts]
-        lines = _drawer(draft).draw(e)
+            return [(*look_of(draft, e), pts)], snap_curves(e)
+        lines, curves = _drawer(draft).draw(e)
     except Exception:                       # file ngoài: ezdxf có thể ném đủ loại lỗi, 1 nét hỏng không được chặn cả bản vẽ
         LOG.warning("Không vẽ được nét %s", e, exc_info=True)
         _DRAWERS.pop(draft, None)           # lỗi giữa chừng để lại trạng thái dở dang
-        return []
+        return [], []
     if not lines:
         LOG.info("Nét %s không có gì để vẽ", e)
-    return lines
+    return lines, curves
 
 
 def _quick(e) -> np.ndarray | None:
@@ -207,24 +269,25 @@ def _arc_step(r: float) -> float:
 
 
 class _Collector(Backend):
-    """Nơi nhận nét của bộ vẽ ezdxf: chỉ gom đường, bỏ màu và độ dày."""
+    """Nơi nhận nét của bộ vẽ ezdxf: gom đường kèm màu và layer, bỏ độ dày."""
 
     def __init__(self):
         super().__init__()
-        self.lines: list[np.ndarray] = []
+        self.parts: list[Part] = []
 
-    def _add(self, points):
-        self.lines.append(np.array([(p.x, p.y) for p in points]))
+    def _add(self, points, properties):
+        rgb = tuple(bytes.fromhex(properties.color[1:7]))       # sau đó có thể còn độ trong suốt
+        self.parts.append((rgb, properties.layer, np.array([(p.x, p.y) for p in points])))
 
     def draw_point(self, pos, properties):
-        self._add((pos, pos))
+        self._add((pos, pos), properties)
 
     def draw_line(self, start, end, properties):
-        self._add((start, end))
+        self._add((start, end), properties)
 
     def draw_path(self, path, properties):
         for p in path.sub_paths():
-            self._add(p.flattening(SAG))
+            self._add(p.flattening(SAG), properties)
 
     def draw_filled_paths(self, paths, properties):
         for p in paths:
@@ -233,7 +296,7 @@ class _Collector(Backend):
     def draw_filled_polygon(self, points, properties):
         v = points.vertices()
         if v:
-            self._add([*v, v[0]])
+            self._add([*v, v[0]], properties)
 
     def draw_image(self, image_data, properties):
         pass
@@ -242,7 +305,7 @@ class _Collector(Backend):
         pass
 
     def clear(self):
-        self.lines = []
+        self.parts = []
 
 
 class _Drawer(Frontend):
@@ -250,18 +313,39 @@ class _Drawer(Frontend):
 
     def __init__(self, draft: Draft):
         self.rev = draft.rev
+        self.fonts = _fonts(draft)
+        self.frozen = {layer_key(la.dxf.name) for la in draft.doc.layers if la.is_frozen()}
         self.out = _Collector()
+        self.curves: list[tuple] = []
         config = Configuration(line_policy=LinePolicy.SOLID, text_policy=TextPolicy.OUTLINE, max_flattening_distance=SAG,
                                hatch_policy=HatchPolicy.SHOW_OUTLINE, image_policy=ImagePolicy.RECT)
-        # bảng màu in rỗng: khỏi đi tìm file .ctb, ở đây không dùng màu
+        # bảng màu in rỗng: khỏi đi tìm file .ctb, giữ đúng màu của nét
         super().__init__(RenderContext(draft.doc, ctb=acadctb.new_ctb()), self.out, config)
 
-    def draw(self, e) -> list[np.ndarray]:
+    def draw(self, e) -> tuple[list[Part], list[tuple]]:
         self.out.clear()
+        self.curves = []
         if not isinstance(e, DXFGraphic):
             e = DXFGraphicProxy(e)
         self.draw_entity(e, self.ctx.resolve_all(e))
-        return self.out.lines
+        return self.out.parts, self.curves
+
+    def draw_entity(self, entity, properties):
+        layer = layer_key(properties.layer)
+        if isinstance(entity, Insert) and self.ctx.inside_block_reference and layer in self.frozen:
+            return                          # như CAD: đóng băng layer của block con là mất cả block đó
+        if layer in self.ctx.layers:
+            properties.layer = self.ctx.layers[layer].layer     # tên như trong bảng layer
+        self.curves += snap_curves(entity)
+        super().draw_entity(entity, properties)
+
+    def draw_composite_entity(self, entity, properties):
+        if not isinstance(entity, Dimension):
+            super().draw_composite_entity(entity, properties)
+            return
+        self.ctx.push_state(properties)     # hình của kích thước cũng là 1 block: BYBLOCK là màu của kích thước
+        super().draw_composite_entity(entity, properties)
+        self.ctx.pop_state()
 
     def draw_curve_entity(self, entity, properties):
         """Nét trong block cũng chính xác như nét ngoài; ezdxf đổi cung ra Bézier, bán kính 200 đã lệch 0,05 mm."""
@@ -283,9 +367,15 @@ class _Drawer(Frontend):
 _DRAWERS: WeakKeyDictionary[Draft, _Drawer] = WeakKeyDictionary()
 
 
+def _fonts(draft: Draft) -> list[tuple]:
+    """Tên và font các kiểu chữ; khác đi là bộ vẽ phải dựng lại."""
+    return [(s.dxf.name, s.dxf.font or s.get_extended_font_data()) for s in draft.doc.styles]
+
+
 def _drawer(draft: Draft) -> _Drawer:
     d = _DRAWERS.get(draft)
-    if d is None or draft.changes_since(d.rev) is None:     # None: layer đã đổi, nét trong block có thể vừa ẩn / hiện
+    # changes_since là None: layer đã đổi, nét trong block có thể vừa ẩn / hiện
+    if d is None or draft.changes_since(d.rev) is None or d.fonts != _fonts(draft):
         d = _DRAWERS[draft] = _Drawer(draft)
     d.rev = draft.rev
     return d
