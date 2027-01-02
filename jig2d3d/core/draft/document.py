@@ -458,6 +458,14 @@ class Draft:
             self._step_ops().append(("layer+", la))
             self._note(la, True)
 
+    def adopt_layers(self, known: set[str]) -> None:
+        """Ghi vào bước đang mở các layer vừa được thêm thẳng vào tài liệu. known: khoá của bảng layer trước khi thêm."""
+        ops = self._step_ops()
+        for key, la in self.doc.layers.entries.items():
+            if key not in known:
+                ops.append(("layer+", la))
+                self._note(la, True)
+
     def set_layer(self, name: str, *, on=None, frozen=None, locked=None, color=None) -> None:
         la = self._need_layer(name)
         if color is not None:

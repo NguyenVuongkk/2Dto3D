@@ -101,7 +101,7 @@ LENH = {
     "MTEXT": "T MT", "ERASE": "E", "MOVE": "M", "COPY": "CO CP", "ROTATE": "RO", "MIRROR": "MI", "SCALE": "SC", "OFFSET": "O",
     "TRIM": "TR", "EXTEND": "EX", "FILLET": "F", "CHAMFER": "CHA", "EXPLODE": "X", "JOIN": "J", "STRETCH": "S", "ARRAY": "AR",
     "MATCHPROP": "MA", "CHLAYER": "CH", "DIST": "DI", "ANGLE": "DAN", "RADIUS": "DRA", "AREA": "", "UNDO": "U", "REDO": "",
-    "ZOOM": "Z", "LAYER": "LA"}
+    "ZOOM": "Z", "LAYER": "LA", "COPYCLIP": "", "CUTCLIP": "", "PASTECLIP": ""}
 
 
 def test_so_lenh():
@@ -118,7 +118,7 @@ def test_khong_trung_ten_tat():
     assert "MOI" not in REGISTRY and find("MOI") is None
 
 
-@pytest.mark.parametrize("module", ["command", "cmds_draw", "cmds_edit", "cmds_info"])
+@pytest.mark.parametrize("module", ["command", "clip", "cmds_draw", "cmds_edit", "cmds_info"])
 def test_khong_can_qt(module):
     code = (f"import sys; from jig2d3d.core.draft import {module}; from jig2d3d.core.draft.command import REGISTRY; "
             f"assert len(REGISTRY) == {len(LENH)}; assert not any(m.startswith('PySide6') for m in sys.modules)")

@@ -6,7 +6,7 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 
 - Mã nằm ở nhánh `claude/focused-bohr-9cab65`, thư mục `C:\Users\Administrator\2Dto3D\2Dto3D\focused-bohr-9cab65`. **Chưa gộp, chưa đẩy**: nhánh chính chưa có gì của phần này, người dùng chưa nhận được thay đổi nào.
 - Phiên mới đứng ở thư mục khác thì làm trong thư mục trên, hoặc gộp nhánh đó vào nhánh đang đứng. Không viết lại từ đầu.
-- Đợt 1: **xong 7/12 việc**. Việc tiếp theo: **việc 8, phần cửa sổ** (chưa có dòng mã nào).
+- Đợt 1: **xong 8/12 việc**. Việc tiếp theo: **việc 9, bảng layer và bảng thuộc tính**.
 - Bản thiết kế đã duyệt: `docs/superpowers/specs/2027-01-02-thiet-ke-2d-design.md`. Kế hoạch đợt 1, có test từng việc: `docs/superpowers/plans/2027-01-02-thiet-ke-2d-dot-1.md`. Chỉ đọc mục của việc đang làm.
 
 ## Người dùng đã chốt
@@ -27,13 +27,13 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 | 5. `command`, `cmds_*`: các lệnh | xong, đã soát |
 | 6. `typed`: đọc chữ gõ, Unikey | xong, đã soát |
 | 7. `ui/draft/canvas`, `render`, `overlay`, `grips`: khung vẽ | xong, đã soát |
-| 8. Cửa sổ, dòng lệnh, nút, chép dán, bản dịch | 4 sửa nhỏ đi kèm đã xong (commit 1169531, chưa ai soát); **cửa sổ chưa làm** |
+| 8. Cửa sổ, dòng lệnh, nút, chép dán, bản dịch | xong, đã soát 1 lần (gồm cả commit 1169531) |
 | 9. Bảng layer, bảng thuộc tính | chưa |
 | 10. Lưu dự phòng, theo dõi file | chưa |
 | 11. Mở file lớn ở luồng nền | chưa |
 | 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | chưa |
 
-Test ở commit 1169531: 1.080 test `test_draft_*` và 122 test liên quan đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
+Test sau việc 8: mọi test `test_draft_*` cùng test màn hình chính, Thiết kế 3D, bản dịch đều đạt (1.409 test). Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
 
 ## Cách dùng phần đã có
 
@@ -45,19 +45,23 @@ Test ở commit 1169531: 1.080 test `test_draft_*` và 122 test liên quan đề
 - Canvas phát `typed(chữ đầu)`; `canvas.handle_key(event)` nhận phím chuyển tiếp từ dòng lệnh.
 - `core/draft/` không import Qt. `shapes` kéo theo phần vẽ của ezdxf (~0,4 giây) nên nạp cửa sổ 2D muộn.
 
-## Việc 8: các quyết định bổ sung cho kế hoạch
+## Việc 8: đã làm gì, việc sau cần biết gì
 
-- **Gõ:** chữ đầu từ canvas được chèn vào ô nhập thật của dòng lệnh rồi đưa con trỏ vào đó, vì Unikey sửa chữ bằng phím lùi. Ô nhập chuyển Esc, F3, F8, Ctrl+Z / Y (và Delete, Ctrl+A khi ô trống) cho `canvas.handle_key`. Enter và Space đều nhận, trừ lúc hỏi chữ. Mũi tên lên / xuống gọi lại lệnh cũ. Rảnh thì tra bằng `find_typed`.
-- **Lời hỏi** kèm lựa chọn trong ngoặc vuông, mặc định trong `< >`; lỗi của `parse` hiện ở lịch sử rồi hỏi lại.
-- **Nút:** nhóm Vẽ, Sửa, Đo; biểu tượng `dr_*.svg` 24 px theo kiểu `d3_*.svg`; nút của lệnh đang chạy sáng lên; có nút bật F3, F8 và toạ độ. Chỗ dành cho bảng bên trái để ẩn. Không làm nút giả cho gerber, block, Xuất 3D.
-- **File:** nhiều tab, `*` khi chưa lưu, kéo thả `.dxf`, file đang mở thì chuyển sang tab đó, lưu đè lên file đang mở ở tab khác thì từ chối. Đóng hỏi Lưu / Không lưu / Huỷ, kể cả khi đóng cửa sổ chính.
-- **Chép dán** ở `core/draft/clip.py` (không Qt): gốc là góc trái-dưới, từ khoá `O` = dán đúng toạ độ cũ; mang theo layer, kiểu nét, kiểu chữ, kiểu dim, block lồng, XDATA, attrib. Block trùng tên khác nội dung thành `<tên>_2` và báo. Một bước hoàn tác.
-- **Màn hình chính:** nút cạnh Thiết kế 3D, `open_draft()` theo mẫu `open_design`; đang mở bản vẽ nào thì mở bản đó.
-- **Bản dịch** `i18n_ve_2d.py` cho cả thông báo trong `core/draft/` (khoảng 190 chỗ), dùng từ của AutoCAD tiếng Trung; có test quét mã nguồn để không sót.
+- `ui/draft/window.py`: `DraftWindow` (mỗi tab 1 `Sheet`: `draft`, `ctx`, `runner`, `canvas`). Luôn còn ít nhất 1 tab. Chạy lệnh từ bên ngoài khung vẽ qua `run(tên)`; đổi gì khác thì gọi `_after()` (vẽ lại + `_sync`). `_sync` cập nhật lời hỏi, nút sáng, dấu `*`.
+- **Việc 9:** bảng bên trái đặt vào `window.side` (đang ẩn, nằm sẵn trong splitter), làm mới trong `_sync`. Bảng phải bỏ được tiêu điểm bàn phím để gõ lệnh vẫn vào dòng lệnh.
+- **Việc 10:** mở ở `open_path`, lưu ở `_save`, đóng ở `_keep`. Chính phần mềm lưu thì không báo "file đổi bên ngoài", ở cả màn hình chính nếu đang mở cùng file.
+- **Việc 11:** `open_path` đang đọc ngay trên luồng giao diện (con trỏ chờ); `Sheet(...)` dựng `Space` và `Canvas` cũng mất thời gian với file lớn.
+- `ui/draft/command_line.py`: ô gõ thật (Unikey), lịch sử, mũi tên gọi lại. Phím của khung vẽ chuyển qua `canvas.handle_key`.
+- `core/draft/clip.py`: COPYCLIP / CUTCLIP / PASTECLIP chép qua 1 tài liệu riêng bằng `ezdxf.xref`. Block trùng tên khác nội dung thành `<tên>_2`, dán lại thì dùng lại `_2`. Layer mới ghi vào bước hoàn tác bằng `Draft.adopt_layers`. Nạp gerber ở đợt 2 có thể dùng lại `_load` và `_Names`.
+- `i18n_ve_2d.py`: thêm câu mới trong `core/draft/` hoặc `ui/draft/` mà quên dịch thì `tests/test_draft_i18n.py` báo đúng dòng. Câu trùng với cửa sổ khác thì bản dịch có trước được dùng.
+- Nút **Thiết kế 2D** ở màn hình chính: `main_window.open_draft`; đang mở bản vẽ nào thì mở luôn bản đó, bấm lại thì ở nguyên tab đang vẽ.
 
 ## Việc nhỏ còn nợ
 
 Cuối đợt 1 (xét trước khi phát hành):
+- Chưa thử bằng tay trên máy thật: gõ với Unikey, chép dán bản vẽ jig thật, mở bằng AutoCAD file vừa dán.
+- Hoàn tác lần dán thì nét và layer mất, nhưng block, kiểu chữ, kiểu nét vừa chép sang vẫn nằm trong file (không hiện, không xuất).
+- Lựa chọn trong lời hỏi chỉ hiện chữ cái (`[C/U]`), chưa ghi nghĩa.
 - File hỏng bị ezdxf lặng lẽ bỏ nội dung: nên báo cho người dùng khi mở.
 - Offset ra ngoài một biên dạng rất rối có cửa sổ trong có thể thừa một gai (`parallel.py`; cách sửa: offset riêng từng vòng).
 - Bo góc đoạn đầu với đoạn cuối của polyline hở; trim hai đoạn kề nhau cắt nhau trong cùng polyline.

@@ -278,7 +278,7 @@ def _written(text: str) -> None:
 def text(ctx: Ctx):
     p = yield from need(ctx, Ask("point", "Điểm đặt chữ"))
     h = yield from _text_height(ctx)
-    turn = yield from need(ctx, Ask("number", "Góc nghiêng", default=0.0, base=p, points=True, preview=rubber(p)),
+    turn = yield from need(ctx, Ask("number", "Góc nghiêng của chữ", default=0.0, base=p, points=True, preview=rubber(p)),
                            lambda v: heading(p, v) if isinstance(v, tuple) else v)
 
     def write(s):

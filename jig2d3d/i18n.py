@@ -761,8 +761,9 @@ from .i18n_chi_phi import ZH_CHI_PHI  # noqa: E402  – phần chi phí (core/co
 from .i18n_thiet_ke import PATTERNS_THIET_KE, ZH_THIET_KE  # noqa: E402  – cửa sổ Thiết kế 3D
 from .i18n_han_song import ZH_HAN_SONG  # noqa: E402  – mô phỏng hàn sóng
 from .i18n_jig_pcb import ZH_JIG_PCB  # noqa: E402  – jig từ PCB
+from .i18n_ve_2d import PATTERNS_VE_2D, ZH_VE_2D  # noqa: E402  – cửa sổ Thiết kế 2D
 
-for _k, _v in (*ZH_CHI_PHI.items(), *ZH_THIET_KE.items(), *ZH_HAN_SONG.items(), *ZH_JIG_PCB.items()):
+for _k, _v in (*ZH_CHI_PHI.items(), *ZH_THIET_KE.items(), *ZH_HAN_SONG.items(), *ZH_JIG_PCB.items(), *ZH_VE_2D.items()):
     ZH.setdefault(_k, _v)
 
 # --------------------------------------------------------------------------- thông báo kiểm tra bản vẽ
@@ -929,7 +930,7 @@ def _compile(vi: str):
     return re.compile(rx, re.S)
 
 
-_COMPILED = [(_compile(v), z) for v, z in [*PATTERNS, *PATTERNS_THIET_KE]]
+_COMPILED = [(_compile(v), z) for v, z in [*PATTERNS, *PATTERNS_THIET_KE, *PATTERNS_VE_2D]]
 
 
 def _where(s: str) -> str:

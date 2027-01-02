@@ -355,6 +355,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tx.add(self.act_design.setToolTip,
                     "Thiết kế linh kiện 3D như SolidWorks: sketch dán từ AutoCAD, Extrude, Revolve, Fillet, Chamfer; xuất STEP và block 2D")
         self._design = None
+        self.act_draft = tb.addAction(load_icon("draft"), "", self.open_draft)
+        self.tx.add(self.act_draft.setText, "Thiết kế 2D")
+        self.tx.add(self.act_draft.setToolTip,
+                    "Vẽ, sửa và lưu bản vẽ DXF ngay trong phần mềm, gõ lệnh tắt như AutoCAD (L, C, TR, O, F…)")
+        self._draft = None
+        self._draft_seen = None                        # bản vẽ đã mở sang Thiết kế 2D lần bấm trước
         self.act_wave = tb.addAction(load_icon("wave"), "", self.open_wave)
         self.tx.add(self.act_wave.setText, "Hàn sóng")
         self.tx.add(self.act_wave.setToolTip,
@@ -745,6 +751,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view2d.retranslate()
         if self._design is not None:
             self._design.apply_lang()
+        if self._draft is not None:
+            self._draft.apply_lang()
         self._rebuild_recent_menu()
         self.table.setHorizontalHeaderLabels([tr(x) for x in HEAD])
         self._fit_kind_column()
@@ -810,6 +818,30 @@ class MainWindow(QtWidgets.QMainWindow):
         if win is not None:
             win.deleteLater()
 
+    def open_draft(self):
+        """Cửa sổ Thiết kế 2D: mở 1 cái, bấm lại thì đưa lên trước. Đang mở bản vẽ nào thì mở luôn bản đó để sửa."""
+        path = self.model.path if self.model else None
+        new = self._draft is None
+        if new:
+            lazy.wait()
+            from .draft.window import DraftWindow
+            win = DraftWindow(self, self.settings)
+            win.closed.connect(self._draft_closed)
+            self._draft = win
+            win.showMaximized()
+        if self._draft.isMinimized():
+            self._draft.showNormal()
+        self._draft.raise_()
+        self._draft.activateWindow()
+        if path and (new or path != self._draft_seen):      # bấm lại thì ở nguyên tab đang vẽ
+            self._draft.open_path(path)
+        self._draft_seen = path
+
+    def _draft_closed(self):
+        win, self._draft = self._draft, None
+        if win is not None:
+            win.deleteLater()
+
     def open_wave(self):
         """Cửa sổ Mô phỏng hàn sóng: mở 1 cái, bấm lại thì đưa lên trước."""
         if self._wave is None:
@@ -861,6 +893,9 @@ class MainWindow(QtWidgets.QMainWindow):
             ev.ignore()
             return
         if self._design is not None and not self._design.close():      # còn bản thiết kế chưa lưu, người dùng bấm Huỷ
+            ev.ignore()
+            return
+        if self._draft is not None and not self._draft.close():        # còn bản vẽ 2D chưa lưu, người dùng bấm Huỷ
             ev.ignore()
             return
         if self._pcb is not None:

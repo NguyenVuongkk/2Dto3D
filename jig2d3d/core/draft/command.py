@@ -107,6 +107,11 @@ def find(name: str) -> Command | None:
 
 # ---------------------------------------------------------------- chạy lệnh
 
+class Clipboard:
+    """Nét đã chép (`clip.Clip`), mọi bản vẽ đang mở dùng chung 1 cái."""
+    clip = None
+
+
 @dataclass
 class Ctx:
     draft: Draft
@@ -116,6 +121,7 @@ class Ctx:
     say: Callable[[str], None]
     zoom_all: Callable[[], None] | None = None                  # None: không có khung nhìn
     zoom_window: Callable[[tuple, tuple], None] | None = None
+    clipboard: Clipboard = field(default_factory=Clipboard)
 
     title: str = field(default="Sửa", init=False)                # tên các bước hoàn tác, Runner đặt theo lệnh
     own: list = field(default_factory=list, init=False)          # (mốc trước, mốc sau) từng bước lệnh đang chạy đã làm
@@ -168,6 +174,11 @@ class Runner:
         self.ask: Ask | None = None         # đang chờ gì; None = rảnh
         self._cmd: Command | None = None    # lệnh đang chạy, hoặc vừa chạy xong
         self._gen = None
+
+    @property
+    def running(self) -> Command | None:
+        """Lệnh đang chờ trả lời; rảnh thì None."""
+        return self._cmd if self._gen else None
 
     def start(self, name: str) -> None:
         self.cancel()
@@ -387,7 +398,12 @@ def rectangle(a, b) -> tuple:
 def ghost(ctx: Ctx, es: list) -> Callable:
     """(ma trận 2×2, độ dời) -> hình các nét sau khi dời / xoay / lật. Nhiều đường quá thì chỉ còn khung bao từng nét, nhiều nét
     quá thì 1 khung cho tất cả."""
-    shapes = [lines for lines in (ctx.space.outline(e.dxf.handle) for e in es) if lines]
+    return moving([ctx.space.outline(e.dxf.handle) for e in es])
+
+
+def moving(shapes: list[list[np.ndarray]]) -> Callable:
+    """Như `ghost`, từ các đường gấp khúc của từng nét."""
+    shapes = [lines for lines in shapes if lines]
     if sum(map(len, shapes)) > MAX_GHOST:
         boxes = [box(np.concatenate(lines)) for lines in shapes]
         lines = boxes if len(boxes) <= MAX_GHOST else [box(np.concatenate(boxes))]
@@ -406,4 +422,4 @@ def box(pts: np.ndarray) -> np.ndarray:
     return np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
 
 
-from . import cmds_draw, cmds_edit, cmds_info  # noqa: E402,F401  (ghi các lệnh vào REGISTRY; các file này cần mọi thứ ở trên)
+from . import clip, cmds_draw, cmds_edit, cmds_info  # noqa: E402,F401  (ghi các lệnh vào REGISTRY; các file này cần mọi thứ ở trên)
