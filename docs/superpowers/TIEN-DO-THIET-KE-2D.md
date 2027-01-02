@@ -4,9 +4,8 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 
 ## Làm tiếp ở đâu
 
-- Mã nằm ở nhánh `claude/focused-bohr-9cab65`, thư mục `C:\Users\Administrator\2Dto3D\2Dto3D\focused-bohr-9cab65`. **Chưa gộp, chưa đẩy**: nhánh chính chưa có gì của phần này, người dùng chưa nhận được thay đổi nào.
-- Phiên mới đứng ở thư mục khác thì làm trong thư mục trên, hoặc gộp nhánh đó vào nhánh đang đứng. Không viết lại từ đầu.
-- Đợt 1: **xong 11/12 việc**. Việc tiếp theo: **việc 12, kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy**.
+- **Đợt 1 xong 12/12 việc, đã gộp và đẩy lên nhánh chính** `claude/optimistic-pascal-uvo81g`. Làm tiếp thì làm trên nhánh chính, không dùng nhánh `claude/focused-bohr-9cab65` nữa.
+- Việc tiếp theo: **đợt 2** (layer, gerber, Xuất 3D). Chưa có kế hoạch từng việc: viết `docs/superpowers/plans/…-dot-2.md` theo mục 5 và 6 của bản thiết kế, bắt đầu bằng mục "Đợt 2, làm trước phần nạp gerber" ở dưới.
 - Bản thiết kế đã duyệt: `docs/superpowers/specs/2027-01-02-thiet-ke-2d-design.md`. Kế hoạch đợt 1, có test từng việc: `docs/superpowers/plans/2027-01-02-thiet-ke-2d-dot-1.md`. Chỉ đọc mục của việc đang làm.
 
 ## Người dùng đã chốt
@@ -31,9 +30,9 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 | 9. Bảng layer, bảng thuộc tính | xong, đã soát 1 lần trong phiên |
 | 10. Lưu dự phòng, theo dõi file | xong, đã soát 1 lần trong phiên |
 | 11. Mở file lớn ở luồng nền | xong, đã soát 1 lần trong phiên |
-| 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | chưa |
+| 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | xong, rà soát trong phiên (không dùng subagent) |
 
-Test sau việc 11: mọi test `test_draft_*` và 32 file test có dùng `busy`, `lazy`, màn hình chính, các cửa sổ khác: chỉ hỏng `test_wave_pick::test_pick_jig_pcb_zone_by_mouse` (hỏng sẵn từ trước đợt 1). `test_draft_canvas::test_lan_chuot_khong_khung[nang-False]` đo thời gian, chạy chung nhiều nhóm thì có thể hỏng, chạy riêng 3 lần đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
+Test sau việc 12, toàn bộ repo: 2.399 test, 2.397 đạt, 1 bỏ qua, 1 hỏng sẵn từ trước đợt 1 (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse`). Chạy mất khoảng 7 phút. `python run.py --selftest` đạt.
 
 ## Cách dùng phần đã có
 
@@ -79,13 +78,20 @@ Test sau việc 11: mọi test `test_draft_*` và 32 file test có dùng `busy`,
 - Đang đọc thì không mở chồng file khác, không đóng cửa sổ (`window._reading`). Thả nhiều file thì mở lần lượt.
 - `QProgressDialog` phát `canceled` cả khi tự đóng: xem điều kiện trong `busy.run`.
 
+## Việc 12: đã làm gì, việc sau cần biết gì
+
+- `tests/test_draft_end_to_end.py`: vẽ trong cửa sổ (1 test chỉ gõ chữ, 1 test bo góc bằng chuột) → Ctrl+S → `JigModel` không lỗi → thể tích đúng dưới 0,1%. Đợt 2 thêm Xuất 3D thì nối vào đây.
+- `--selftest` có thêm bước vẽ và lưu 1 bản 2D.
+- Hai bẫy khi viết test giao diện: `QTest.mouseDClick` để lại trạng thái đang giữ chuột trái (phải `mouseRelease`), test tự lưu chạy sau đó sẽ không ghi; `deleteLater` trong test không được xử lý bởi `processEvents`, cửa sổ cũ bị xoá dồn ở vòng lặp kế tiếp nên phép đo thời gian sai.
+- File DXF bị cụt giữa chừng (đã thử 8 kiểu cắt, R12 và R2010) bị từ chối mở, không mở thiếu nét.
+
 ## Việc nhỏ còn nợ
 
-Cuối đợt 1 (xét trước khi phát hành):
+Cuối đợt 1 (đã phát hành, chưa sửa):
 - Chưa thử bằng tay trên máy thật: gõ với Unikey, chép dán bản vẽ jig thật, mở bằng AutoCAD file vừa dán.
 - Hoàn tác lần dán thì nét và layer mất, nhưng block, kiểu chữ, kiểu nét vừa chép sang vẫn nằm trong file (không hiện, không xuất).
 - Lựa chọn trong lời hỏi chỉ hiện chữ cái (`[C/U]`), chưa ghi nghĩa.
-- File hỏng bị ezdxf lặng lẽ bỏ nội dung: nên báo cho người dùng khi mở.
+- File không cụt nhưng có nét sai cấu trúc bị ezdxf lặng lẽ bỏ: nên báo cho người dùng khi mở.
 - Offset ra ngoài một biên dạng rất rối có cửa sổ trong có thể thừa một gai (`parallel.py`; cách sửa: offset riêng từng vòng).
 - Bo góc đoạn đầu với đoạn cuối của polyline hở; trim hai đoạn kề nhau cắt nhau trong cùng polyline.
 - TEXT có xuống dòng bị nối liền; MATCHPROP bỏ nhóm chọn sẵn mà không báo; đoán tên lệnh ngắn hơi rộng (`EAE` → ERASE).

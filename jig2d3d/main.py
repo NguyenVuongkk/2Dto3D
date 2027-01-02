@@ -145,6 +145,22 @@ def selftest() -> int:
     assert len(asm.parts) == 2 and not asm.errors and abs(asm.parts[1].z0 - 10) < 1e-9, asm.issues
     save_assembly_step(asm, os.path.join(os.path.dirname(fn), "asm.step"))
     print("ASSEMBLY OK")
+    # Thiết kế 2D: vẽ phôi có 1 lỗ thủng, lưu, đọc lại
+    from jig2d3d.core.draft.document import Draft
+    from jig2d3d.core.draft.shapes import new_from
+    from jig2d3d.core.draft.command import rectangle
+    from jig2d3d.ui.draft import window as draft_window  # noqa: F401  (kiểm tra đóng gói đủ)
+    draft = Draft.new()
+    with draft.step("Vẽ thử"):
+        for name, shape in (("PHOI 6", rectangle((0, 0), (100, 60))), ("THR", ("C", (50, 30), 5))):
+            draft.add_layer(name)
+            draft.layer = name
+            new_from(draft, shape)
+    fn4 = os.path.join(os.path.dirname(fn), "draft.dxf")
+    draft.save(fn4)
+    drawn = JigModel(fn4)
+    assert drawn.thickness == 6 and not drawn.issues and drawn.layers_of("THR"), drawn.issues
+    print("DRAFT OK")
     import pyvista  # noqa: F401  (kiểm tra VTK đóng gói đủ)
     import pyvistaqt  # noqa: F401
     ok = len(t) > 0 and m.thickness == 6

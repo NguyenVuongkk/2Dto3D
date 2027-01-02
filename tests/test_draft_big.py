@@ -58,6 +58,8 @@ def canh(app):
 
 def test_khong_dung_cua_so(cs, lon):
     """Đồng hồ 50 ms của luồng giao diện không trễ quá 300 ms, tính cả lúc dựng khung vẽ và vẽ lần đầu."""
+    # cửa sổ của các test trước mới chỉ hẹn xoá: dọn trước, kẻo bị xoá dồn đúng lúc đang đo (phần mềm thật dọn ngay khi đóng)
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
     nhip = [time.perf_counter()]
     t = QtCore.QTimer()
     t.timeout.connect(lambda: nhip.append(time.perf_counter()))

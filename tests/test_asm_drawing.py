@@ -328,6 +328,7 @@ def test_text_can_be_added_moved_edited_deleted_and_undone(tmp_path, monkeypatch
 
         ask["got"] = ("khác", 9.0)
         QtTest.QTest.mouseDClick(dlg.page, QtCore.Qt.LeftButton, pos=at)
+        QtTest.QTest.mouseRelease(dlg.page, QtCore.Qt.LeftButton, pos=at)         # không thả thì test sau tưởng chuột còn giữ
         assert (drawing.notes[0].text, drawing.notes[0].size) == ("khác", 9.0)
         ask["got"] = None                                                         # bấm Huỷ
         dlg.edit_note(0)
@@ -342,6 +343,7 @@ def test_text_can_be_added_moved_edited_deleted_and_undone(tmp_path, monkeypatch
             dlg.btn_undo.click()
             assert len(drawing.notes) == left
         assert not dlg.btn_undo.isEnabled()
+        assert QtWidgets.QApplication.mouseButtons() == QtCore.Qt.NoButton
 
         form = NoteDialog(None)
         assert not form.ok.isEnabled()                                            # chưa gõ gì

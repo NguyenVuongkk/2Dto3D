@@ -270,6 +270,40 @@ Bấm **Hình chiếu**. Đang mở bản vẽ thì chọn lấy khối từ **b
 thấy. Tỷ lệ 1:1. Mỗi hình là 1 block `XEM_…` để kéo đi cả hình; nét thấy ở layer `XEM_NET`, nét khuất ở `XEM_KHUAT` (nét đứt).
 Chép các block này vào bản vẽ gia công thì phần mềm bỏ qua khi đọc. Bản vẽ có dao vát V thì hình chiếu có đủ phần vát V.
 
+## Thiết kế 2D
+Bấm **Thiết kế 2D** để vẽ, sửa và lưu bản vẽ DXF ngay trong phần mềm, không cần AutoCAD. Đang mở bản vẽ nào ở màn hình chính thì bản đó được mở luôn
+để sửa. Mỗi bản vẽ là 1 tab, chép nét giữa các tab bằng `Ctrl+C` / `Ctrl+V`. File lưu ra là DXF thường, mở được bằng AutoCAD.
+
+**Gõ lệnh**: gõ tên tắt rồi `Enter` hoặc `phím cách`, chữ tự vào dòng lệnh ở dưới. Đang bật Unikey vẫn nhận đúng lệnh. `Enter` khi rảnh lặp lại lệnh
+vừa dùng, `Esc` huỷ. Chữ trong ngoặc vuông ở lời hỏi, vd `[R/M]`, là lựa chọn: gõ chữ đó rồi `Enter`.
+
+| Nhóm | Lệnh tắt |
+|---|---|
+| Vẽ | `L` đường thẳng, `PL` đa tuyến (`A` chuyển sang cung, `L` về đường thẳng, `C` khép kín), `C` đường tròn (`D` nhập đường kính), `A` cung, `REC` chữ nhật, `POL` đa giác đều, `EL` ellipse, `DT` chữ 1 dòng, `T` chữ nhiều dòng |
+| Sửa | `E` xoá, `M` move, `CO` copy, `RO` rotate, `MI` mirror, `SC` scale, `S` stretch, `O` offset, `TR` trim, `EX` extend, `F` bo góc (`R` bán kính, `M` bo nhiều góc), `CHA` chamfer (`D` khoảng vát, `M` nhiều góc), `AR` mảng hàng cột / tròn, `J` join, `X` explode, `MA` chép thuộc tính, `CH` chuyển sang layer khác |
+| Đo | `DI` khoảng cách, `DAN` góc, `DRA` bán kính, `AREA` diện tích và chu vi |
+| Khác | `LA` chọn layer đang vẽ (tên chưa có thì hỏi để tạo), `Z` phóng (`E` xem cả bản vẽ), `U` hoàn tác |
+
+**Nhập điểm**: `x,y` là toạ độ, `@dx,dy` tính từ điểm trước, `@dài<góc` theo góc, hoặc rê chuột về hướng cần đi rồi gõ chiều dài. Dấu thập phân là
+dấu chấm.
+
+**Phím**: `F3` bật / tắt bắt điểm, `F8` vẽ thẳng góc, `Delete` xoá nét đang chọn, `Ctrl+A` chọn hết, `Ctrl+Z` / `Ctrl+Y` hoàn tác / làm lại, `Ctrl+N`
+bản vẽ mới, `Ctrl+O` mở, `Ctrl+S` lưu, `Ctrl+Shift+S` lưu thành file khác, `Ctrl+W` đóng tab.
+
+**Chọn nét**: bấm từng nét; kéo khung trái → phải chỉ lấy nét nằm trọn, phải → trái thì chạm là lấy. Giữ `Shift` để bỏ bớt. Chọn rồi kéo ô vuông trên
+nét để sửa tại chỗ. Lăn chuột để phóng, giữ con lăn để dịch.
+
+**Bảng bên trái**: danh sách layer (bấm con mắt để bật / tắt, bấm ô màu để đổi màu, bấm đúp tên để vẽ trên layer đó), dưới là layer, màu và số đo của nét
+đang chọn, sửa số thì nét đổi theo. Đặt tên layer theo mục "Quy ước tên layer" thì bản vẽ dựng 3D được ngay. Layer tắt **vẫn được dựng 3D**.
+
+**Lưu an toàn**
+- Lần đầu lưu đè lên 1 file, bản cũ được giữ thành `<tên>.dxf.bak`. File đời trước R2007 khi lưu sẽ lên đời R2010.
+- Đang vẽ thì 5 phút tự ghi 1 bản dự phòng; phần mềm bị tắt đột ngột thì lần mở sau hỏi khôi phục.
+- File bị chương trình khác sửa thì có thanh báo để nạp lại; lưu đè thì hỏi trước.
+- Lưu xong, màn hình chính hiện **Cập nhật bản vẽ** nếu đang mở cùng file: bấm vào để dựng lại 3D theo bản vừa sửa.
+
+Chưa làm được: đọc / ghi DWG, layout, xref, vẽ kích thước và hatch (có sẵn trong file thì vẫn giữ nguyên).
+
 ## Thiết kế 3D
 Bấm **Thiết kế 3D** để mở cửa sổ dựng khối kiểu SolidWorks: cây lệnh bên trái, 1 khung 3D, chuột giữa xoay / Ctrl + chuột giữa dịch /
 con lăn phóng như các khung 3D khác.
