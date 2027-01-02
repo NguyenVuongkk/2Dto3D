@@ -282,23 +282,43 @@ def ellipse(c, major, ratio):
     if b > a:                                           # trục nhập vào là trục ngắn
         a, b, rot = b, a, rot + math.pi / 2
     n = 16
+    cur = _ellipse_arcs(a, b, n)
+    while n < 256 and _off_ellipse(cur, a, b) > 0.008:  # elip lớn hoặc dẹt: chia nhỏ thêm
+        n *= 2
+        cur = _ellipse_arcs(a, b, n)
+    cos, sin = math.cos(rot), math.sin(rot)
+    return transform(cur, ((cos, -sin), (sin, cos)), c)
+
+
+def _ellipse_arcs(a, b, n):
+    """Elip nằm ngang tâm (0, 0) chia n khúc, mỗi khúc 2 cung nối tiếp tuyến (biarc)."""
+    def bulge(p, d, m):
+        """Cung từ p tới m, lúc đi ra khỏi p theo hướng d."""
+        w = sub(m, p)
+        return math.tan(math.atan2(cross(d, w), dot(d, w)) / 2)
+
     pts, tans = [], []
     for k in range(n):
         t = TAU * k / n
         pts.append((a * math.cos(t), b * math.sin(t)))
-        tans.append((-a * math.sin(t), b * math.cos(t)))
+        tans.append(unit((-a * math.sin(t), b * math.cos(t))))
     v = []
-    for k in range(n):                                   # mỗi khúc 2 cung nối tiếp tuyến (biarc)
-        p, q, d, e = pts[k], pts[(k + 1) % n], unit(tans[k]), unit(tans[(k + 1) % n])
+    for k in range(n):
+        p, q, d, e = pts[k], pts[(k + 1) % n], tans[k], tans[(k + 1) % n]
         w = sub(q, p)
-        s = add(d, e)
         den = 2 * (1 - dot(d, e))
-        dv = dot(w, s)
+        dv = dot(w, add(d, e))
         h = (-dv + math.sqrt(dv * dv + den * dot(w, w))) / den
         m = mul(add(add(p, mul(d, h)), sub(q, mul(e, h))), 0.5)
-        v.append((*p, tangent_arc(p, d, m)))
-        v.append((*m, -tangent_arc(q, mul(e, -1), m)))
-    return transform(("W", tuple(v), True), *(lambda m, _: (m, c))(*rotation(rot)))
+        v.append((*p, bulge(p, d, m)))
+        v.append((*m, -bulge(q, mul(e, -1), m)))
+    return ("W", tuple(v), True)
+
+
+def _off_ellipse(cur, a, b) -> float:
+    """Chỗ nét lệch khỏi elip nhiều nhất."""
+    x, y = np.array([at(p, t) for p in prims(cur) for t in (0.25, 0.5, 0.75)]).T / ((a,), (b,))
+    return float((np.abs(x * x + y * y - 1) / (2 * np.hypot(x / a, y / b))).max())
 
 
 def nearest(cur, p):

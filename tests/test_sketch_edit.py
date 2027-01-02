@@ -228,3 +228,54 @@ def test_bao_loi_deu_co_ban_dich():
                 for a in n.args:
                     if isinstance(a, ast.Constant) and isinstance(a.value, str):
                         assert a.value in ZH or a.value in MINE, a.value
+
+
+def _lech_elip(poly, c, a, b, rot, n=360):
+    """Khoảng cách lớn nhất từ n điểm của nét tới elip thật (bán trục a, b, xoay rot)."""
+    ps = sk.prims(poly)
+    worst = 0.0
+    for k in range(n):
+        s = k / n * len(ps)
+        x, y = sk.sub(sk.at(ps[int(s)], s % 1), c)
+        x, y = x * math.cos(rot) + y * math.sin(rot), y * math.cos(rot) - x * math.sin(rot)
+        t = math.atan2(y / b, x / a)
+        for _ in range(20):                            # Newton: chân đường vuông góc hạ xuống elip
+            dx, dy = a * math.cos(t) - x, b * math.sin(t) - y
+            g = -dx * a * math.sin(t) + dy * b * math.cos(t)
+            t -= g / ((a * math.sin(t)) ** 2 + (b * math.cos(t)) ** 2 - dx * a * math.cos(t) - dy * b * math.sin(t))
+        worst = max(worst, math.hypot(a * math.cos(t) - x, b * math.sin(t) - y))
+    return worst
+
+
+@pytest.mark.parametrize("major, ratio", [((10, 2), 0.5), ((0, 3), 1.0), ((150, 0), 0.3), ((-60, 90), 0.08), ((4, 1), 2.5)])
+def test_ellipse(major, ratio):
+    e = sk.ellipse((3, 4), major, ratio)
+    a = math.hypot(*major)
+    assert sk.is_closed(e)
+    assert _lech_elip(e, (3, 4), a, a * ratio, sk.angle(major)) < 0.01
+    ps = sk.prims(e)
+    for p, q in zip(ps, ps[1:] + ps[:1]):              # nối khít và trơn
+        assert sk.dist(sk.at(p, 1), sk.at(q, 0)) < 1e-6
+        turn = (p[3] + p[4] - q[3]) % sk.TAU
+        assert min(turn, sk.TAU - turn) < 1e-6
+    assert area([e]) == pytest.approx(math.pi * a * a * ratio, rel=2e-3)
+
+
+def test_ellipse_khong_hop_le():
+    with pytest.raises(SketchError):
+        sk.ellipse((0, 0), (0, 0), 0.5)
+
+
+def test_dan_ellipse(tmp_path):
+    """Chép elip trọn vòng trong AutoCAD rồi dán vào sketch."""
+    import ezdxf
+
+    from jig2d3d.core import cad_paste as cp
+    doc = ezdxf.new()
+    doc.modelspace().add_ellipse((3, 4), (10, 2), 0.5)
+    path = tmp_path / "chep.dxf"
+    doc.saveas(path)
+    got = cp.read_clip({"AutoCAD.r22": str(path).encode("utf-16-le") + b"\0\0"})
+    assert not got.skipped
+    curves = [c for c, _ in got.curves]
+    assert area(curves) == pytest.approx(math.pi * 104 * 0.5, rel=2e-3)
