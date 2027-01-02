@@ -70,7 +70,7 @@ def test_cen(d):
     la(bat(d, (3.2, 4.1)), (3, 4), "CEN")
     la(bat(d, (100.2, 0.1)), (100, 0), "CEN")
     la(bat(d, (5, -100 + 5 * 0.99 / 0.2 + 0.1)), (5, -100 + 5 * 0.99 / 0.2), "CEN")
-    assert bat(d, (5, 4.1), "CEN") is None
+    assert bat(d, (4.2, 4.1), "CEN") is None
 
 
 def test_qua(d):
@@ -121,8 +121,41 @@ def test_nea(d):
     line(d, (0, 0), (10, 0))
     tron(d, (20, 0), 5)
     la(bat(d, (3.3, 0.2)), (3.3, 0), "NEA")
-    la(bat(d, (20 + 3 * 1.02, 4 * 1.02)), (23, 4), "NEA")
+    la(bat(d, (20 + 3 * 1.02, 4 * 1.02), "NEA"), (23, 4), "NEA")
     assert bat(d, (3.3, 0.6)) is None
+
+
+def test_cen_khi_re_len_duong_tron(d):
+    """Như AutoCAD: con trỏ nằm trên đường tròn, cung là bắt tâm; gần điểm 1/4 thì điểm 1/4 hơn."""
+    tron(d, (20, 0), 5)
+    them(d, "ARC", {"center": (100, 0), "radius": 50, "start_angle": 80, "end_angle": 100})
+    la(bat(d, (23.1, 4.1)), (20, 0), "CEN")
+    la(bat(d, (24.9, 0.3)), (25, 0), "QUA")
+    la(bat(d, (100 + 50 * math.cos(1.5), 50 * math.sin(1.5))), (100, 0), "CEN")
+    assert bat(d, (22, 2)) is None                              # trong lòng, xa cả nét lẫn tâm
+    assert bat(d, (23.1, 4.1), ("QUA", "NEA"))[1] == "NEA"
+    tron(d, (20, 0), 4.5)
+    tron(d, (19, 0), 5)
+    la(bat(d, (20 - 3, 4), reach=1), (20, 0), "CEN")            # nhiều đường tròn: lấy đường gần con trỏ nhất
+
+
+def test_cen_khi_re_len_elip(d):
+    them(d, "ELLIPSE", {"center": (50, 0), "major_axis": (10, 0), "ratio": 0.5})
+    la(bat(d, (50 + 10 * math.cos(1), 5 * math.sin(1) + 0.1)), (50, 0), "CEN")
+    assert bat(d, (53, 1)) is None
+
+
+def test_cen_va_tan_per_khi_co_base(d):
+    """Có base: TAN / PER chỉ hơn tâm khi điểm của nó gần con trỏ hơn (khoảng cách tới đường tròn + nửa reach)."""
+    tron(d, (10, 0), 5)
+    goc = lambda do: (10 + 5 * math.cos(math.radians(do)), 5 * math.sin(math.radians(do)))  # noqa: E731
+    base, t = (0, 0), (7.5, 4.330127019)                        # tiếp điểm ở góc 120 độ
+    la(bat(d, goc(119), base=base), t, "TAN")                   # cách tiếp điểm 0,09
+    la(bat(d, goc(116), base=base), (10, 0), "CEN")             # cách 0,35: trong reach 0,5 nhưng xa hơn nửa reach
+    la(bat(d, goc(116), ("PER", "TAN"), base=base), t, "TAN")
+    b2 = (10 + 9 * math.cos(1), 9 * math.sin(1))
+    chan = (10 + 5 * math.cos(1), 5 * math.sin(1))
+    la(bat(d, (chan[0] + 0.05, chan[1]), base=b2), chan, "PER")
 
 
 def test_uu_tien(d):
@@ -152,7 +185,7 @@ def test_ellipse_spline_chu(d):
     la(bat(d, (-10.1, 0)), (-10, 0), "END")
     la(bat(d, (0.1, 5.1)), (0, 5), "MID")
     la(bat(d, (50.1, 0.1)), (50, 0), "CEN")
-    assert bat(d, (60, 0)) is None                              # elip trọn vòng không có đầu mút
+    assert bat(d, (60, 0), ("END", "MID")) is None                              # elip trọn vòng không có đầu mút
     them(d, "SPLINE", {"degree": 3}, control_points=[(0, 20), (5, 30), (10, 10), (15, 20)], knots=[0, 0, 0, 0, 1, 1, 1, 1])
     la(bat(d, (0.1, 20.1)), (0, 20), "END")
     la(bat(d, (15.1, 20.1)), (15, 20), "END")
@@ -206,6 +239,13 @@ def test_int_giua_block_va_net_le(khoi):
     la(Space(d).snap((1002.1, 2.1), 0.3), (1002, 2), "INT")
 
 
+def test_re_len_duong_tron_trong_block(khoi):
+    chen(khoi, "B", (1000, 0))
+    la(bat(khoi, (1100 - 9, 23)), (1095, 20), "CEN")            # điểm (23, 9) trên đường tròn của A
+    chen(khoi, "A", (0, 200), xscale=2)
+    la(bat(khoi, (46, 209)), (40, 205), "CEN")                  # thành elip
+
+
 def test_diem_chen(khoi):
     """Điểm chèn nằm xa hình của block vẫn bắt được, block con cũng vậy."""
     d = khoi
@@ -232,6 +272,44 @@ def test_net_an_trong_block_khong_bat(d):
     sp.sync()
     assert sp.pick((10.5, 5), 0.3) is None and sp.snap((11, 5), 0.3) is None
     assert sp.pick((10.5, 0), 0.3) is e
+
+
+@pytest.mark.parametrize("long_nhau", [False, True])
+def test_block_tren_layer_tat_hay_dong_bang(d, long_nhau):
+    """Như AutoCAD: layer của block tắt thì chỉ mất nét theo layer đó, đóng băng thì mất cả block."""
+    d.add_layer("L1")
+    d.add_layer("L2")
+    b = d.doc.blocks.new("K")
+    b.add_line((0, 0), (1, 0))
+    b.add_line((0, 5), (1, 5), dxfattribs={"layer": "L2"})
+    d.doc.blocks.new("CHI 0").add_line((0, 9), (1, 9))
+    if long_nhau:
+        for ten in ("K", "CHI 0"):
+            d.doc.blocks.new(f"CHA {ten}").add_blockref(ten, (0, 0), dxfattribs={"layer": "L1"})
+        e, trong = chen(d, "CHA K", (0, 0)), chen(d, "CHA CHI 0", (0, 0))
+    else:
+        e, trong = chen(d, "K", (0, 0), layer="L1"), chen(d, "CHI 0", (0, 0), layer="L1")
+    sp = Space(d)
+    assert sp.pick((0.5, 0), 0.3) is e and sp.pick((0.5, 9), 0.3) is trong
+    d.set_layer("L1", on=False)
+    sp.sync()
+    assert sp.pick((0.5, 0), 0.3) is None and sp.pick((0.5, 9), 0.3) is None
+    assert sp.pick((0.5, 5), 0.3) is e and sp.snap((1, 5), 0.3)[1] == "END"
+    assert sp.window((-1, -1), (20, 20)) == [e] and len(sp.parts(e.dxf.handle)) == 1
+    d.set_layer("L1", on=True, frozen=True)
+    sp.sync()
+    assert sp.pick((0.5, 5), 0.3) is None and sp.snap((1, 5), 0.3) is None
+    assert sp.window((-1, -1), (20, 20)) == [] and sp.parts(e.dxf.handle) == []
+
+
+def test_block_co_net_hong_van_chon_va_bat_diem(d):
+    b = d.doc.blocks.new("K")
+    b.add_ellipse((0, 0), (0, 0, 5), 0.5)
+    b.add_line((0, 0), (10, 0))
+    e = chen(d, "K", (0, 0))
+    sp = Space(d)
+    assert sp.pick((3, 0), 0.3) is e and sp.window((-1, -1), (20, 20)) == [e]
+    la(sp.snap((10, 0.1), 0.3), (10, 0), "END")
 
 
 # ---------------------------------------------------------------- chọn
@@ -379,6 +457,30 @@ def test_toc_do(d):
     for reach in (0.5, 50):                                     # phóng to vừa phải; thu nhỏ cả nghìn nét quanh con trỏ
         for kinds in (SNAPS, ("INT", "NEA")):
             ms = _trung_vi(lambda k: sp.snap((200 + k * 1.7, 150 + k), reach, kinds, (0, 0)))
+            assert ms < 16, (reach, kinds)
+
+
+def _vuong_chong(d, n=900):
+    """n hình vuông 5 mm chồng lên nhau quanh (0, 0), và 1 nét dài có đầu mút ở gần đó."""
+    with d.step("Vẽ"):
+        for k in range(n):
+            x, y = -1 - k % 30 * 0.1, -1 - k // 30 * 0.1
+            d.add("LWPOLYLINE", {}, points=[(x, y), (x + 5, y), (x + 5, y + 5), (x, y + 5)], closed=True)
+    line(d, (0.01, 0.01), (300, 200))
+
+
+@pytest.mark.parametrize("reach", [0.5, 3, 20])
+def test_nhieu_net_chong_khong_bo_sot(d, reach):
+    _vuong_chong(d)
+    la(Space(d).snap((0, 0), reach, ("END",)), (0.01, 0.01), "END")
+
+
+def test_toc_do_nhieu_net_chong(d):
+    _vuong_chong(d)
+    sp = Space(d)
+    for reach in (0.5, 20):
+        for kinds in (SNAPS, ("INT",)):
+            ms = _trung_vi(lambda k: sp.snap((k * 0.03, k * 0.02), reach, kinds, (-50, 9)))
             assert ms < 16, (reach, kinds)
 
 

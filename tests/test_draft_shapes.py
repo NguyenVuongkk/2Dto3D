@@ -5,8 +5,10 @@ import math
 import ezdxf.bbox
 import numpy as np
 import pytest
+from ezdxf.entities import factory
 from ezdxf.math import Matrix44, Vec3
 from ezdxf.path import make_path
+from ezdxf.xclip import XClip
 
 from jig2d3d.core import sketch_geo as sk
 from jig2d3d.core.draft import shapes as sh
@@ -464,3 +466,67 @@ def test_ghi_cung_quet_am(d, dau, quet, ext):
         moi = sh.new_from(d, am)
     for x in (e, moi):
         assert so(sh.curve_of(x)) == pytest.approx(so(duong))
+
+
+# ---------------------------------------------------------------- nét hỏng trong block
+
+HONG = {
+    "block khong co": lambda b: b.add_blockref("KHONG CO", (0, 0)),
+    "spline khong diem": lambda b: b.add_entity(factory.new("SPLINE", {"degree": 3})),
+    "elip truc song song phap tuyen": lambda b: b.add_ellipse((0, 0), (0, 0, 5), 0.5),
+}
+
+
+@pytest.mark.parametrize("ten", HONG)
+def test_net_hong_trong_block(d, caplog, ten):
+    """1 nét hỏng chỉ mất chính nó; nét đứng trước và sau trong block vẫn đủ."""
+    b = d.doc.blocks.new("K")
+    b.add_line((0, 0), (1, 0))
+    HONG[ten](b)
+    b.add_line((0, 1), (1, 1))
+    e = them(d, "INSERT", {"name": "K", "insert": (0, 0)})
+    assert set(_theo_y(d, e)) == {0, 1} and caplog.records
+
+
+@pytest.mark.parametrize("ten", HONG)
+def test_hong_trong_block_con(d, ten):
+    """Block con hỏng giữa chừng: nét đứng sau ở block ngoài vẫn đúng màu và layer."""
+    d.add_layer("F2", 1)
+    d.add_layer("B1", 3)
+    con = _khoi(d, "CON", {"layer": "0"})
+    HONG[ten](con)
+    cha = d.doc.blocks.new("CHA")
+    cha.add_blockref("CON", (0, 0), dxfattribs={"layer": "F2", "color": 2})
+    cha.add_blockref("KHONG CO", (0, 0), dxfattribs={"layer": "F2", "color": 2})
+    for y, mau in ((5, 256), (6, 0)):
+        cha.add_line((0, y), (1, y), dxfattribs={"layer": "0", "color": mau})
+    e = them(d, "INSERT", {"name": "CHA", "insert": (0, 0), "layer": "B1", "color": 5})
+    assert _theo_y(d, e) == {0: ((255, 0, 0), "F2"), 5: ((0, 255, 0), "B1"), 6: ((0, 0, 255), "B1")}
+
+
+def test_khung_cat_khong_con_lai_sau_khi_hong(d, monkeypatch):
+    """Block con bị cắt bằng XCLIP mà hỏng giữa chừng: khung cắt không được áp lên nét đứng sau."""
+    _khoi(d, "CON", {})
+    cha = d.doc.blocks.new("CHA")
+    XClip(cha.add_blockref("CON", (0, 0))).set_block_clipping_path([(0, -1), (0.5, 1)])
+    cha.add_line((0, 5), (1, 5))
+    e = them(d, "INSERT", {"name": "CHA", "insert": (0, 0)})
+    assert [p[:, 0].max() for p in sh.outline(d, e) if p[0][1] == 0 and len(p) == 2] == [0.5]
+    monkeypatch.setattr(XClip, "get_xclip_frame_policy", lambda self: 1 / 0)
+    assert [p.tolist() for p in sh.outline(d, e)][-1] == [[0, 5], [1, 5]]
+
+
+def test_block_chua_chinh_no(d):
+    """Block tự chứa chính nó 2 lần: không treo, nét thường trong đó vẫn hiện."""
+    b = _khoi(d, "VONG", {})
+    b.add_blockref("VONG", (0, 5))
+    b.add_blockref("VONG", (0, 9))
+    e = them(d, "INSERT", {"name": "VONG", "insert": (0, 0)})
+    assert set(_theo_y(d, e)) == {0}
+
+
+def test_loi_bat_diem_khong_lam_mat_hinh(d, monkeypatch):
+    monkeypatch.setattr(sh, "_ellipse_marks", lambda e: 1 / 0)
+    e = chen(d, lambda b: b.add_ellipse((0, 0), (3, 0), 0.5))
+    lines, curves = sh.detail(d, e)
+    assert lines and curves == []

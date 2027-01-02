@@ -17,6 +17,7 @@ from ezdxf.addons.drawing.gfxproxy import DXFGraphicProxy
 from ezdxf.addons.drawing.properties import layer_key
 from ezdxf.colors import aci2rgb, int2rgb
 from ezdxf.entities import Dimension, DXFEntity, DXFGraphic, Insert, Text
+from ezdxf.explode import virtual_block_reference_entities
 from ezdxf.path import from_vertices
 
 from .. import sketch_geo as sk
@@ -82,7 +83,16 @@ def _vertices(e) -> list:
 
 def snap_curves(e) -> list[tuple]:
     """Hình để bắt điểm vào chính e, không mở block: nét như `curve_of`, và điểm riêng lẻ (loại bắt điểm, điểm) của ellipse,
-    spline, chữ, block. LINE có 2 đầu khác cao độ: lấy hình chiếu."""
+    spline, chữ, block; ellipse trọn vòng có thêm ("RIM", tâm, các điểm trên đường). LINE có 2 đầu khác cao độ: lấy hình
+    chiếu. Nét hỏng -> danh sách rỗng: vẫn có thể vẽ được."""
+    try:
+        return _snap_curves(e)
+    except Exception as err:
+        LOG.info("Không bắt điểm được vào nét %s: %s", e, err)
+        return []
+
+
+def _snap_curves(e) -> list[tuple]:
     kind, dxf = e.dxftype(), e.dxf
     if kind == "LINE":
         return [("L", (dxf.start.x, dxf.start.y), (dxf.end.x, dxf.end.y))]
@@ -116,6 +126,8 @@ def _ellipse_marks(e) -> list[tuple]:
         run = np.concatenate(([0.0], np.cumsum(speed[1:] + speed[:-1])))
         mid = np.interp(run[-1] / 2, run, t)            # giữa theo độ dài, không theo tham số
         out += [_mark(k, c + a * math.cos(u) + b * math.sin(u)) for k, u in (("END", t0), ("END", t0 + span), ("MID", mid))]
+    else:
+        out.append(("RIM", out[0][1], [(p.x, p.y) for p in e.flattening(SAG)]))
     return out
 
 
@@ -298,6 +310,12 @@ class _Collector(Backend):
         if v:
             self._add([*v, v[0]], properties)
 
+    def enter_entity(self, entity, properties):
+        pass                                # không giữ chồng nét đang vẽ: nét hỏng giữa chừng sẽ làm nó lệch
+
+    def exit_entity(self, entity):
+        pass
+
     def draw_image(self, image_data, properties):
         pass
 
@@ -306,6 +324,41 @@ class _Collector(Backend):
 
     def clear(self):
         self.parts = []
+
+
+class _OneChild:
+    """Đóng vai INSERT của block chỉ có 1 nét, cho `virtual_block_reference_entities`."""
+
+    def __init__(self, child, m):
+        self.block, self.matrix44 = lambda: [child], lambda: m
+
+    def dxftype(self) -> str:
+        return "INSERT"
+
+
+class _SafeInsert(Insert):
+    """INSERT mở từng nét con riêng: nét không đổi toạ độ được thì chỉ mất nét đó, ezdxf thì bỏ luôn các nét đứng sau."""
+
+    @classmethod
+    def of(cls, insert: Insert) -> _SafeInsert:
+        """Dùng chung dữ liệu với insert, chỉ khác cách mở block."""
+        safe = cls.__new__(cls)
+        safe.__dict__ = insert.__dict__
+        return safe
+
+    def virtual_entities(self, *, skipped_entity_callback=None, redraw_order=False):
+        block = self.block()
+        if block is None:
+            LOG.warning("Không có block '%s'", self.dxf.name)
+            return
+        m = self.matrix44()
+        for child in block:
+            try:
+                for e in virtual_block_reference_entities(_OneChild(child, m), skipped_entity_callback=skipped_entity_callback):
+                    e.set_source_block_reference(self)
+                    yield e
+            except Exception as err:
+                LOG.warning("Bỏ qua nét hỏng %s trong block '%s': %s", child, self.dxf.name, err)
 
 
 class _Drawer(Frontend):
@@ -317,6 +370,7 @@ class _Drawer(Frontend):
         self.frozen = {layer_key(la.dxf.name) for la in draft.doc.layers if la.is_frozen()}
         self.out = _Collector()
         self.curves: list[tuple] = []
+        self.opened: list[str] = []         # các block đang mở, ngoài vào trong
         config = Configuration(line_policy=LinePolicy.SOLID, text_policy=TextPolicy.OUTLINE, max_flattening_distance=SAG,
                                hatch_policy=HatchPolicy.SHOW_OUTLINE, image_policy=ImagePolicy.RECT)
         # bảng màu in rỗng: khỏi đi tìm file .ctb, giữ đúng màu của nét
@@ -330,6 +384,21 @@ class _Drawer(Frontend):
         self.draw_entity(e, self.ctx.resolve_all(e))
         return self.out.parts, self.curves
 
+    def draw_entities(self, entities, *, filter_func=None):
+        """Nét con của block: nét nào hỏng chỉ bỏ nét đó, trạng thái đang dở của nó trả lại như trước."""
+        ctx, clips, opened = self.ctx, self.pipeline.clipping_portal, len(self.opened)
+        states, depth = len(ctx._saved_states), clips.stack_depth
+        for e in entities:
+            try:
+                super().draw_entities([e], filter_func=filter_func)
+            except Exception as err:
+                LOG.warning("Bỏ qua nét hỏng %s trong block: %s", e, err)
+                while len(ctx._saved_states) > states:
+                    ctx.pop_state()
+                while clips.stack_depth > depth:
+                    clips.pop()
+                del self.opened[opened:]
+
     def draw_entity(self, entity, properties):
         layer = layer_key(properties.layer)
         if isinstance(entity, Insert) and self.ctx.inside_block_reference and layer in self.frozen:
@@ -340,6 +409,15 @@ class _Drawer(Frontend):
         super().draw_entity(entity, properties)
 
     def draw_composite_entity(self, entity, properties):
+        if isinstance(entity, Insert):
+            name = entity.dxf.name.lower()
+            if name in self.opened:
+                LOG.warning("Block '%s' chứa chính nó", entity.dxf.name)
+                return
+            self.opened.append(name)
+            super().draw_composite_entity(_SafeInsert.of(entity), properties)
+            self.opened.pop()
+            return
         if not isinstance(entity, Dimension):
             super().draw_composite_entity(entity, properties)
             return
