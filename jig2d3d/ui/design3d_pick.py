@@ -360,7 +360,7 @@ class PickMixin:
 
     def _ask_number(self, box, title: str):
         """Bấm vào mũi tên: ô nhập số ngay tại con trỏ."""
-        return lambda pos: self.popup_number(pos, box.value(), "mm", box.setValue, None, tr(title))
+        return lambda pos: self.popup_number(pos, box.value(), "", box.setValue, None, tr(title))
 
     def _levels(self, frame) -> list:
         """Cao độ các đỉnh của khối so với mặt vẽ, để kéo tới là bắt vào."""
@@ -394,13 +394,13 @@ class PickMixin:
             self._live(lambda: panel.depth.setValue(abs(v) / k))
         if f.end in (p3.BLIND, p3.MID):
             out.append(Arrow(at, frame.n, way * f.depth * k, drag, self._ask_number(panel.depth, "Chiều sâu"),
-                             lambda v: fmt(abs(v) / k) + " mm", levels))
+                             lambda v: fmt(abs(v) / k), levels))
         if f.end2 == p3.BLIND:
             def drag2(v):
                 least = step_for(self.view.per_px())
                 self._live(lambda: panel.depth2.setValue(max(-v * way, least)))
             out.append(Arrow(at, frame.n, -way * f.depth2, drag2, self._ask_number(panel.depth2, "Chiều sâu"),
-                             lambda v: fmt(abs(v)) + " mm", levels))
+                             lambda v: fmt(abs(v)), levels))
         return out
 
     def _hole_grips(self, f) -> tuple:
@@ -412,7 +412,7 @@ class PickMixin:
             def deep(v):
                 self._live(lambda: self.panel.depth.setValue(max(v, step_for(self.view.per_px()))))
             arrows.append(Arrow(frame.to3d(spots[0])[0], frame.n * s, f.depth, deep, self._ask_number(self.panel.depth, "Chiều sâu"),
-                                lambda v: fmt(v) + " mm", [x * s for x in self._levels(frame) if x * s > 0]))
+                                lambda v: fmt(v), [x * s for x in self._levels(frame) if x * s > 0]))
 
         def mover(i):
             def go(pos):
@@ -441,7 +441,7 @@ class PickMixin:
                     back.blockSignals(False)
                 self._live(lambda: step.setValue(abs(v)))
             arrows.append(Arrow(c, way, f.steps[k] * (-1 if f.backs[k] else 1), drag, self._ask_number(step, "Khoảng cách"),
-                                lambda v: fmt(abs(v)) + " mm"))
+                                lambda v: fmt(abs(v))))
         return arrows, dots if len(dots) <= 400 else []
 
     def _toggle_skip(self, key):
@@ -462,5 +462,5 @@ class PickMixin:
                 panel.flip.setChecked(v < 0)
                 panel.flip.blockSignals(False)
             self._live(lambda: panel.size.setValue(abs(v)))
-        return [Arrow(at, a.n, -f.dist if f.flip else f.dist, drag, self._ask_number(panel.size, "Khoảng cách"), lambda v: fmt(abs(v)) + " mm",
+        return [Arrow(at, a.n, -f.dist if f.flip else f.dist, drag, self._ask_number(panel.size, "Khoảng cách"), lambda v: fmt(abs(v)),
                       self._levels(a))]

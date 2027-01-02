@@ -319,7 +319,7 @@ class DimMixin:
             self.say(tr("Đây là kích thước tham chiếu: số chạy theo hình, không sửa được."), "warning")
             return
         at = pos if pos is not None else self._scene().dims[k].at
-        self.popup_number(at, sr.measure(self.geo, r), "°" if r.kind == "ANG" else "mm",
+        self.popup_number(at, sr.measure(self.geo, r), "°" if r.kind == "ANG" else "",
                           lambda v: self.set_dim(k, r, v, keep), title=tr(NAMES[r.kind]))
 
     def set_dim(self, k: int, rule: sr.Rule, v: float, keep: bool = False) -> bool:

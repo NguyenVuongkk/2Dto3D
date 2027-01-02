@@ -151,7 +151,7 @@ class SketchPanel(Panel):
             w = CountBox(now, int(kind[1:]), 500)
         else:
             least, most = {"mm": (0.001, 1e4), "+-": (-1e4, 1e4), "deg": (0.001, 360.0)}[kind]
-            w = NumberBox(now, "°" if kind == "deg" else " mm", most, least)
+            w = NumberBox(now, "°" if kind == "deg" else "", most, least)
         w.valueChanged.connect(put)
         self.options.addRow(name, w)
 
