@@ -81,11 +81,11 @@ def test_o_so_nhan_phep_tinh():
     b = NumberBox(10)
     b.selectAll()
     QtTest.QTest.keyClicks(b, "100/8+0,5")
-    assert b.value() == 13 and b.text() == "100/8+0,5 mm"
+    assert b.value() == 13 and b.text() == "100/8+0,5"
     b.interpretText()
     b.lineEdit().setText("abc")
     b.interpretText()
-    assert b.value() == 13 and b.text() == "13 mm"
+    assert b.value() == 13 and b.text() == "13"
     assert step_for(0.01) == 0.1 and step_for(0.05) == 0.5 and step_for(0.2) == 1 and rounded(12.4, 0.5) == 12.5 and signed(0.0, 1) == 1
 
 

@@ -95,7 +95,7 @@ class FeaturePanel(Panel):
         self.refresh()
 
     # --- các ô dùng chung
-    def _spin(self, v, unit=" mm", most=100000.0, least=0.0) -> NumberBox:
+    def _spin(self, v, unit="", most=100000.0, least=0.0) -> NumberBox:
         s = NumberBox(v, unit, most, least)
         s.valueChanged.connect(self._emit)
         return s

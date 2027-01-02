@@ -44,7 +44,7 @@ def number(text: str) -> float | None:
 class NumberBox(QtWidgets.QDoubleSpinBox):
     """Ô số lớn: gõ được phép tính, dấu phẩy hay chấm đều hiểu. Con lăn chỉ đổi số khi ô đang được gõ."""
 
-    def __init__(self, value: float, unit: str = " mm", most: float = 100000.0, least: float = 0.0):
+    def __init__(self, value: float, unit: str = "", most: float = 100000.0, least: float = 0.0):
         super().__init__()
         self.setLocale(QtCore.QLocale.c())
         self.setGroupSeparatorShown(False)
