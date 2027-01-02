@@ -1,0 +1,442 @@
+"""Bản vẽ đang mở ở Thiết kế 2D: bọc tài liệu ezdxf để mọi thay đổi đều hoàn tác được và lưu không mất dữ liệu.
+
+Nét luôn là chính đối tượng trong tài liệu ezdxf: hoàn tác đổ trạng thái cũ về đúng nét ấy, không tạo nét mới, nên handle
+và mọi liên kết tới nét còn nguyên. Mỗi bước là danh sách việc đã làm (`_flip` đổi 1 việc thành việc ngược lại), công bỏ ra
+chỉ theo số nét bị đụng tới chứ không theo cỡ bản vẽ."""
+from __future__ import annotations
+
+import io
+import os
+import pickle
+import shutil
+import time
+from bisect import bisect_left
+from contextlib import contextmanager
+
+import ezdxf
+from ezdxf.document import Drawing
+from ezdxf.entities import DXFEntity, factory
+from ezdxf.lldxf.validator import is_valid_layer_name
+
+LOG_MAX = 200_000               # nhật ký thay đổi dài hơn mức này thì bỏ, nơi dùng dựng lại hết
+
+
+class DraftError(ValueError):
+    """Không làm được; nội dung hiện thẳng cho người dùng."""
+
+
+# ---------------------------------------------------------------- chép trạng thái nét
+
+class _Pickler(pickle.Pickler):
+    """Chép sâu dữ liệu của 1 nét nhưng nét khác và tài liệu mà nó trỏ tới thì giữ nguyên, không chép theo."""
+
+    def __init__(self, fh, refs: list):
+        super().__init__(fh, pickle.HIGHEST_PROTOCOL)
+        self.refs = refs
+
+    def persistent_id(self, obj):
+        if isinstance(obj, (DXFEntity, Drawing)):
+            self.refs.append(obj)
+            return len(self.refs) - 1
+        return None
+
+
+class _Unpickler(pickle.Unpickler):
+    def __init__(self, fh, refs: list):
+        super().__init__(fh)
+        self.refs = refs
+
+    def persistent_load(self, pid):
+        return self.refs[pid]
+
+
+def _clone(value):
+    if value is None or isinstance(value, (str, int, float, bytes, DXFEntity, Drawing)):
+        return value
+    fh, refs = io.BytesIO(), []
+    _Pickler(fh, refs).dump(value)
+    fh.seek(0)
+    return _Unpickler(fh, refs).load()
+
+
+def _parts(e: DXFEntity) -> list[DXFEntity]:
+    """Nét và những nét con đổi theo nó: ATTRIB, VERTEX, cột MTEXT, hình của kích thước."""
+    out = [e]
+    if hasattr(e, "process_sub_entities"):
+        e.process_sub_entities(lambda sub: out.extend(_parts(sub)))
+    if hasattr(e, "get_geometry_block"):
+        for sub in e.get_geometry_block() or ():
+            out.extend(_parts(sub))
+    return out
+
+
+def _snapshot(e: DXFEntity) -> list[tuple[DXFEntity, dict]]:
+    # dxf chỉ chứa giá trị không đổi được nên chép nông là đủ
+    return [(x, {k: v.copy(x) if k == "dxf" else _clone(v) for k, v in vars(x).items()}) for x in _parts(e)]
+
+
+def _swap(saved: list[tuple[DXFEntity, dict]]) -> list[tuple[DXFEntity, dict]]:
+    """Đổ trạng thái đã chép về nét -> trạng thái vừa bị thay."""
+    now = []
+    for e, state in saved:
+        now.append((e, vars(e)))
+        e.__dict__ = state
+        if e.is_alive:                          # nét con bị lệnh sửa huỷ thì có thể đã ra khỏi kho
+            e.doc.entitydb[e.dxf.handle] = e
+    return now
+
+
+# ---------------------------------------------------------------- ghi file
+
+def _put(path: str, write):
+    """write(tệp tạm) rồi đổi tên đè lên `path` (như safe_file.write_text). Lỗi thì `path` còn nguyên, không để lại tệp tạm."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    if len(os.path.abspath(tmp)) >= 260:
+        tmp = os.path.join(os.path.dirname(path), f"~{os.getpid()}.tmp")
+    try:
+        write(tmp)
+        for wait in (0.05, 0.1, 0.2, None):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    except BaseException as e:
+        _discard(tmp)
+        if isinstance(e, OSError):
+            raise type(e)(e.errno, e.strerror, path) from e     # báo tên file thật, không phải file tạm
+        raise
+
+
+def _discard(path: str):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _check_color(color: int):
+    if not 1 <= color <= 255:
+        raise DraftError("Màu layer phải từ 1 đến 255.")
+
+
+class _Step:
+    """1 bước hoàn tác. Mỗi việc trong `ops` là 1 trong các dạng:
+    ("add" | "del", nét, số thứ tự), ("edit", nét hoặc layer, trạng thái cũ), ("layer+" | "layer-", layer)."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.ops: list[tuple] = []
+        self.saved: set[DXFEntity] = set()      # nét đã chép trạng thái trong bước này
+
+
+class Draft:
+    def __init__(self, doc: Drawing, path: str | None = None):
+        self.doc = doc
+        self.path = path
+        self._msp = doc.modelspace()
+        self._msp.purge()
+        # nét trong modelspace luôn xếp tăng theo số này: tìm chỗ 1 nét không phải dò cả danh sách
+        self._order = {e: n for n, e in enumerate(self._msp)}
+        self._next = len(self._order)
+        self._undo: list[_Step] = []
+        self._redo: list[_Step] = []
+        self._open: _Step | None = None
+        self._at_save: _Step | None = None      # bước cuối cùng lúc lưu
+        self._log: list[tuple[str, bool]] = []  # (handle, còn trong bản vẽ) kể từ rev = _log_from
+        self._log_from = 0
+
+    @classmethod
+    def new(cls) -> Draft:
+        doc = ezdxf.new("R2010")
+        doc.units = ezdxf.units.MM
+        return cls(doc)
+
+    @classmethod
+    def open(cls, path: str) -> Draft:
+        """File không đọc được thì ném OSError; đọc được mà nội dung sai thì DraftError."""
+        with open(path, "rb"):                  # ezdxf báo 'không phải DXF' cũng bằng OSError
+            pass
+        try:
+            doc = ezdxf.readfile(path)
+        except (OSError, ezdxf.DXFError, ValueError) as e:
+            if isinstance(e, OSError) and e.errno is not None:
+                raise
+            raise DraftError("Không đọc được file DXF.") from e
+        return cls(doc, path)
+
+    # ------------------------------------------------------------ lưu
+
+    def save(self, path: str | None = None) -> None:
+        """Lần đầu đè lên 1 file thì giữ bản cũ thành '<tên>.dxf.bak'. Không ghi được: ném OSError, file cũ còn nguyên."""
+        self._idle()
+        path = path or self.path
+        if not path:
+            raise DraftError("Bản vẽ chưa có tên file.")
+        bak = path + ".bak"
+        keep = os.path.exists(path) and not os.path.exists(bak)
+        try:
+            if keep:
+                _put(bak, lambda tmp: shutil.copy2(path, tmp))
+            self.write_copy(path)
+        except BaseException as e:
+            if keep:
+                _discard(bak)
+            if isinstance(e, OSError):
+                raise type(e)(e.errno, e.strerror, path) from e
+            raise
+        self.path = self.doc.filename = path
+        self._at_save = self._undo[-1] if self._undo else None
+
+    def write_copy(self, path: str) -> None:
+        """Ghi bản vẽ ra `path`; bản đang mở vẫn là file cũ, vẫn tính là chưa lưu."""
+        groups = [(g, g._data) for _, g in self.doc.groups]
+        try:
+            _put(path, self._write)
+        finally:
+            for g, data in groups:              # lúc ghi ezdxf bỏ nét đã xoá khỏi nhóm: trả lại để còn hoàn tác
+                g._data = data
+
+    def _write(self, tmp: str):
+        with open(tmp, "wt", encoding=self.doc.output_encoding, errors="dxfreplace") as fh:
+            self.doc.write(fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+    @property
+    def dirty(self) -> bool:
+        if self._open and self._open.ops:
+            return True
+        return (self._undo[-1] if self._undo else None) is not self._at_save
+
+    # ------------------------------------------------------------ bước, hoàn tác
+
+    @contextmanager
+    def step(self, name: str):
+        """1 bước hoàn tác. Lỗi bên trong thì bản vẽ trở lại như trước bước."""
+        self._idle()
+        step = self._open = _Step(name)
+        try:
+            yield
+        except BaseException:
+            self._turn(step)
+            raise
+        else:
+            if step.ops:
+                step.saved.clear()
+                self._undo.append(step)
+                self._redo.clear()
+        finally:
+            self._open = None
+
+    @contextmanager
+    def _joined(self, name: str):
+        """Trong `step` đang mở thì nhập vào đó, không thì là 1 bước riêng."""
+        if self._open:
+            yield
+        else:
+            with self.step(name):
+                yield
+
+    def undo(self) -> str | None:
+        return self._move(self._undo, self._redo)
+
+    def redo(self) -> str | None:
+        return self._move(self._redo, self._undo)
+
+    def _move(self, src: list[_Step], dst: list[_Step]) -> str | None:
+        self._idle()
+        if not src:
+            return None
+        step = src.pop()
+        self._turn(step)
+        dst.append(step)
+        return step.name
+
+    def _turn(self, step: _Step):
+        step.ops = [self._flip(op) for op in reversed(step.ops)]
+
+    def _flip(self, op: tuple) -> tuple:
+        """Làm ngược 1 việc -> việc để làm ngược lại lần nữa."""
+        kind, e, *data = op
+        if kind == "add":
+            self._take(e)
+            return "del", e, *data
+        if kind == "del":
+            e.dxf.owner = self._msp.layout_key
+            self._order[e] = data[0]
+            self._msp.entity_space.insert(self._index(e), e)
+            self._note(e, True)
+            return "add", e, *data
+        if kind == "edit":
+            back = _swap(data[0])
+            self._note(e, True)
+            return "edit", e, back
+        entries = self.doc.layers.entries
+        key = self.doc.layers.key(e.dxf.name)
+        if kind == "layer+":
+            if self.layer == e.dxf.name:
+                self.layer = "0"
+            del entries[key]
+        else:
+            entries[key] = e
+        self._note(e, True)
+        return ("layer-" if kind == "layer+" else "layer+"), e
+
+    def _idle(self):
+        if self._open:
+            raise RuntimeError("Đang ở giữa 1 bước.")
+
+    def _step_ops(self) -> list[tuple]:
+        if self._open is None:
+            raise RuntimeError("Phải gọi trong Draft.step().")
+        return self._open.ops
+
+    # ------------------------------------------------------------ thay đổi cho nơi hiển thị
+
+    @property
+    def rev(self) -> int:
+        return self._log_from + len(self._log)
+
+    def _note(self, e: DXFEntity, alive: bool):
+        if e.dxftype() == "LAYER" or len(self._log) >= LOG_MAX:
+            self._log_from = self.rev + 1       # đổi layer là đổi mọi nét trên đó
+            self._log.clear()
+        else:
+            self._log.append((e.dxf.handle, alive))
+
+    def changes_since(self, rev: int) -> tuple[set[str], set[str]] | None:
+        """(handle thêm / sửa, handle xoá) từ lúc `rev`; None = phải dựng lại hết. Nét vừa thêm vừa xoá cũng nằm ở phần xoá."""
+        if not self._log_from <= rev <= self.rev:
+            return None
+        last = dict(self._log[rev - self._log_from:])
+        return {h for h, alive in last.items() if alive}, {h for h, alive in last.items() if not alive}
+
+    # ------------------------------------------------------------ nét
+
+    def entities(self) -> list[DXFEntity]:
+        return list(self._msp)
+
+    def add(self, kind: str, attribs: dict, **data) -> DXFEntity:
+        """data: dữ liệu không phải thuộc tính DXF, theo tên của ezdxf (points + format của LWPOLYLINE, text của MTEXT,
+        control_points của SPLINE, closed…)."""
+        self._step_ops()
+        e = factory.new(kind, {"layer": self.layer, **attribs})
+        if "points" in data:
+            e.set_points(data.pop("points"), format=data.pop("format", "xyseb"))
+        for name, value in data.items():
+            if not hasattr(e, name):
+                raise TypeError(f"{kind} không có '{name}'")
+            setattr(e, name, value)
+        return self.insert(e)
+
+    def insert(self, e: DXFEntity) -> DXFEntity:
+        ops = self._step_ops()
+        if e in self._order:
+            raise RuntimeError("Nét đã nằm trong bản vẽ.")
+        self._msp.add_entity(e)
+        self._order[e] = self._next
+        ops.append(("add", e, self._next))
+        self._next += 1
+        self._note(e, True)
+        return e
+
+    def remove(self, e: DXFEntity) -> None:
+        ops = self._step_ops()
+        self._check_editable(e)
+        ops.append(("del", e, self._take(e)))
+
+    def change(self, e: DXFEntity) -> None:
+        """Gọi TRƯỚC khi sửa e tại chỗ, mỗi lần sửa."""
+        ops = self._step_ops()
+        self._check_editable(e)
+        self._index(e)
+        self._keep(ops, e)
+
+    def _keep(self, ops: list[tuple], e: DXFEntity):
+        if e not in self._open.saved:
+            self._open.saved.add(e)
+            ops.append(("edit", e, _snapshot(e)))
+        self._note(e, True)
+
+    def _index(self, e: DXFEntity) -> int:
+        """Chỗ của e trong modelspace (nét đang chờ chèn: chỗ phải chèn vào)."""
+        order = self._order
+        if e not in order:
+            raise RuntimeError("Nét không nằm trong bản vẽ.")
+        return bisect_left(self._msp.entity_space.entities, order[e], key=order.__getitem__)
+
+    def _take(self, e: DXFEntity) -> int:
+        """Gỡ nét khỏi modelspace -> số thứ tự. Như unlink_entity (nét còn trong kho, giữ handle) nhưng không dò cả danh sách."""
+        self._msp.entity_space.pop(self._index(e))
+        e.dxf.owner = None
+        self._note(e, False)
+        return self._order.pop(e)
+
+    # ------------------------------------------------------------ layer
+
+    @property
+    def layer(self) -> str:
+        """Layer hiện hành. Đổi layer hiện hành không phải là 1 bước hoàn tác."""
+        la = self._find_layer(self.doc.header.get("$CLAYER", "0"))
+        return la.dxf.name if la else "0"
+
+    @layer.setter
+    def layer(self, name: str):
+        self.doc.header["$CLAYER"] = self._need_layer(name).dxf.name
+
+    def add_layer(self, name: str, color: int = 7) -> None:
+        if not name.strip() or not is_valid_layer_name(name):
+            raise DraftError(f"Tên layer '{name}' không hợp lệ.")
+        if self._find_layer(name):
+            raise DraftError(f"Layer '{name}' đã có.")
+        _check_color(color)
+        with self._joined("Thêm layer"):
+            la = self.doc.layers.add(name, color=color)
+            self._step_ops().append(("layer+", la))
+            self._note(la, True)
+
+    def set_layer(self, name: str, *, on=None, frozen=None, locked=None, color=None) -> None:
+        la = self._need_layer(name)
+        if color is not None:
+            _check_color(color)
+        with self._joined("Sửa layer"):
+            self._keep(self._step_ops(), la)
+            if on is not None:
+                la.on() if on else la.off()
+            if frozen is not None:
+                la.freeze() if frozen else la.thaw()
+            if locked is not None:
+                la.lock() if locked else la.unlock()
+            if color is not None:
+                la.color = color
+                la.dxf.discard("true_color")    # còn màu RGB thì CAD không dùng tới màu vừa chọn
+
+    def editable(self, e: DXFEntity) -> bool:
+        la = self._find_layer(_layer_name(e))
+        return la is None or not la.is_locked()
+
+    def visible(self, e: DXFEntity) -> bool:
+        la = self._find_layer(_layer_name(e))
+        return la is None or not (la.is_off() or la.is_frozen())
+
+    def _check_editable(self, e: DXFEntity):
+        if not self.editable(e):
+            raise DraftError(f"Layer '{_layer_name(e)}' đang khoá.")
+
+    def _find_layer(self, name: str):
+        return self.doc.layers.entries.get(self.doc.layers.key(name))
+
+    def _need_layer(self, name: str):
+        la = self._find_layer(name)
+        if la is None:
+            raise DraftError(f"Không có layer '{name}'.")
+        return la
+
+
+def _layer_name(e: DXFEntity) -> str:
+    if e.dxf.is_supported("layer"):
+        return e.dxf.layer
+    return e.graphic_properties().get("layer", "0")     # loại nét ezdxf không hiểu, chỉ giữ nguyên tag
