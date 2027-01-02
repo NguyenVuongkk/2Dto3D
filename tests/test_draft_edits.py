@@ -1303,3 +1303,12 @@ def test_luu_mo_lai(d, tmp_path):
     audit = doc.audit()
     assert not audit.errors and not audit.fixes
     assert len(doc.modelspace()) == len(d.entities())
+
+
+def test_fillet_r0_da_tuyen_3_dinh_co_cung(d):
+    """2 cạnh chỉ gặp nhau ở phía kia của đa tuyến: báo lỗi, không được làm mất nét."""
+    e = poly(d, [(17.07, 0), (-20, 20), (20, 5, -0.4)], True)
+    cu = sh.curve_of(e)
+    with pytest.raises(SketchError), d.step("Bo"):
+        ed.fillet(d, e, (7.41, 4.60), e, (12.60, 7.69), 0)
+    assert sh.curve_of(e) == cu and e in d

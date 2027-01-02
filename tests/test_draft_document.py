@@ -1029,3 +1029,7 @@ def test_ten_layer_khac_khoang_trang_hoa_thuong():
     for name in ("f2 mặt trước", " F2 Mặt trước", "b1"):
         with pytest.raises(DraftError, match="đã có"):
             d.add_layer(name)
+
+
+def test_ban_ve_moi_go_duoc_chu_viet():
+    assert Draft.new().doc.styles.get("Standard").dxf.font == "arial.ttf"

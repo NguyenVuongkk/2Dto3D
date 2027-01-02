@@ -484,7 +484,7 @@ def _round_inside(a: tuple, b: tuple, r: float, corner) -> _Joint:
         return _half_circle(a, b, 0, (1,))
     ends = sk.at(a, 1), sk.at(b, 0)
     if not r:
-        meets = [q for q in meets if _upto(a, 0, q) and _upto(b, 1, q)]
+        meets = [q for q in meets if all(s and sk.length(s) > TINY for s in (_upto(a, 0, q), _upto(b, 1, q)))]
         if not meets:
             raise SketchError("Hai nét này kéo dài cũng không gặp nhau.")
         q = min(meets, key=lambda q: dist(q, ends[0]) + dist(q, ends[1]))

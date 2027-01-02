@@ -44,8 +44,7 @@ class Space:
 
     def sync(self) -> None:
         """Theo kịp bản vẽ, chỉ tính lại nét đã đổi. Layer đổi thì nét thường chỉ tính lại màu, block vẽ lại hết."""
-        diff = self.draft.changes_since(self._rev)
-        self._rev = self.draft.rev
+        diff, rev = self.draft.changes_since(self._rev), self.draft.rev
         if diff is None:
             live = {e.dxf.handle: e for e in self.draft.entities()}
             changed, gone = live.values(), self._row.keys() - live.keys()
@@ -55,6 +54,7 @@ class Space:
         for h in gone:
             self._clear(self._row[h])
         self._refresh(changed)
+        self._rev = rev                                     # hỏng giữa chừng thì lần sau tính lại đúng các nét đó
 
     def _clear(self, row: int):
         self._parts[row], self._curves[row] = [], None
@@ -63,7 +63,7 @@ class Space:
         self._segs.pop(row, None)
 
     def _refresh(self, entities):
-        rows = []                                           # hàng có hình mới
+        rows, simple = [], {}                               # hàng có hình mới; nét của các hàng thường
         for e in entities:
             row = self._row_of(e)
             self._shown[row] = self._is_shown(e)
@@ -77,12 +77,14 @@ class Space:
                 continue
             self._parts[row] = parts
             if e.dxftype() in SIMPLE:
-                self._curves[row] = curves
+                simple[row] = curves
             else:
                 self._prims[row] = _Prims.of(curves)        # block lớn: bảng số gọn hơn nhiều so với danh sách nét
             rows.append((row, _far_points(curves)))
         if rows:
             self._measure(rows)
+        for row, curves in simple.items():                  # có ở đây nghĩa là nét đã tính xong, kể cả hộp bao
+            self._curves[row] = curves
 
     def is_shown(self, e: DXFEntity) -> bool:
         """Người dùng có đang thấy nét này không (gọi sau `sync`). Block trên layer tắt: thấy khi còn nét bên trong hiện."""

@@ -159,6 +159,7 @@ class Draft:
     def new(cls) -> Draft:
         doc = ezdxf.new("R2010")
         doc.units = ezdxf.units.MM
+        doc.styles.get("Standard").dxf.font = "arial.ttf"       # font mặc định 'txt' của CAD không có chữ Việt
         return cls(doc)
 
     @classmethod

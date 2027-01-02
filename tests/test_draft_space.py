@@ -497,3 +497,15 @@ def test_toc_do_nhieu_block_quanh_con_tro(d):
         ms = _trung_vi(lambda k: sp.snap((10 + k * 0.1, 12 + k * 0.05), 1, kinds, (0, 0)))
         assert ms < 16, kinds
     assert sp.snap((10, 12), 1, ("INT",))[1] == "INT"
+
+
+def test_sync_hong_giua_chung_thi_lan_sau_lam_lai(d, monkeypatch):
+    """1 lần tính hỏng không được làm nét mất hẳn khỏi màn hình."""
+    s = Space(d)
+    e = line(d, (0, 0), (10, 0))
+    monkeypatch.setattr(s, "_measure", lambda rows: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        s.sync()
+    monkeypatch.undo()
+    s.sync()
+    assert s.pick((5, 0), 0.5) is e and s.snap((10, 0.1), 0.5)[1] == "END"

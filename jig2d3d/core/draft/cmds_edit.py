@@ -67,6 +67,9 @@ def copy(ctx: Ctx):
 def stretch(ctx: Ctx):
     chosen = set(usable(ctx, ctx.selection, locked=True))          # không còn nét nào thì chọn bằng khung trên mọi nét
     ctx.selection.clear()
+    if chosen and not any(map(ctx.draft.editable, chosen)):
+        ctx.say("Mọi nét đã chọn đều ở layer đang khoá, không stretch được.")
+        return
     while True:
         a = yield from need(ctx, Ask("point", "Góc thứ nhất của khung trùm các đỉnh cần kéo"))
         b = yield from need(ctx, Ask("point", "Góc đối diện", base=a, corner=True, preview=frame(a)))

@@ -1017,6 +1017,15 @@ def test_stretch_chon_san_toan_net_an_thi_chon_bang_khung(d, an):
     la(sh.curve_of(e), ("L", (0, 0), (10, 0)))
 
 
+def test_stretch_chon_san_toan_net_khoa_thi_bao_va_dung(d):
+    khoa(d)
+    e = line(d, (0, 0), (10, 0), layer="KHOA")
+    line(d, (0, 1), (10, 1))
+    d.set_layer("KHOA", locked=True)
+    m = run(d, "STRETCH", chon=[e])
+    assert m.ask is None and "khoá" in m.said[-1]
+
+
 # ------------------------------------------------------------------ U, làm lại và danh sách hoàn tác
 
 def test_line_lui_khong_de_lai_trong_lam_lai(d):
