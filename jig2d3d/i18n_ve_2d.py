@@ -31,6 +31,14 @@ ZH_VE_2D = {
     "Đã lưu: {fn}": "已保存：{fn}",
     "File này đang mở ở tab khác, hãy lưu với tên khác:\n{fn}": "该文件已在其他标签页中打开，请用其他名称保存：\n{fn}",
     "Bản vẽ {fn} chưa lưu. Lưu lại không?": "图纸 {fn} 尚未保存，是否保存？",
+    # file đổi bên ngoài, bản dự phòng
+    "File này vừa bị sửa từ bên ngoài": "该文件刚被其他程序修改", "Nạp lại": "重新加载", "Đọc lại file từ đĩa": "从磁盘重新读取文件",
+    "Giữ bản đang vẽ. Lúc lưu phần mềm sẽ hỏi trước khi ghi đè": "保留当前图纸，保存时会先询问是否覆盖",
+    "File {fn} đã bị sửa từ bên ngoài sau khi mở ở đây. Lưu đè thì mất bản sửa đó.": "文件 {fn} 在此处打开后已被其他程序修改，覆盖保存将丢失那些修改。",
+    "Lưu đè": "覆盖保存", "Đã nạp lại: {fn}": "已重新加载：{fn}",
+    "Bản vẽ {fn} có thay đổi chưa lưu, nạp lại thì mất các thay đổi đó. Nạp lại?": "图纸 {fn} 有未保存的更改，重新加载将丢失这些更改。是否重新加载？",
+    "Lần trước phần mềm bị tắt đột ngột. Mở lại bản vẽ đang làm dở?": "软件上次意外关闭，是否恢复未保存的图纸？",
+    "{name}, tự lưu lúc {when}": "{name}，自动保存于 {when}", "Bỏ, không cần nữa": "丢弃",
     # bảng layer, thuộc tính
     "Bảng layer": "图层列表", "Thêm": "新建", "Thêm layer mới": "新建图层", "Gõ để lọc layer": "输入以筛选图层",
     "Đang vẽ trên: {v}": "当前图层：{v}", "Nét vẽ thẳng trên bản vẽ, không kể nét nằm trong block": "直接绘制在图纸中的对象，不含块内对象",

@@ -14,7 +14,8 @@ SETTLE_MS = 400        # file còn đang được ghi: xét lại sau chừng n�
 POLL_MS = 2000         # kiểm tra định kỳ phòng khi hệ điều hành không báo sự kiện
 
 
-def _stat(path: str) -> tuple[float, int] | None:
+def file_state(path: str) -> tuple[float, int] | None:
+    """(giờ sửa, cỡ) để biết file có đổi không; không có file thì None."""
     try:
         st = os.stat(path)
     except OSError:
@@ -29,6 +30,7 @@ class DxfWatcher(QtCore.QObject):
         super().__init__(parent)
         self.path = ""
         self._seen: tuple[float, int] | None = None     # trạng thái file ở lần nạp gần nhất
+        self.loaded: tuple[float, int] | None = None    # như _seen nhưng không đổi khi đã báo `changed`
         self._last: tuple[float, int] | None = None     # lần lấy mẫu trước (đo độ ổn định)
         self._fs = QtCore.QFileSystemWatcher(self)
         self._fs.fileChanged.connect(self._kick)
@@ -41,13 +43,14 @@ class DxfWatcher(QtCore.QObject):
         self._poll.timeout.connect(self._kick)
 
     # ------------------------------------------------------------------ điều khiển
-    def watch(self, path: str | None):
-        """Bắt đầu theo dõi `path` (None = ngừng). Trạng thái hiện tại coi như đã nạp."""
+    def watch(self, path: str | None, loaded: tuple[float, int] | None = None):
+        """Bắt đầu theo dõi `path` (None = ngừng). loaded: `file_state` lấy trước khi đọc file; không có thì trạng thái hiện tại
+        coi như đã nạp."""
         self.stop()
         if not path:
             return
         self.path = os.path.abspath(path)
-        self._seen = _stat(self.path)
+        self._seen = self.loaded = loaded or file_state(self.path)
         self._last = None
         self._rearm()
         self._poll.start()
@@ -60,11 +63,16 @@ class DxfWatcher(QtCore.QObject):
         if self._fs.directories():
             self._fs.removePaths(self._fs.directories())
         self.path = ""
-        self._seen = self._last = None
+        self._seen = self._last = self.loaded = None
+
+    def stale(self) -> bool:
+        """File đã khác lúc nạp; xem thẳng trên đĩa, không đợi `changed`. File đã mất thì không tính."""
+        now = file_state(self.path) if self.path else None
+        return now is not None and now != self.loaded
 
     def mark_seen(self):
         """Gọi sau khi đã nạp lại: coi trạng thái file hiện tại là mới nhất."""
-        self._seen = _stat(self.path) if self.path else None
+        self._seen = self.loaded = file_state(self.path) if self.path else None
         self._last = None
         self._debounce.stop()
 
@@ -90,7 +98,7 @@ class DxfWatcher(QtCore.QObject):
         if not self.path:
             return
         self._rearm()
-        cur = _stat(self.path)
+        cur = file_state(self.path)
         if cur is None or cur == self._seen:      # file đang bị thay (tạm biến mất) hoặc không đổi
             self._last = None
             return

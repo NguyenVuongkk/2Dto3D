@@ -222,6 +222,11 @@ class Draft:
             return True
         return (self._undo[-1] if self._undo else None) is not self._at_save
 
+    def recovered(self, path: str | None) -> None:
+        """Bản này đọc từ bản dự phòng của `path`: tính là bản vẽ của `path`, còn thay đổi chưa lưu."""
+        self.path = self.doc.filename = path
+        self._at_save = _Step("")                           # không trùng bước nào: hoàn tác về đầu vẫn là chưa lưu
+
     # ------------------------------------------------------------ bước, hoàn tác
 
     @contextmanager

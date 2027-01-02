@@ -829,6 +829,7 @@ class MainWindow(QtWidgets.QMainWindow):
             win.closed.connect(self._draft_closed)
             self._draft = win
             win.showMaximized()
+            win.offer_restore()
         if self._draft.isMinimized():
             self._draft.showNormal()
         self._draft.raise_()

@@ -124,6 +124,13 @@ class Canvas(QtWidgets.QWidget):
         self._view.show((min(a[0], b[0]), min(a[1], b[1])), (max(a[0], b[0]), max(a[1], b[1])))
         self._redraw()
 
+    def look_like(self, other: Canvas) -> None:
+        """Nhìn đúng chỗ khung kia đang nhìn, cùng bật tắt bắt điểm và thẳng góc."""
+        v = other._view
+        self.osnap, self.ortho, self._fit_again = other.osnap, other.ortho, other._fit_again
+        self._view.place(v.cx, v.cy, v.scale)
+        self._redraw()
+
     @_guarded
     def _redraw(self) -> None:
         """Bỏ ảnh đang có, vẽ lại hết ở khung hình sau."""

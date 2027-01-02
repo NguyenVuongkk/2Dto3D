@@ -16,7 +16,9 @@ from ...core.draft.typed import find_typed, parse
 from ...core.safe_file import why
 from ...i18n import Bind, tr
 from .. import theme
+from ..dxf_watch import DxfWatcher, file_state
 from ..icons import load_icon
+from . import autosave
 from .canvas import Canvas
 from .command_line import CommandLine
 from .layer_panel import LayerPanel
@@ -27,6 +29,7 @@ Qt = QtCore.Qt
 TITLE = "Thiết kế 2D"
 KIND = "DXF (*.dxf)"
 ICON = 24
+LISTED = 10                     # hỏi khôi phục thì kể tên chừng này bản gần nhất
 SIDE = 270                      # bề rộng bảng layer, thuộc tính lúc mới mở
 BARS = (
     ("Đo", ("DIST", "ANGLE", "RADIUS", "AREA")),            # cùng hàng với nút file, 2 nhóm dưới đủ 1 hàng trên màn hình nhỏ
@@ -45,6 +48,9 @@ class Sheet:
         self.ctx = Ctx(draft, Space(draft), [], {}, say, clipboard=clipboard)
         self.runner = Runner(self.ctx)
         self.canvas = Canvas(draft, self.runner)
+        self.slot = autosave.Slot()                         # bản dự phòng
+        self.watcher = DxfWatcher(self.canvas)
+        self.noticed = False                                # đã biết file bị sửa từ bên ngoài và chưa bấm bỏ qua
 
     @property
     def title(self) -> str:
@@ -83,7 +89,13 @@ class DraftWindow(QtWidgets.QMainWindow):
         self.line.submitted.connect(self._submit)
         right = QtWidgets.QSplitter(Qt.Vertical)
         right.setChildrenCollapsible(False)
-        right.addWidget(self.tabs)
+        top = QtWidgets.QWidget()
+        box = QtWidgets.QVBoxLayout(top)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self._make_notice())
+        box.addWidget(self.tabs, 1)
+        right.addWidget(top)
         right.addWidget(self.line)
         right.setStretchFactor(0, 1)
         right.setSizes([10_000, 1])                         # lịch sử chỉ cao vài dòng, muốn xem thêm thì kéo lên
@@ -106,6 +118,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         self._make_status()
         self.tabs.currentChanged.connect(lambda *_: self._shown())
         self.new_file()
+        self.autosave = autosave.AutoSave(self)
         self.apply_lang()
 
     # ------------------------------------------------------------ nút
@@ -161,6 +174,27 @@ class DraftWindow(QtWidgets.QMainWindow):
                 a.setCheckable(True)                        # sáng khi lệnh đang chạy
                 bar.addAction(a)
 
+    def _make_notice(self) -> QtWidgets.QFrame:
+        """Thanh báo file của bản vẽ đang xem vừa bị chương trình khác sửa."""
+        bar = self.notice = QtWidgets.QFrame()
+        bar.setObjectName("reloadBar")
+        row = QtWidgets.QHBoxLayout(bar)
+        row.setContentsMargins(8, 4, 8, 4)
+        label = QtWidgets.QLabel()
+        self.tx.add(label.setText, "File này vừa bị sửa từ bên ngoài")
+        row.addWidget(label)
+        for text, tip, run in (("Nạp lại", "Đọc lại file từ đĩa", lambda: self.reload(self.sheet)),
+                               ("Bỏ qua", "Giữ bản đang vẽ. Lúc lưu phần mềm sẽ hỏi trước khi ghi đè", self._dismiss)):
+            b = QtWidgets.QPushButton()
+            b.setFocusPolicy(Qt.NoFocus)
+            self.tx.add(b.setText, text)
+            self.tx.add(b.setToolTip, tip)
+            b.clicked.connect(run)
+            row.addWidget(b)
+        row.addStretch(1)
+        bar.hide()
+        return bar
+
     def _make_status(self) -> None:
         bar = self.statusBar()
         bar.setSizeGripEnabled(False)
@@ -204,15 +238,23 @@ class DraftWindow(QtWidgets.QMainWindow):
     def canvas(self) -> Canvas:
         return self.sheet.canvas
 
-    def _add(self, draft: Draft, name: str = "") -> None:
+    def _add(self, draft: Draft, name: str = "", at: int | None = None, loaded: tuple | None = None) -> Sheet:
+        """Mở tab cho bản vẽ. at: chỗ của tab, không có thì cuối hàng. loaded: trạng thái file lúc bắt đầu đọc."""
         s = Sheet(draft, name, self.clipboard, self.say)
         s.canvas.typed.connect(self.line.begin)
         s.canvas.changed.connect(self._sync)
         s.canvas.moved.connect(self._moved)
+        s.watcher.changed.connect(lambda: self._file_changed(s))
+        if draft.path:
+            s.watcher.watch(draft.path, loaded)
+            s.noticed = s.watcher.stale()
         self.sheets.append(s)
-        self.tabs.setCurrentIndex(self.tabs.addTab(s.canvas, s.title))
+        self.tabs.setCurrentIndex(self.tabs.insertTab(self.tabs.count() if at is None else at, s.canvas, s.title))
+        return s
 
     def _drop(self, s: Sheet) -> None:
+        s.watcher.stop()
+        s.slot.drop()
         self.sheets.remove(s)
         self.tabs.removeTab(self.tabs.indexOf(s.canvas))
         s.canvas.deleteLater()
@@ -237,6 +279,7 @@ class DraftWindow(QtWidgets.QMainWindow):
                 self.acts[key].setChecked(cmd is not None and cmd.key == key)
         self.layers.refresh()
         self.props.refresh()                                # sau bảng layer: dùng danh sách layer của bảng đó
+        self.notice.setVisible(s.noticed)
         self.osnap_button.setChecked(s.canvas.osnap)
         self.ortho_button.setChecked(s.canvas.ortho)
         for x in self.sheets:
@@ -247,6 +290,7 @@ class DraftWindow(QtWidgets.QMainWindow):
 
     def _moved(self, x: float, y: float) -> None:
         self.where.setText(f"{x:.3f}, {y:.3f}")
+        self.autosave.touch()
 
     # ------------------------------------------------------------ lệnh
 
@@ -348,22 +392,7 @@ class DraftWindow(QtWidgets.QMainWindow):
             self.tabs.setCurrentWidget(found.canvas)
             return True
         before = self.sheet
-        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self._add(Draft.open(path))
-        except DraftError as err:
-            problem = f"{tr(str(err))}\n{path}"
-        except OSError as err:
-            problem = why(err, reading=True)
-        except Exception:
-            LOG.exception("Lỗi mở bản vẽ %s", path)
-            problem = f"{tr('Không đọc được file DXF.')}\n{path}"
-        else:
-            problem = ""
-        finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
-        if problem:
-            self.warn(problem)
+        if self._read(path) is None:
             return False
         if before.untouched:
             self._drop(before)
@@ -371,6 +400,29 @@ class DraftWindow(QtWidgets.QMainWindow):
         if self.draft.upgraded:
             self.say(f"File này là đời {self.draft.upgraded}, khi lưu sẽ thành đời R2010.")
         return True
+
+    def _read(self, path: str, at: int | None = None, backup: autosave.Backup | None = None) -> Sheet | None:
+        """Đọc file vào 1 tab mới; không được thì báo và trả None. backup: đọc bản dự phòng này của `path`."""
+        s, problem = None, ""
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            loaded = backup.state if backup else file_state(path)       # lấy trước khi đọc: đang đọc mà bị sửa thì vẫn biết
+            draft = Draft.open(backup.path if backup else path)
+            if backup:
+                draft.recovered(path or None)
+            s = self._add(draft, backup.name if backup else "", at, loaded)
+        except DraftError as err:
+            problem = f"{tr(str(err))}\n{path}"
+        except OSError as err:
+            problem = why(err, reading=True)
+        except Exception:
+            LOG.exception("Lỗi mở bản vẽ %s", path)
+            problem = f"{tr('Không đọc được file DXF.')}\n{path}"
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if problem:
+            self.warn(problem)
+        return s
 
     def save(self) -> bool:
         return self._save(self.sheet, self.draft.path)
@@ -387,10 +439,18 @@ class DraftWindow(QtWidgets.QMainWindow):
         if other not in (None, s):
             self.warn(tr("File này đang mở ở tab khác, hãy lưu với tên khác:\n{fn}", fn=path))
             return False
+        if s.draft.path and _same_file(path, s.draft.path) and s.watcher.stale():
+            got = self._ask(tr("File {fn} đã bị sửa từ bên ngoài sau khi mở ở đây. Lưu đè thì mất bản sửa đó.", fn=path),
+                            "Lưu đè", "Lưu thành file khác", "Huỷ")
+            if got != "Lưu đè":
+                return got != "Huỷ" and self._save(s, None)
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         problem = ""
         try:
             s.draft.save(path)
+            s.watcher.watch(path)                           # bản vừa ghi là của mình, không báo
+            s.noticed = False
+            s.slot.drop()
         except Exception as err:
             LOG.exception("Lỗi lưu bản vẽ %s", path)
             problem = why(err)
@@ -425,15 +485,77 @@ class DraftWindow(QtWidgets.QMainWindow):
         if not s.draft.dirty:
             return True
         self.tabs.setCurrentWidget(s.canvas)
+        got = self._ask(tr("Bản vẽ {fn} chưa lưu. Lưu lại không?", fn=s.title), "Lưu", "Không lưu", "Huỷ")
+        return self._save(s, s.draft.path) if got == "Lưu" else got == "Không lưu"
+
+    def _ask(self, text: str, yes: str, no: str, cancel: str) -> str:
+        """Hỏi bằng 3 nút -> chữ của nút đã bấm; Esc, nút ✕ là `cancel`."""
         B = QtWidgets.QMessageBox
-        box = B(B.Question, tr(TITLE), tr("Bản vẽ {fn} chưa lưu. Lưu lại không?", fn=s.title), parent=self)
-        yes = box.addButton(tr("Lưu"), B.AcceptRole)
-        no = box.addButton(tr("Không lưu"), B.DestructiveRole)
-        box.addButton(tr("Huỷ"), B.RejectRole)
+        box = B(B.Question, tr(TITLE), text, parent=self)
+        buttons = [(box.addButton(tr(t), role), t) for t, role in ((yes, B.AcceptRole), (no, B.DestructiveRole), (cancel, B.RejectRole))]
+        box.setEscapeButton(buttons[-1][0])
         box.exec()
         got = box.clickedButton()
         box.deleteLater()
-        return self._save(s, s.draft.path) if got is yes else got is no
+        return next((t for b, t in buttons if b is got), cancel)
+
+    # ------------------------------------------------------------ file đổi bên ngoài, bản dự phòng
+
+    def _file_changed(self, s: Sheet) -> None:
+        if s in self.sheets and s.watcher.stale():
+            s.noticed = True
+            self._sync()
+
+    def _dismiss(self) -> None:
+        self.sheet.noticed = False
+        self._sync()
+
+    def reload(self, s: Sheet) -> bool:
+        """Đọc lại file từ đĩa vào đúng tab đó, giữ nguyên chỗ đang nhìn."""
+        self.props.commit()
+        B, path = QtWidgets.QMessageBox, s.draft.path
+        if s.draft.dirty and B.question(self, tr(TITLE), tr("Bản vẽ {fn} có thay đổi chưa lưu, nạp lại thì mất các thay đổi đó. Nạp lại?",
+                                                           fn=s.title), B.Yes | B.No, B.No) != B.Yes:
+            return False
+        new = self._read(path, self.tabs.indexOf(s.canvas))
+        if new is None:
+            return False
+        new.canvas.look_like(s.canvas)
+        s.runner.cancel()
+        self._drop(s)
+        self._sync()
+        self.line.say(tr("Đã nạp lại: {fn}", fn=path))
+        return True
+
+    def offer_restore(self) -> None:
+        """Lần trước bị sập: hỏi mở lại các bản vẽ đang làm dở."""
+        found = autosave.pending()
+        if not found:
+            return
+        names = "\n".join(tr("{name}, tự lưu lúc {when}", name=b.source or b.name, when=b.when) for b in found[-LISTED:])
+        if len(found) > LISTED:
+            names = "…\n" + names
+        got = self._ask(tr("Lần trước phần mềm bị tắt đột ngột. Mở lại bản vẽ đang làm dở?") + "\n\n" + names,
+                        "Mở lại", "Bỏ, không cần nữa", "Để sau")
+        if got == "Mở lại":
+            for b in found:
+                self._restore(b)
+        elif got != "Để sau":
+            for b in found:
+                autosave.discard(b)
+
+    def _restore(self, b: autosave.Backup) -> None:
+        slot, before = autosave.Slot(), self.sheet
+        if not slot.adopt(b):                               # cửa sổ khác vừa mở lại bản này
+            return
+        s = self._read(b.source, backup=b)
+        if s is None:
+            slot.lock.unlock()                              # không đọc được: bản dự phòng để nguyên
+            return
+        s.slot, slot.done = slot, (s.draft.rev, s.draft.path)
+        if before.untouched:
+            self._drop(before)
+        self._sync()
 
     def close_sheet(self, s: Sheet) -> bool:
         if not self._keep(s):
@@ -448,6 +570,9 @@ class DraftWindow(QtWidgets.QMainWindow):
             ev.ignore()
             return
         ev.accept()
+        self.autosave.stop()
+        for s in self.sheets:
+            s.watcher.stop()
         self.closed.emit()
 
     # ------------------------------------------------------------ kéo thả

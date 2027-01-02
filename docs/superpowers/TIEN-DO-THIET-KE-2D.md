@@ -6,7 +6,7 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 
 - Mã nằm ở nhánh `claude/focused-bohr-9cab65`, thư mục `C:\Users\Administrator\2Dto3D\2Dto3D\focused-bohr-9cab65`. **Chưa gộp, chưa đẩy**: nhánh chính chưa có gì của phần này, người dùng chưa nhận được thay đổi nào.
 - Phiên mới đứng ở thư mục khác thì làm trong thư mục trên, hoặc gộp nhánh đó vào nhánh đang đứng. Không viết lại từ đầu.
-- Đợt 1: **xong 9/12 việc**. Việc tiếp theo: **việc 10, lưu dự phòng và theo dõi file đổi bên ngoài**.
+- Đợt 1: **xong 10/12 việc**. Việc tiếp theo: **việc 11, mở file lớn ở luồng nền**.
 - Bản thiết kế đã duyệt: `docs/superpowers/specs/2027-01-02-thiet-ke-2d-design.md`. Kế hoạch đợt 1, có test từng việc: `docs/superpowers/plans/2027-01-02-thiet-ke-2d-dot-1.md`. Chỉ đọc mục của việc đang làm.
 
 ## Người dùng đã chốt
@@ -29,11 +29,11 @@ Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không c�
 | 7. `ui/draft/canvas`, `render`, `overlay`, `grips`: khung vẽ | xong, đã soát |
 | 8. Cửa sổ, dòng lệnh, nút, chép dán, bản dịch | xong, đã soát 1 lần (gồm cả commit 1169531) |
 | 9. Bảng layer, bảng thuộc tính | xong, đã soát 1 lần trong phiên |
-| 10. Lưu dự phòng, theo dõi file | chưa |
+| 10. Lưu dự phòng, theo dõi file | xong, đã soát 1 lần trong phiên |
 | 11. Mở file lớn ở luồng nền | chưa |
 | 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | chưa |
 
-Test sau việc 9: mọi test `test_draft_*` cùng `test_startup`, `test_slim`, `test_design3d_ui` đều đạt (1.229 test). Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
+Test sau việc 10: mọi test `test_draft_*` và mọi test có dùng màn hình chính hoặc `dxf_watch` đều đạt (1.324 test). `test_draft_canvas::test_lan_chuot_khong_khung[nang-False]` đo thời gian, chạy chung nhiều nhóm thì có thể hỏng, chạy riêng 3 lần đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
 
 ## Cách dùng phần đã có
 
@@ -48,8 +48,7 @@ Test sau việc 9: mọi test `test_draft_*` cùng `test_startup`, `test_slim`, 
 ## Việc 8: đã làm gì, việc sau cần biết gì
 
 - `ui/draft/window.py`: `DraftWindow` (mỗi tab 1 `Sheet`: `draft`, `ctx`, `runner`, `canvas`). Luôn còn ít nhất 1 tab. Chạy lệnh từ bên ngoài khung vẽ qua `run(tên)`; đổi gì khác thì gọi `after()` (vẽ lại + `_sync`). `_sync` cập nhật lời hỏi, nút sáng, dấu `*`.
-- **Việc 10:** mở ở `open_path`, lưu ở `_save`, đóng ở `_keep`. Chính phần mềm lưu thì không báo "file đổi bên ngoài", ở cả màn hình chính nếu đang mở cùng file.
-- **Việc 11:** `open_path` đang đọc ngay trên luồng giao diện (con trỏ chờ); `Sheet(...)` dựng `Space` và `Canvas` cũng mất thời gian với file lớn.
+- **Việc 11:** `_read` đang đọc ngay trên luồng giao diện (con trỏ chờ), dùng chung cho mở, nạp lại và khôi phục; `Sheet(...)` dựng `Space` và `Canvas` cũng mất thời gian với file lớn.
 - `ui/draft/command_line.py`: ô gõ thật (Unikey), lịch sử, mũi tên gọi lại. Phím của khung vẽ chuyển qua `canvas.handle_key`.
 - `core/draft/clip.py`: COPYCLIP / CUTCLIP / PASTECLIP chép qua 1 tài liệu riêng bằng `ezdxf.xref`. Block trùng tên khác nội dung thành `<tên>_2`, dán lại thì dùng lại `_2`. Layer mới ghi vào bước hoàn tác bằng `Draft.adopt_layers`. Nạp gerber ở đợt 2 có thể dùng lại `_load` và `_Names`.
 - `i18n_ve_2d.py`: thêm câu mới trong `core/draft/` hoặc `ui/draft/` mà quên dịch thì `tests/test_draft_i18n.py` báo đúng dòng. Câu trùng với cửa sổ khác thì bản dịch có trước được dùng.
@@ -60,10 +59,18 @@ Test sau việc 9: mọi test `test_draft_*` cùng `test_startup`, `test_slim`, 
 - `core/draft/props.py` (không Qt): `LayerCount.rows()` (danh sách layer + số nét, chỉ đếm lại nét vừa đổi), `common_look` / `set_look` (layer, màu chung của nhóm nét; lệnh CHLAYER cũng dùng), `props_of` / `set_prop` (số đo sửa được của 1 nét). Thêm số đo mới thì thêm ở 2 hàm này, bảng tự có ô.
 - `ui/draft/layer_panel.py`, `props_panel.py`, `color_pick.py` (bảng 255 màu). Cả hai bảng làm mới trong `window._sync`, tự bỏ qua khi bản vẽ và nhóm chọn không đổi. Bảng layer phải làm mới trước bảng thuộc tính.
 - Bảng bên trái sửa bản vẽ qua `window.change(tên bước, hàm, …)`: 1 bước hoàn tác, lỗi báo ở dòng lệnh.
-- Số đang gõ dở chưa ghi vào nét: chỗ nào lưu, chạy lệnh, đóng, chuyển tab thì gọi `props.commit()` trước. **Việc 10** lưu dự phòng thì không gọi, kẻo ghi số người dùng đang gõ nửa chừng.
+- Số đang gõ dở chưa ghi vào nét: chỗ nào lưu, chạy lệnh, đóng, chuyển tab thì gọi `props.commit()` trước. Lưu dự phòng thì không gọi, kẻo ghi số người dùng đang gõ nửa chừng.
 - Đang chạy lệnh thì bảng thuộc tính mờ đi; bảng layer vẫn bấm được.
 - Bấm bông tuyết của layer đóng băng là rã băng và bật lên (đợt 2 mới có nút đóng băng, khoá, đổi tên, xoá).
 - Test: ô vừa tạo phải `processEvents` mới nhận tiêu điểm; `QTest.keyClicks` gõ chữ có dấu làm sập cả tiến trình, dùng `insert`.
+
+## Việc 10: đã làm gì, việc sau cần biết gì
+
+- `ui/draft/autosave.py`: mỗi tab có 1 `Slot` (`<giờ>_<pid>_<số>.dxf` + `.json` + `.lock` trong `~/.jig2d3d/du_phong/`). `AutoSave.tick` chạy 5 giây một lần: có thay đổi quá 5 phút thì ghi, nhưng đang giữa lệnh, đang rê chuột hoặc gõ dở thì chờ, chờ tới 10 phút thì vẫn ghi. Ghi 60.000 nét mất 1,4 giây trên luồng giao diện.
+- Hỏi khôi phục: `window.offer_restore`, `main_window.open_draft` gọi sau khi hiện cửa sổ và trước khi mở file. Bản vừa khôi phục nhận luôn bản dự phòng cũ (`Slot.adopt`), `Draft.recovered` đánh dấu chưa lưu.
+- File đổi bên ngoài: mỗi tab 1 `DxfWatcher`. `watcher.stale()` xem thẳng trên đĩa, lúc lưu đè hỏi theo cái này chứ không đợi thanh báo. Trạng thái file phải lấy **trước** khi đọc (`file_state`), **việc 11** chuyển sang luồng nền phải giữ thứ tự đó.
+- Lưu ở Thiết kế 2D mà màn hình chính đang mở cùng file thì màn hình chính vẫn hiện nút **Cập nhật bản vẽ**: đúng ý, vì khối 3D ở đó còn theo bản cũ.
+- Test: `conftest` đưa bản dự phòng sang thư mục tạm; `win.autosave.tick(giờ)` để khỏi đợi thật.
 
 ## Việc nhỏ còn nợ
 

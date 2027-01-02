@@ -68,6 +68,21 @@ def _isolated_part_sizes(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_draft_backup(tmp_path_factory):
+    """Bản dự phòng của Thiết kế 2D không chạm `~/.jig2d3d/du_phong/` thật."""
+    try:
+        from jig2d3d.ui.draft import autosave
+    except ImportError:                     # máy không có PySide6
+        yield
+        return
+    autosave.set_folder(str(tmp_path_factory.mktemp("duphong")))
+    try:
+        yield
+    finally:
+        autosave.set_folder(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_step_cache(tmp_path_factory):
     step_cache.set_cache_dir(str(tmp_path_factory.mktemp("stepcache")))
     try:
