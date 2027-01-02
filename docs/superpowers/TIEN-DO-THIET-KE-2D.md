@@ -1,0 +1,84 @@
+# Tiến độ: màn hình Thiết kế 2D
+
+Cập nhật 2027-01-02. File này để phiên mới làm tiếp mà không cần đọc lại cuộc trò chuyện cũ.
+
+## Làm tiếp ở đâu
+
+- Mã nằm ở nhánh `claude/focused-bohr-9cab65`, thư mục `C:\Users\Administrator\2Dto3D\2Dto3D\focused-bohr-9cab65`. **Chưa gộp, chưa đẩy**: nhánh chính chưa có gì của phần này, người dùng chưa nhận được thay đổi nào.
+- Phiên mới đứng ở thư mục khác thì làm trong thư mục trên, hoặc gộp nhánh đó vào nhánh đang đứng. Không viết lại từ đầu.
+- Đợt 1: **xong 7/12 việc**. Việc tiếp theo: **việc 8, phần cửa sổ** (chưa có dòng mã nào).
+- Bản thiết kế đã duyệt: `docs/superpowers/specs/2027-01-02-thiet-ke-2d-design.md`. Kế hoạch đợt 1, có test từng việc: `docs/superpowers/plans/2027-01-02-thiet-ke-2d-dot-1.md`. Chỉ đọc mục của việc đang làm.
+
+## Người dùng đã chốt
+
+- Bỏ hẳn AutoCAD, tự viết màn hình vẽ; layer / gerber / block bên trái, vùng vẽ bên phải, dòng lệnh dưới.
+- Gerber lấy từ DXF do phần mềm khác xuất. Nạp thì bấm chọn chỗ đặt, phải mượt nhất có thể; BOT lúc đã lật lúc chưa nên cần nút **Lật mạch**.
+- Làm nối tiếp các đợt: "xong đợt 1 thì làm tiếp đợt 2 luôn", sau đó "làm hết đi". Claude hiểu là làm cả đợt 3; đợt 4 (lisp) viết bản thiết kế riêng cho người dùng duyệt trước.
+- Cho tự do dùng subagent, nhưng **hạn mức hết nhanh** (xem mục cuối).
+
+## Trạng thái từng việc
+
+| Việc | Trạng thái |
+|---|---|
+| 1. `Draft`: mở, lưu, hoàn tác | xong, đã soát |
+| 2. `shapes`: đọc nét DXF, sửa `sketch_geo.ellipse` | xong, đã soát |
+| 3. `space`: chọn nét, bắt điểm | xong, đã soát |
+| 4. `edits`, `corners`, `parallel`: phép sửa | xong, đã soát |
+| 5. `command`, `cmds_*`: các lệnh | xong, đã soát |
+| 6. `typed`: đọc chữ gõ, Unikey | xong, đã soát |
+| 7. `ui/draft/canvas`, `render`, `overlay`, `grips`: khung vẽ | xong, đã soát |
+| 8. Cửa sổ, dòng lệnh, nút, chép dán, bản dịch | 4 sửa nhỏ đi kèm đã xong (commit 1169531, chưa ai soát); **cửa sổ chưa làm** |
+| 9. Bảng layer, bảng thuộc tính | chưa |
+| 10. Lưu dự phòng, theo dõi file | chưa |
+| 11. Mở file lớn ở luồng nền | chưa |
+| 12. Kiểm trọn vẹn, README, CLAUDE.md, gộp và đẩy | chưa |
+
+Test ở commit 1169531: 1.080 test `test_draft_*` và 122 test liên quan đều đạt. Toàn bộ test của repo chạy lần cuối **trước** đợt 1: 1.140 đạt, 2 hỏng sẵn (`test_wave_pick::test_pick_jig_pcb_zone_by_mouse` hỏng thật; `test_dxf_watch::test_overwrite_emits_once` chỉ hỏng khi máy bận).
+
+## Cách dùng phần đã có
+
+- `Draft`: mọi sửa đổi nằm trong `with draft.step("tên"):`, gọi `draft.change(e)` trước **mỗi** lần sửa tại chỗ. Trong `step` không được `save` / `undo`. Không giữ `e.dxf` qua hoàn tác. `changes_since` trả None sau khi đổi layer (dựng lại hết). `write_copy(path)` ghi bản phụ, không đổi `path` / `dirty`.
+- `Draft.upgraded`: đời cũ của file (trước R2007 thì nâng lên R2010 khi lưu) để cửa sổ báo một lần. `.dxf.bak` chỉ giữ bản đầu tiên.
+- Hỏi `Space.is_shown(e)`, không hỏi `Draft.visible`, để biết block có đang hiện không.
+- `Ask.preview` đã gồm dây chun. `Ask.points`: số, nhận cả điểm bấm. `Ask.corner`: góc đối diện, không thẳng góc.
+- Từ ngoài khung vẽ: sau mỗi `runner.start / send / cancel` gọi `canvas.refresh()` (không phát `changed`). Ctrl+Z giữa lệnh = `runner.cancel()` rồi `runner.start("UNDO")`. Đưa `canvas.cursor_point` vào `typed.parse`.
+- Canvas phát `typed(chữ đầu)`; `canvas.handle_key(event)` nhận phím chuyển tiếp từ dòng lệnh.
+- `core/draft/` không import Qt. `shapes` kéo theo phần vẽ của ezdxf (~0,4 giây) nên nạp cửa sổ 2D muộn.
+
+## Việc 8: các quyết định bổ sung cho kế hoạch
+
+- **Gõ:** chữ đầu từ canvas được chèn vào ô nhập thật của dòng lệnh rồi đưa con trỏ vào đó, vì Unikey sửa chữ bằng phím lùi. Ô nhập chuyển Esc, F3, F8, Ctrl+Z / Y (và Delete, Ctrl+A khi ô trống) cho `canvas.handle_key`. Enter và Space đều nhận, trừ lúc hỏi chữ. Mũi tên lên / xuống gọi lại lệnh cũ. Rảnh thì tra bằng `find_typed`.
+- **Lời hỏi** kèm lựa chọn trong ngoặc vuông, mặc định trong `< >`; lỗi của `parse` hiện ở lịch sử rồi hỏi lại.
+- **Nút:** nhóm Vẽ, Sửa, Đo; biểu tượng `dr_*.svg` 24 px theo kiểu `d3_*.svg`; nút của lệnh đang chạy sáng lên; có nút bật F3, F8 và toạ độ. Chỗ dành cho bảng bên trái để ẩn. Không làm nút giả cho gerber, block, Xuất 3D.
+- **File:** nhiều tab, `*` khi chưa lưu, kéo thả `.dxf`, file đang mở thì chuyển sang tab đó, lưu đè lên file đang mở ở tab khác thì từ chối. Đóng hỏi Lưu / Không lưu / Huỷ, kể cả khi đóng cửa sổ chính.
+- **Chép dán** ở `core/draft/clip.py` (không Qt): gốc là góc trái-dưới, từ khoá `O` = dán đúng toạ độ cũ; mang theo layer, kiểu nét, kiểu chữ, kiểu dim, block lồng, XDATA, attrib. Block trùng tên khác nội dung thành `<tên>_2` và báo. Một bước hoàn tác.
+- **Màn hình chính:** nút cạnh Thiết kế 3D, `open_draft()` theo mẫu `open_design`; đang mở bản vẽ nào thì mở bản đó.
+- **Bản dịch** `i18n_ve_2d.py` cho cả thông báo trong `core/draft/` (khoảng 190 chỗ), dùng từ của AutoCAD tiếng Trung; có test quét mã nguồn để không sót.
+
+## Việc nhỏ còn nợ
+
+Cuối đợt 1 (xét trước khi phát hành):
+- File hỏng bị ezdxf lặng lẽ bỏ nội dung: nên báo cho người dùng khi mở.
+- Offset ra ngoài một biên dạng rất rối có cửa sổ trong có thể thừa một gai (`parallel.py`; cách sửa: offset riêng từng vòng).
+- Bo góc đoạn đầu với đoạn cuối của polyline hở; trim hai đoạn kề nhau cắt nhau trong cùng polyline.
+- TEXT có xuống dòng bị nối liền; MATCHPROP bỏ nhóm chọn sẵn mà không báo; đoán tên lệnh ngắn hơi rộng (`EAE` → ERASE).
+- Hơn 1.000 nét nhỏ chồng nhau thì có thể bắt nhầm điểm xa hơn; polyline 1 điểm trong block không hiện; file R13/R14 bị ezdxf thêm block mũi tên.
+- Vài test đo giờ có thể hỏng khi máy bận; một số hàm riêng (`space._meets`, `edits._stretched`) dùng chéo file.
+
+Đợt 2, **làm trước phần nạp gerber**:
+- `Draft` báo layer nào đổi và đổi gì. Hiện đổi bất kỳ layer nào cũng vẽ lại hết: 0,5–0,8 giây với 60.000 nét, 3,2 giây với một block 20.000 nét.
+- Vẽ bề rộng thật của đường mạch (hiện chỉ có nét tim) và tô vùng đồng.
+- Trim cạnh một block 60.000 nét mất 0,3 giây; bấm chọn block 20.000 nét mất tới 0,12 giây, nên không tô sáng theo chuột.
+
+Đợt 3: kéo điểm đo của DIM khi stretch; báo cho `Space` khi sửa nội dung block; block rỗng chưa chọn được.
+
+## Cách làm cho đỡ tốn hạn mức
+
+Đợt vừa rồi mỗi việc dùng 2–5 lượt subagent, mỗi lượt khoảng 120.000–530.000 token. Đề nghị cho phiên mới:
+
+- **Mỗi việc một phiên**, xong thì cập nhật bảng trạng thái ở file này rồi mở phiên khác. Cuộc trò chuyện càng dài, mỗi lần nhắn càng tốn.
+- Viết mã thẳng trong phiên, không giao subagent. Soát một lần bằng subagent ở cuối việc 8 và cuối đợt, không soát từng vòng.
+- Không hẹn giờ để nhắn "vẫn đang chạy"; chỉ báo khi xong việc hoặc cần người dùng quyết.
+- Chạy test theo nhóm song song, chỉ các file liên quan; toàn bộ test (gần 5 phút) để dành cho việc 12.
+
+Lưu khi chưa cài tên người ghi: `git -c user.name="Claude" -c user.email="noreply@anthropic.com" commit …`. Không đổi cài đặt git.
