@@ -18,6 +18,8 @@ from ezdxf.document import Drawing
 from ezdxf.entities import DXFEntity, factory
 from ezdxf.lldxf.validator import is_valid_layer_name
 
+from . import old_dxf
+
 LOG_MAX = 200_000               # nhật ký thay đổi dài hơn mức này thì bỏ, nơi dùng dựng lại hết
 
 
@@ -136,6 +138,7 @@ class Draft:
     def __init__(self, doc: Drawing, path: str | None = None):
         self.doc = doc
         self.path = path
+        self.upgraded: str | None = None        # đời cũ của file ("R12", "R2000"…) nếu lúc mở đã nâng lên R2010
         self._msp = doc.modelspace()
         self._msp.purge()
         # nét trong modelspace luôn xếp tăng theo số này: tìm chỗ 1 nét không phải dò cả danh sách
@@ -160,12 +163,14 @@ class Draft:
         with open(path, "rb"):                  # ezdxf báo 'không phải DXF' cũng bằng OSError
             pass
         try:
-            doc = ezdxf.readfile(path)
-        except (OSError, ezdxf.DXFError, ValueError) as e:
+            doc, upgraded = old_dxf.read(path)
+        except (OSError, ezdxf.DXFError, ValueError, StopIteration) as e:   # StopIteration: file cụt ngay phần đầu
             if isinstance(e, OSError) and e.errno is not None:
                 raise
             raise DraftError("Không đọc được file DXF.") from e
-        return cls(doc, path)
+        draft = cls(doc, path)
+        draft.upgraded = upgraded
+        return draft
 
     # ------------------------------------------------------------ lưu
 

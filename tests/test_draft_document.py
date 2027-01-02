@@ -1,4 +1,5 @@
 """Lõi bản vẽ Thiết kế 2D: mở, lưu DXF không mất dữ liệu, hoàn tác / làm lại."""
+import io
 import os
 import time
 
@@ -448,7 +449,7 @@ def _noi_dung(path):
             "block": {b.name: [_tags(e) for e in b] for b in doc.blocks if not b.is_any_layout}}
 
 
-@pytest.mark.parametrize("ver", ["R2000", "R2010"])
+@pytest.mark.parametrize("ver", ["R2007", "R2010"])
 def test_luu_giu_du_lieu_la(tmp_path, ver):
     path = _file(tmp_path / "a.dxf", ver)
     old = _noi_dung(path)
@@ -591,5 +592,139 @@ def test_mo_file_sai(tmp_path):
     bad.write_text(text[:len(text) // 2] + "\nhỏng\n", encoding="utf-8")
     with pytest.raises(DraftError):
         Draft.open(str(bad))
+    for head in ("0\nSECTION\n2\nHEADER\n", "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n"):
+        bad.write_text(head, encoding="utf-8")
+        with pytest.raises(DraftError):
+            Draft.open(str(bad))
     with pytest.raises(FileNotFoundError):
         Draft.open(str(tmp_path / "khong_co.dxf"))
+
+
+# ------------------------------------------------------------------ DXF trước R2007: chữ ghi theo bảng mã
+
+LAYER, BLOCK = "PHOI 6 mặt 刻", "KHỐI 刻-01"
+CHU = ["lỗ thủng ô đ", "刻字", "Ø5 ±"]
+
+
+def _file_cu(path, ver, codepage="1252", sua=lambda text: text):
+    """DXF như CAD đời cũ ghi: chữ ngoài bảng mã thành \\U+XXXX. sua: đổi nội dung file trước khi mã hoá."""
+    doc = ezdxf.new(ver)
+    doc.encoding = {"1252": "cp1252", "936": "gbk", "1258": "cp1258"}[codepage]
+    doc.appids.new("JIG2D3D")
+    doc.layers.add(LAYER, color=3)
+    doc.dimstyles.new("KÍCH 刻", dxfattribs={"dimtxt": 3.5})
+    doc.styles.new("CHỮ", dxfattribs={"font": "romans.shx"})
+    doc.blocks.new(BLOCK).add_circle((0, 0), 2, dxfattribs={"layer": LAYER})
+    msp = doc.modelspace()
+    for t in CHU:
+        msp.add_text(t, dxfattribs={"layer": LAYER, "style": "CHỮ"})
+    ins = msp.add_blockref(BLOCK, (5, 6), dxfattribs={"layer": LAYER})
+    ins.set_xdata("JIG2D3D", [(1000, "D:\\lỗ\\刻.step")])
+    ins.add_attrib("MA", "số ỗ", (5, 7))
+    msp.add_line((0, 0), (1, 1), dxfattribs={"layer": LAYER})
+    if ver != "R12":
+        msp.add_mtext("ô ỗ\\P刻", {"layer": LAYER})
+    out = io.StringIO()
+    doc.write(out)
+    text = out.getvalue().replace("\nLINE\n", "\nNET_LA\n").replace("\nAcDbLine\n", "\nAcDbNetLa\n")
+    raw = b"".join(_ma_hoa(c, doc.encoding) for c in sua(text))
+    with open(path, "wb") as fh:
+        fh.write(raw.replace(b"\n", b"\r\n"))
+    return str(path)
+
+
+def _ma_hoa(c, encoding):
+    try:
+        return c.encode(encoding)
+    except UnicodeEncodeError:
+        return b"\\U+%04X" % ord(c)
+
+
+def _kiem_chu(doc, them=()):
+    msp = doc.modelspace()
+    assert [e.dxf.text for e in msp.query("TEXT")] == CHU + list(them)
+    assert doc.layers.get(LAYER).color == 3
+    assert {e.dxf.layer for e in msp.query("TEXT INSERT MTEXT")} == {LAYER}
+    assert doc.styles.get(msp.query("TEXT").first.dxf.style).dxf.name == "CHỮ"
+    assert doc.dimstyles.get("KÍCH 刻").dxf.dimtxt == 3.5
+    ins = msp.query("INSERT").first
+    assert ins.dxf.name == BLOCK and ins.block()[0].dxf.layer == LAYER
+    assert [t.value for t in ins.get_xdata("JIG2D3D")] == ["D:\\lỗ\\刻.step"]
+    assert ins.get_attrib_text("MA") == "số ỗ"
+    assert [e.text for e in msp.query("MTEXT")] in ([], ["ô ỗ\\P刻"])
+    assert sum(e.dxftype() == "NET_LA" for e in msp) == 1
+
+
+@pytest.mark.parametrize("codepage", ["1252", "936", "1258"])
+@pytest.mark.parametrize("ver", ["R12", "R2000", "R2004"])
+def test_chu_trong_dxf_cu(tmp_path, ver, codepage):
+    path = _file_cu(tmp_path / "a.dxf", ver, codepage)
+    raw = open(path, "rb").read()
+    d = Draft.open(path)
+    assert d.upgraded == ver and not d.dirty and d.undo() is None
+    assert open(path, "rb").read() == raw
+    _kiem_chu(d.doc)
+    d.layer = LAYER
+    with d.step("Chữ"):
+        new = d.add("TEXT", {"text": "ô ỗ 刻", "style": "CHỮ"})
+    assert new.dxf.layer == LAYER and d.visible(new)
+    d.save()
+    assert open(path + ".bak", "rb").read() == raw
+    doc = ezdxf.readfile(path)
+    assert doc.acad_release == "R2010"
+    _kiem_chu(doc, ["ô ỗ 刻"])
+    assert not doc.audit().has_errors
+    d = Draft.open(path)
+    assert d.upgraded is None and d.layer == LAYER
+
+
+def test_ky_hieu_dac_biet_trong_dxf_cu(tmp_path):
+    def sua(text):
+        return text.replace("刻字", r"\M+5BFCC \U+D83D\U+DE00 \U+005CP \U+1EZ \U+1ed7")
+    d = Draft.open(_file_cu(tmp_path / "a.dxf", "R2000", sua=sua))
+    assert d.entities()[1].dxf.text == r"刻 😀 \U+005CP \U+1EZ ỗ"     # mã của chữ ASCII để yên: \ có nghĩa riêng
+
+
+def test_dau_roi_va_byte_la_trong_dxf_cu(tmp_path):
+    """Bảng mã 1258 ghi dấu rời; byte không có trong bảng mã không được làm hỏng file UTF-8 lúc lưu."""
+    path = _file_cu(tmp_path / "a.dxf", "R2000", "1258", lambda t: t.replace("ặ", "ă\u0323"))
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    assert b"m\xe3\xf2t" in raw
+    with open(path, "wb") as fh:
+        fh.write(raw.replace(b"\xd85 \xb1", b"\xd85 \xd2"))      # 0xD2 (dấu hỏi rời) vẫn đọc được
+    d = Draft.open(path)
+    assert LAYER in d.doc.layers and d.entities()[0].dxf.layer == LAYER
+    path = _file_cu(tmp_path / "b.dxf", "R2000")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    with open(path, "wb") as fh:
+        fh.write(raw.replace(b"\xd85 \xb1", b"\xd85 \x81"))
+    d = Draft.open(path)
+    d.save()
+    with open(path, "rb") as fh:
+        fh.read().decode("utf-8")
+    assert ezdxf.readfile(path).modelspace()[2].dxf.text == "Ø5 \x81"
+
+
+def test_dxf_nhi_phan_cu(tmp_path):
+    src = ezdxf.new("R2000")
+    src.layers.add(LAYER)
+    src.modelspace().add_text("lỗ 刻", dxfattribs={"layer": LAYER})
+    path = str(tmp_path / "a.dxf")
+    src.saveas(path, fmt="bin")
+    d = Draft.open(path)
+    assert d.upgraded == "R2000" and d.entities()[0].dxf.text == "lỗ 刻"
+    assert d.entities()[0].dxf.layer == LAYER and LAYER in d.doc.layers
+
+
+def test_dxf_moi_de_nguyen(tmp_path):
+    path = str(tmp_path / "a.dxf")
+    for ver in ("R2007", "R2010"):
+        doc = ezdxf.new(ver)
+        doc.modelspace().add_text(r"lỗ \U+1ED7")
+        doc.saveas(path)
+        d = Draft.open(path)
+        assert d.upgraded is None and d.doc.acad_release == ver
+        assert d.entities()[0].dxf.text == r"lỗ \U+1ED7"
+    assert Draft.new().upgraded is None
