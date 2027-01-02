@@ -85,11 +85,17 @@ Test sau việc 12, toàn bộ repo: 2.399 test, 2.397 đạt, 1 bỏ qua, 1 h�
 - Hai bẫy khi viết test giao diện: `QTest.mouseDClick` để lại trạng thái đang giữ chuột trái (phải `mouseRelease`), test tự lưu chạy sau đó sẽ không ghi; `deleteLater` trong test không được xử lý bởi `processEvents`, cửa sổ cũ bị xoá dồn ở vòng lặp kế tiếp nên phép đo thời gian sai.
 - File DXF bị cụt giữa chừng (đã thử 8 kiểu cắt, R12 và R2010) bị từ chối mở, không mở thiếu nét.
 
+## Làm thêm sau đợt 1 (người dùng yêu cầu)
+
+- Lệnh `PU` (dọn), lệnh in `IN` / `PLOT` / `INHL` / Ctrl+P (đã thay phần in hàng loạt của đợt 4), dán từ AutoCAD bằng Ctrl+V.
+- Dán vào bản vẽ có sẵn thì kích thước mất liên kết với nét (ezdxf không chép DIMASSOC); dán vào tab trống thì giữ đủ.
+- Chưa thử: in ra máy in thật; Ctrl+C trong AutoCAD đang mở rồi Ctrl+V (mới thử với file DWG thật đi qua cùng đường đó).
+
 ## Việc nhỏ còn nợ
 
 Cuối đợt 1 (đã phát hành, chưa sửa):
 - Chưa thử bằng tay trên máy thật: gõ với Unikey, chép dán bản vẽ jig thật, mở bằng AutoCAD file vừa dán.
-- Hoàn tác lần dán thì nét và layer mất, nhưng block, kiểu chữ, kiểu nét vừa chép sang vẫn nằm trong file (không hiện, không xuất).
+- Hoàn tác lần dán thì nét và layer mất, nhưng block, kiểu chữ, kiểu nét vừa chép sang vẫn nằm trong file (không hiện, không xuất; gõ PU là sạch).
 - Lựa chọn trong lời hỏi chỉ hiện chữ cái (`[C/U]`), chưa ghi nghĩa.
 - File không cụt nhưng có nét sai cấu trúc bị ezdxf lặng lẽ bỏ: nên báo cho người dùng khi mở.
 - Offset ra ngoài một biên dạng rất rối có cửa sổ trong có thể thừa một gai (`parallel.py`; cách sửa: offset riêng từng vòng).

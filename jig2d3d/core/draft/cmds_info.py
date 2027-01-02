@@ -1,10 +1,11 @@
-"""Lệnh đo, hoàn tác, phóng, layer hiện hành: DIST, ANGLE, RADIUS, AREA, UNDO, REDO, ZOOM, LAYER."""
+"""Lệnh đo, hoàn tác, phóng, layer hiện hành, dọn bản vẽ, in: DIST, ANGLE, RADIUS, AREA, UNDO, REDO, ZOOM, LAYER, PURGE, PLOT."""
 from __future__ import annotations
 
 import math
 
 from .. import sketch_geo as sk
 from ..sketch_geo import SketchError, cross, dist, dot, sub
+from . import purge as pg
 from . import shapes as sh
 from .command import ENTER, Ask, Ctx, Picked, command, frame, heading, layer_name, need, rubber, usable
 from .corners import _leg
@@ -161,3 +162,54 @@ def zoom(ctx: Ctx):
 @command("LAYER", "LA", text="Layer hiện hành", group="Khác")
 def layer(ctx: Ctx):
     ctx.draft.layer = yield from layer_name(ctx, "Layer hiện hành", ctx.draft.layer)
+
+
+# ---------------------------------------------------------------- dọn bản vẽ, in
+
+LISTED = 8                      # kể tên chừng này thứ mỗi loại
+
+
+@command("PURGE", "PU", text="Dọn bản vẽ", group="Khác")
+def purge(ctx: Ctx):
+    """Bỏ block, layer, kiểu nét, kiểu chữ, kiểu dim không nét nào dùng."""
+    found = pg.unused(ctx.draft)
+    if not found:
+        ctx.say("Bản vẽ đã gọn, không có gì thừa để bỏ.")
+        return
+    if found.blocks:
+        named = [n for n in found.blocks if not n.startswith("*")]          # "*D12": hình của 1 kích thước cũ
+        if named:
+            ctx.say(f"Block không dùng ({len(named)}): {_some(named)}")
+        if len(named) < len(found.blocks):
+            ctx.say(f"Hình còn sót của kích thước đã xoá: {len(found.blocks) - len(named)}.")
+    if found.layers:
+        ctx.say(f"Layer không dùng ({len(found.layers)}): {_some(found.layers)}")
+    if found.linetypes or found.styles or found.dimstyles:
+        ctx.say(f"Không dùng: {len(found.linetypes)} kiểu nét, {len(found.styles)} kiểu chữ, {len(found.dimstyles)} kiểu dim.")
+    got = yield Ask("word", "Bỏ hết (C), chỉ bỏ block (B), chỉ bỏ layer (L), không bỏ (K)", ("C", "B", "L", "K"), default="C")
+    if got == "K":
+        return
+    what = {"C": found, "B": found.only("blocks"), "L": found.only("layers")}[got]
+    if not what:
+        ctx.say("Không có gì thuộc loại này để bỏ.")
+        return
+    ctx.do(pg.purge, what)
+    ctx.say(f"Đã bỏ {len(what.blocks)} block, {len(what.layers)} layer, "
+            f"{len(what.linetypes) + len(what.styles) + len(what.dimstyles)} kiểu nét / chữ / dim.")
+
+
+def _some(names: list[str]) -> str:
+    return ", ".join(names[:LISTED]) + (", …" if len(names) > LISTED else "")
+
+
+@command("PLOT", "PRINT", "IN", "INHL", text="In bản vẽ", group="Khác")
+def plot(ctx: Ctx):
+    """Hộp thoại in do cửa sổ mở; bấm "Chọn vùng" thì hỏi 2 góc rồi mở lại hộp thoại."""
+    if ctx.plot is None:
+        ctx.say("Không có cửa sổ để in.")
+        return
+    chosen, area = [e for e in ctx.selection if e in ctx.draft], None
+    while ctx.plot(chosen, area):
+        a = yield from need(ctx, Ask("point", "Góc thứ nhất của vùng in"))
+        b = yield from need(ctx, Ask("point", "Góc đối diện", base=a, corner=True, preview=frame(a)))
+        area = min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])

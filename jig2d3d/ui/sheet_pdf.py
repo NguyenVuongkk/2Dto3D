@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+from contextlib import contextmanager
 
 import ezdxf
 import numpy as np
@@ -57,22 +58,66 @@ def _cache_font_lookup() -> None:
         manager.find_font_name = functools.lru_cache(maxsize=256)(manager.find_font_name)
 
 
-def _scene(doc, windows=None) -> QtWidgets.QGraphicsScene:
+@contextmanager
+def _mtext_for_pdf(doc):
+    """Sửa MTEXT cho hợp phông dựng PDF trong lúc vẽ, xong trả lại: tài liệu có thể là bản người dùng đang vẽ."""
+    before = []
+    for e in doc.modelspace().query("MTEXT"):
+        cols = getattr(e, "_columns", None)
+        before.append((e, e.text, e.dxf.get("width"), cols, (cols.width, cols.total_width) if cols is not None else None))
+        if e.dxf.char_height > 0:
+            e.text = _paragraph_units(e.text, e.dxf.char_height)
+        _widen(e)
+    try:
+        yield
+    finally:
+        for e, text, width, cols, sizes in before:
+            e.text = text
+            if width is not None:
+                e.dxf.width = width
+            if cols is not None:
+                cols.width, cols.total_width = sizes
+
+
+def _plottable(doc):
+    """Layer không in, như AutoCAD: layer tắt thuộc tính Plot, và Defpoints."""
+    silent = {"defpoints"} | {la.dxf.name.casefold() for la in doc.layers if not la.dxf.get("plot", 1)}
+
+    def hide(layers) -> None:
+        for la in layers:
+            if la.layer.casefold() in silent:
+                la.is_visible = False
+    return hide
+
+
+def draw_scene(doc, windows=None, color: bool = False, plot: bool = False) -> QtWidgets.QGraphicsScene:
+    """Bản vẽ trên nền trắng, toạ độ CAD. windows: chỉ cần phần nằm trong các khung này. plot: bỏ layer không in."""
     _cache_font_lookup()
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
     from ezdxf.addons.drawing.pyqt import PyQtBackend
-    for e in doc.modelspace().query("MTEXT"):          # chỉ sửa bản đọc trong bộ nhớ, không ghi lại DXF
-        if e.dxf.char_height > 0:
-            e.text = _paragraph_units(e.text, e.dxf.char_height)
-        _widen(e)
     if windows:
         near = _near_filter(windows)
     scene = QtWidgets.QGraphicsScene()
-    cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
-    Frontend(RenderContext(doc), PyQtBackend(scene), config=cfg).draw_layout(
-        doc.modelspace(), filter_func=near if windows else None)
+    cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.COLOR if color else ColorPolicy.BLACK)
+    ctx = RenderContext(doc)
+    if plot:
+        ctx.set_layer_properties_override(_plottable(doc))
+    with _mtext_for_pdf(doc):
+        Frontend(ctx, PyQtBackend(scene), config=cfg).draw_layout(doc.modelspace(), filter_func=near if windows else None)
     return scene
+
+
+def paint_window(painter: QtGui.QPainter, scene: QtWidgets.QGraphicsScene, window: tuple, target: QtCore.QRectF) -> None:
+    """Vẽ phần `window` (x0, y0, x1, y1 của bản vẽ) vào ô `target` của trang."""
+    x0, y0, x1, y1 = window
+    painter.save()
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    # scene của ezdxf để nguyên toạ độ CAD (trục Y hướng lên), khung nhìn của ezdxf lật Y -> lật ở đây
+    painter.translate(target.left(), target.bottom())
+    painter.scale(1, -1)
+    scene.render(painter, QtCore.QRectF(0, 0, target.width(), target.height()), QtCore.QRectF(x0, y0, x1 - x0, y1 - y0))
+    painter.restore()
 
 
 def _near_filter(windows):
@@ -107,7 +152,7 @@ def export_pdfs(dxf_path: str, out_dir: str | None = None, only_filled: bool = T
     if not frames:
         return []
     os.makedirs(out_dir, exist_ok=True)
-    scene = _scene(doc, [f.bounds for f in frames])
+    scene = draw_scene(doc, [f.bounds for f in frames])
     written, used, locked = [], set(), []
     for n, f in enumerate(frames, start=1):
         x0, y0, x1, y1 = f.bounds
@@ -127,12 +172,7 @@ def export_pdfs(dxf_path: str, out_dir: str | None = None, only_filled: bool = T
         if not painter.begin(pdf):               # đang mở ở trình xem PDF: bản cũ còn nguyên, phải báo kẻo in nhầm
             locked.append(name + ".pdf")
             continue
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        # scene của ezdxf để nguyên toạ độ CAD (trục Y hướng lên), khung nhìn của ezdxf lật Y -> lật ở đây
-        painter.translate(0, pdf.height())
-        painter.scale(1, -1)
-        src = QtCore.QRectF(x0, y0, x1 - x0, y1 - y0)
-        scene.render(painter, QtCore.QRectF(0, 0, pdf.width(), pdf.height()), src)
+        paint_window(painter, scene, f.bounds, QtCore.QRectF(0, 0, pdf.width(), pdf.height()))
         painter.end()
         written.append(path)
     if locked:

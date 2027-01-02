@@ -276,15 +276,23 @@ def has_clip(formats) -> bool:
     return any(CLIP_NAME.search(n) for n in formats)
 
 
-def read_clip(formats: dict) -> Imported | None:
-    """formats: tên định dạng clipboard -> dữ liệu. Không phải thứ chép từ AutoCAD -> None."""
+def clip_file(formats: dict) -> str | None:
+    """File AutoCAD vừa ghi lúc Ctrl+C. formats: tên định dạng clipboard -> dữ liệu. Không phải thứ chép từ AutoCAD -> None."""
     for name, data in formats.items():
         if CLIP_NAME.search(name):
             path = clip_path(data)
             if path is None or not os.path.isfile(path):
                 raise SketchError("Không thấy dữ liệu AutoCAD vừa chép. Hãy bấm Ctrl+C lại trong AutoCAD rồi dán.")
-            got = read_file(path, Ucs())
-            got.ucs = None
-            return got
+            return path
     return None
+
+
+def read_clip(formats: dict) -> Imported | None:
+    """Nét vừa chép từ AutoCAD. formats: như `clip_file`."""
+    path = clip_file(formats)
+    if path is None:
+        return None
+    got = read_file(path, Ucs())
+    got.ucs = None
+    return got
 

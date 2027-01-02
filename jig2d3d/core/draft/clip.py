@@ -1,4 +1,4 @@
-"""Chép dán nét trong 1 bản vẽ và giữa các bản vẽ: COPYCLIP, CUTCLIP, PASTECLIP.
+"""Chép dán nét trong 1 bản vẽ, giữa các bản vẽ và từ AutoCAD sang: COPYCLIP, CUTCLIP, PASTECLIP.
 
 Nét chép nằm trong 1 tài liệu riêng cùng mọi thứ chúng cần (layer, kiểu nét, kiểu chữ, kiểu kích thước, block lồng nhau), nên sửa
 hay đóng bản gốc rồi vẫn dán được. Bản nhận có sẵn layer, kiểu cùng tên thì giữ của nó, như AutoCAD. Riêng block cùng tên mà khác
@@ -12,13 +12,14 @@ import ezdxf
 import numpy as np
 from ezdxf import xref
 from ezdxf.document import Drawing
-from ezdxf.entities import Dimension, DXFEntity, Hatch, Insert, MPolygon, is_graphic_entity
+from ezdxf.entities import Dimension, DXFEntity, Hatch, Insert, MPolygon, SortEntsTable, is_graphic_entity
 from ezdxf.lldxf.tagwriter import TagCollector
 from ezdxf.render.arrows import ARROWS
 
 from . import edits as ed
 from .command import Ask, Ctx, command, moving, need, select
 from .document import Draft
+from .space import Space
 
 HANDLES = {5, 105, 480, 481, 1005, *range(320, 370), *range(390, 400)}      # mã nhóm chứa handle: mỗi file một khác
 SAME = 6                                    # số lẻ khi so nội dung 2 block
@@ -28,8 +29,8 @@ ARROW_KEYS = "dimblk", "dimblk1", "dimblk2", "dimldrblk"
 class Clip:
     """Nét đã chép. base: góc trái-dưới, là điểm nằm dưới con trỏ lúc dán."""
 
-    def __init__(self, ctx: Ctx, es: list[DXFEntity]):
-        source = ctx.draft.doc
+    def __init__(self, draft: Draft, space: Space, es: list[DXFEntity]):
+        source = draft.doc
         self.doc = ezdxf.new(source.dxfversion)
         for table in (self.doc.styles, self.doc.dimstyles):         # để lại thì kiểu 'Standard' của bản gốc không vào được
             table.remove("Standard")
@@ -38,7 +39,7 @@ class Clip:
             self.doc.modelspace().add_entity(e)
         self.lost = len(es) - len(made)
         self.entities = made
-        self.lines = [ctx.space.outline(e.dxf.handle) for e in es]
+        self.lines = [space.outline(e.dxf.handle) for e in es]
         pts = [p for lines in self.lines for p in lines]
         self.base = tuple(np.concatenate(pts).min(axis=0).tolist()) if pts else (0.0, 0.0)
 
@@ -77,7 +78,19 @@ def _load(es: list[DXFEntity], target: Drawing) -> list[DXFEntity]:
     used = {new.dxf.geometry for new in target.entitydb.values() if isinstance(new, Dimension)}
     for name in [b.name for b in target.blocks if b.name not in before and b.name.upper().startswith("*D") and b.name not in used]:
         target.blocks.delete_block(name, safe=False)        # mỗi kích thước ezdxf chép hình 2 lần
+    for o in target.objects:
+        if isinstance(o, SortEntsTable):
+            _reset_order(o, target)
     return work.made
+
+
+def _reset_order(table: SortEntsTable, target: Drawing) -> None:
+    """Bảng thứ tự trước / sau của nét trong 1 block: ezdxf chép nguyên handle của file cũ, AutoCAD coi là lỗi."""
+    extra = target.entitydb.get(table.dxf.owner)
+    record = target.entitydb.get(extra.dxf.owner) if extra is not None else None
+    if record is not None and table.dxf.get("block_record_handle") != record.dxf.handle:
+        table.clear()                                       # trong block thì vẽ theo thứ tự nét nằm trong file
+        table.dxf.block_record_handle = record.dxf.handle
 
 
 # ---------------------------------------------------------------- block trùng tên
@@ -199,7 +212,7 @@ def paste(d: Draft, clip: Clip, shift) -> tuple[list[DXFEntity], dict[str, str]]
 
 
 def _take(ctx: Ctx, es: list[DXFEntity]) -> None:
-    clip = Clip(ctx, es)
+    clip = Clip(ctx.draft, ctx.space, es)
     if clip.lost:
         ctx.say(f"Không chép được {clip.lost} nét thuộc loại phần mềm chưa hiểu.")
     if clip.entities:
@@ -215,7 +228,7 @@ def copyclip(ctx: Ctx):
 @command("CUTCLIP", text="Cắt", group="Khác")
 def cutclip(ctx: Ctx):
     es = yield from select(ctx, "Chọn nét cần cắt")
-    clip = Clip(ctx, es)
+    clip = Clip(ctx.draft, ctx.space, es)
     if clip.lost:                                           # cắt đi mà không dán lại được là mất nét
         ctx.say(f"Không chép được {clip.lost} nét thuộc loại phần mềm chưa hiểu.")
         ctx.say("Chưa cắt nét nào.")

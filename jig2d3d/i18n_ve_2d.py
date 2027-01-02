@@ -10,7 +10,7 @@ COMMANDS = {                                # tên lệnh: trên nút, và trong
     "Chép thuộc tính": "特性匹配", "Chuyển sang layer": "更改图层",
     "Đo khoảng cách": "测量距离", "Đo góc": "测量角度", "Đo bán kính": "测量半径", "Đo diện tích": "测量面积",
     "Hoàn tác": "撤销", "Làm lại": "重做", "Phóng": "缩放视图", "Layer hiện hành": "当前图层",
-    "Chép": "复制到剪贴板", "Cắt": "剪切", "Dán": "粘贴",
+    "Chép": "复制到剪贴板", "Cắt": "剪切", "Dán": "粘贴", "Dọn bản vẽ": "清理图纸", "In bản vẽ": "打印图纸",
     # bước hoàn tác không phải lệnh
     "Kéo nút nắm": "夹点编辑", "Thêm layer": "新建图层", "Sửa layer": "修改图层", "Sửa thuộc tính": "修改特性", "Sửa": "修改",
 }
@@ -143,9 +143,36 @@ ZH_VE_2D = {
     "Các nét chưa nối liền nhau.": "线条未首尾相连。",
     "Chưa phóng được kích thước này, hãy xoá rồi ghi lại.": "无法缩放该标注，请删除后重新标注。",
     "Màu layer phải từ 1 đến 255.": "图层颜色必须在 1 到 255 之间。", "Bản vẽ chưa có tên file.": "图纸尚未命名。",
+    # dọn bản vẽ
+    "Bản vẽ đã gọn, không có gì thừa để bỏ.": "图纸已干净，没有可清理的内容。", "Không có gì thuộc loại này để bỏ.": "没有此类可清理的内容。",
+    "Bỏ hết (C), chỉ bỏ block (B), chỉ bỏ layer (L), không bỏ (K)": "全部清理 (C)、仅块 (B)、仅图层 (L)、不清理 (K)",
+    # in
+    "Không có cửa sổ để in.": "没有可打印的窗口。", "Góc thứ nhất của vùng in": "打印区域的第一个角点",
+    "Mỗi khung trên layer banvein hoặc khungin là 1 tờ.": "图层 banvein 或 khungin 上的每个图框为一张。",
+    "Chọn tất cả các tờ": "选择全部图纸", "Chọn vùng trên bản vẽ…": "在图纸上选择区域…", "Vùng vừa chọn": "所选区域", "Cả bản vẽ": "整张图纸",
+    "File PDF": "PDF 文件", "In ra": "打印到", "Khổ giấy": "纸张", "Tỉ lệ": "比例", "Vừa khổ giấy": "适合纸张", "Số bản": "份数", "In màu": "彩色打印",
+    "Bản vẽ chưa có gì để in.": "图纸中没有可打印的内容。", "Xuất PDF": "导出 PDF",
+    # dán từ AutoCAD
+    "Đang lấy hình từ AutoCAD...": "正在从 AutoCAD 获取图形...", "Không có nét nào của AutoCAD để dán.": "没有可粘贴的 AutoCAD 对象。",
+    "Đã huỷ dán.": "已取消粘贴。",
+    "Không lấy được hình từ AutoCAD. Hãy bấm Ctrl+C lại trong AutoCAD rồi dán.": "无法从 AutoCAD 获取图形。请在 AutoCAD 中重新按 Ctrl+C 后再粘贴。",
 }
 
 PATTERNS_VE_2D = [
+    ("Block không dùng ({n}): {list}", "未使用的块（{n}）：{list}"),
+    ("Hình còn sót của kích thước đã xoá: {n}.", "已删除标注的残留图形：{n}。"),
+    ("Layer không dùng ({n}): {list}", "未使用的图层（{n}）：{list}"),
+    ("Không dùng: {a} kiểu nét, {b} kiểu chữ, {c} kiểu dim.", "未使用：{a} 个线型、{b} 个文字样式、{c} 个标注样式。"),
+    ("Đã bỏ {a} block, {b} layer, {c} kiểu nét / chữ / dim.", "已清理 {a} 个块、{b} 个图层、{c} 个线型 / 文字 / 标注样式。"),
+    ("Tờ {n}:  {w} x {h}", "第 {n} 张：  {w} x {h}"),
+    ("Xuất PDF ({n} tờ)", "导出 PDF（{n} 张）"),
+    ("In ({n} tờ)", "打印（{n} 张）"),
+    ("Đã xuất PDF: {fn}", "已导出 PDF：{fn}"),
+    ("Đã gửi {n} tờ tới máy in {name}.", "已将 {n} 张发送到打印机 {name}。"),
+    ("Máy in {name} không nhận lệnh in. Kiểm tra máy in đã bật và còn kết nối.", "打印机 {name} 未接受打印任务。请检查打印机是否已开启并连接。"),
+    ("Đã lấy {n} nét từ AutoCAD, giữ nguyên toạ độ, layer, block và các kiểu.", "已从 AutoCAD 获取 {n} 个对象，坐标、图层、块和样式保持不变。"),
+    ("Có {n} nét loại đặc biệt (bảng, chú thích…) không dán vào bản vẽ này được. Mở bản vẽ mới (Ctrl+N) rồi dán thì giữ đủ.",
+     "有 {n} 个特殊对象（表格、引线等）无法粘贴到此图纸。请新建图纸 (Ctrl+N) 后再粘贴即可完整保留。"),
     ("Hãy gõ 1 trong: {list}.", "请输入以下之一：{list}。"),
     ("Không có lựa chọn '{v}'.", "没有选项 '{v}'。"),
     ("Không có lệnh '{v}'.", "没有命令 '{v}'。"),

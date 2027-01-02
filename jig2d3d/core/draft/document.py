@@ -330,6 +330,19 @@ class Draft:
             back = _swap(data[0])
             self._note(e, True)
             return "edit", e, back
+        if kind in ("entry-", "entry+"):        # mục của bảng khác layer: block, kiểu nét, kiểu chữ, kiểu dim
+            table, = data
+            if kind == "entry-":
+                table.entries[table.key(e.dxf.name)] = e
+            else:
+                del table.entries[table.key(e.dxf.name)]
+            self._forget_log()
+            return "entry+" if kind == "entry-" else "entry-", e, table
+        if kind == "objects":                   # đổi cả danh sách đối tượng phụ
+            space = self.doc.objects.get_entity_space()
+            back = list(space.entities)
+            space.entities[:] = data[0]
+            return "objects", None, back
         entries = self.doc.layers.entries
         key = self.doc.layers.key(e.dxf.name)
         if kind == "layer+":
@@ -363,10 +376,13 @@ class Draft:
 
     def _note(self, e: DXFEntity, alive: bool):
         if e.dxftype() == "LAYER" or len(self._log) >= LOG_MAX:
-            self._log_from = self.rev + 1       # đổi layer là đổi mọi nét trên đó
-            self._log.clear()
+            self._forget_log()                  # đổi layer là đổi mọi nét trên đó
         else:
             self._log.append((e.dxf.handle, alive))
+
+    def _forget_log(self):
+        self._log_from = self.rev + 1
+        self._log.clear()
 
     def changes_since(self, rev: int) -> tuple[set[str], set[str]] | None:
         """(handle thêm / sửa, handle xoá) từ lúc `rev`; None = phải dựng lại hết. Nét vừa thêm vừa xoá cũng nằm ở phần xoá."""
@@ -471,6 +487,28 @@ class Draft:
             if key not in known:
                 ops.append(("layer+", la))
                 self._note(la, True)
+
+    def drop_entries(self, table, names: list[str]) -> None:
+        """Bỏ các mục khỏi 1 bảng (layer, block, kiểu nét…), kèm đối tượng phụ thuộc về chúng. Nơi gọi đã chắc không nét nào dùng."""
+        ops = self._step_ops()
+        gone = [table.get(n) for n in names]
+        if not gone:
+            return
+        owners = {e.dxf.handle for e in gone}
+        if table is self.doc.block_records:
+            owners |= {e.dxf.handle for rec in gone for e in rec.block_layout}
+        space, kept = self.doc.objects.get_entity_space(), None
+        while kept is None or len(kept) < before:          # từ điển lồng nhau: cha bỏ thì con cũng bỏ
+            before = len(space.entities if kept is None else kept)
+            kept = [o for o in (space.entities if kept is None else kept) if o.dxf.owner not in owners]
+            owners |= {o.dxf.handle for o in space.entities} - {o.dxf.handle for o in kept}
+        if len(kept) < len(space.entities):
+            ops.append(("objects", None, list(space.entities)))
+            space.entities[:] = kept
+        for e in gone:
+            del table.entries[table.key(e.dxf.name)]
+            ops.append(("layer-", e, False) if table is self.doc.layers else ("entry-", e, table))
+        self._forget_log()
 
     def set_layer(self, name: str, *, on=None, frozen=None, locked=None, color=None) -> None:
         la = self._need_layer(name)

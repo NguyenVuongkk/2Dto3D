@@ -101,7 +101,8 @@ LENH = {
     "MTEXT": "T MT", "ERASE": "E", "MOVE": "M", "COPY": "CO CP", "ROTATE": "RO", "MIRROR": "MI", "SCALE": "SC", "OFFSET": "O",
     "TRIM": "TR", "EXTEND": "EX", "FILLET": "F", "CHAMFER": "CHA", "EXPLODE": "X", "JOIN": "J", "STRETCH": "S", "ARRAY": "AR",
     "MATCHPROP": "MA", "CHLAYER": "CH", "DIST": "DI", "ANGLE": "DAN", "RADIUS": "DRA", "AREA": "", "UNDO": "U", "REDO": "",
-    "ZOOM": "Z", "LAYER": "LA", "COPYCLIP": "", "CUTCLIP": "", "PASTECLIP": ""}
+    "ZOOM": "Z", "LAYER": "LA", "COPYCLIP": "", "CUTCLIP": "", "PASTECLIP": "",
+    "PURGE": "PU", "PLOT": "PRINT IN INHL"}
 
 
 def test_so_lenh():

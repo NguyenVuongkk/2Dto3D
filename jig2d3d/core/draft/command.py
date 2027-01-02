@@ -122,6 +122,7 @@ class Ctx:
     zoom_all: Callable[[], None] | None = None                  # None: không có khung nhìn
     zoom_window: Callable[[tuple, tuple], None] | None = None
     clipboard: Clipboard = field(default_factory=Clipboard)
+    plot: Callable[[list, tuple | None], bool] | None = None     # plot(nét chọn sẵn, vùng) mở hộp thoại in -> cần bấm chọn vùng in
 
     title: str = field(default="Sửa", init=False)                # tên các bước hoàn tác, Runner đặt theo lệnh
     own: list = field(default_factory=list, init=False)          # (mốc trước, mốc sau) từng bước lệnh đang chạy đã làm

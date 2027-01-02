@@ -282,13 +282,24 @@ vừa dùng, `Esc` huỷ. Chữ trong ngoặc vuông ở lời hỏi, vd `[R/M]`
 | Vẽ | `L` đường thẳng, `PL` đa tuyến (`A` chuyển sang cung, `L` về đường thẳng, `C` khép kín), `C` đường tròn (`D` nhập đường kính), `A` cung, `REC` chữ nhật, `POL` đa giác đều, `EL` ellipse, `DT` chữ 1 dòng, `T` chữ nhiều dòng |
 | Sửa | `E` xoá, `M` move, `CO` copy, `RO` rotate, `MI` mirror, `SC` scale, `S` stretch, `O` offset, `TR` trim, `EX` extend, `F` bo góc (`R` bán kính, `M` bo nhiều góc), `CHA` chamfer (`D` khoảng vát, `M` nhiều góc), `AR` mảng hàng cột / tròn, `J` join, `X` explode, `MA` chép thuộc tính, `CH` chuyển sang layer khác |
 | Đo | `DI` khoảng cách, `DAN` góc, `DRA` bán kính, `AREA` diện tích và chu vi |
-| Khác | `LA` chọn layer đang vẽ (tên chưa có thì hỏi để tạo), `Z` phóng (`E` xem cả bản vẽ), `U` hoàn tác |
+| Khác | `LA` chọn layer đang vẽ (tên chưa có thì hỏi để tạo), `Z` phóng (`E` xem cả bản vẽ), `U` hoàn tác, `PU` dọn bản vẽ, `IN` in |
 
 **Nhập điểm**: `x,y` là toạ độ, `@dx,dy` tính từ điểm trước, `@dài<góc` theo góc, hoặc rê chuột về hướng cần đi rồi gõ chiều dài. Dấu thập phân là
 dấu chấm.
 
 **Phím**: `F3` bật / tắt bắt điểm, `F8` vẽ thẳng góc, `Delete` xoá nét đang chọn, `Ctrl+A` chọn hết, `Ctrl+Z` / `Ctrl+Y` hoàn tác / làm lại, `Ctrl+N`
-bản vẽ mới, `Ctrl+O` mở, `Ctrl+S` lưu, `Ctrl+Shift+S` lưu thành file khác, `Ctrl+W` đóng tab.
+bản vẽ mới, `Ctrl+O` mở, `Ctrl+S` lưu, `Ctrl+Shift+S` lưu thành file khác, `Ctrl+W` đóng tab, `Ctrl+P` in.
+
+**Chép từ AutoCAD sang**: chọn hình trong AutoCAD, `Ctrl+C`, sang đây bấm `Ctrl+V`. Tab đang trống thì thành luôn bản vẽ đó, đúng toạ độ cũ. Tab
+đang có nét thì bấm điểm đặt, hoặc gõ `O` để giữ toạ độ. Layer, màu, kiểu nét, block, attribute, kích thước, hatch, liên kết STEP đều đi theo. Dán vào
+bản vẽ đã có layer hay kiểu cùng tên thì theo thiết lập của bản vẽ đó, như AutoCAD; kích thước dán kiểu này không còn tự chạy theo nét gốc. Máy phải
+cài AutoCAD (để đọc dữ liệu AutoCAD vừa chép).
+
+**Dọn bản vẽ** (`PU`): liệt kê block, layer, kiểu nét, kiểu chữ, kiểu dim không nét nào dùng; Enter bỏ hết, `B` chỉ block, `L` chỉ layer, `K` thôi.
+
+**In** (`IN`, `PLOT`, `INHL` hoặc `Ctrl+P`): mỗi khung trên layer `banvein` hoặc `khungin` là 1 tờ, kể cả khung nằm trong block. Tích các tờ cần in, xem
+trước bên phải, chọn máy in hoặc **File PDF** (mọi tờ vào chung 1 file). Chọn sẵn vài khung rồi mới gõ lệnh thì chỉ các khung đó được tích. Không có khung
+thì in cả bản vẽ hoặc bấm **Chọn vùng**. Layer đang tắt, layer không cho in và `Defpoints` không in.
 
 **Chọn nét**: bấm từng nét; kéo khung trái → phải chỉ lấy nét nằm trọn, phải → trái thì chạm là lấy. Giữ `Shift` để bỏ bớt. Chọn rồi kéo ô vuông trên
 nét để sửa tại chỗ. Lăn chuột để phóng, giữ con lăn để dịch.

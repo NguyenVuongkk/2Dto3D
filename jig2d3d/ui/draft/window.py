@@ -6,18 +6,23 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ...core import cad_console, cad_paste
+from ...core.draft.clip import Clip
 from ...core.draft.command import ERRORS, REGISTRY, Clipboard, Ctx, Runner
 from ...core.draft.document import Draft, DraftError
 from ...core.draft.space import Space
 from ...core.draft.typed import find_typed, parse
 from ...core.safe_file import why
+from ...core.sketch_geo import SketchError
 from ...i18n import Bind, tr
 from .. import busy, lazy, theme
 from ..dxf_watch import DxfWatcher, file_state
 from ..icons import load_icon
+from ..widgets import dispose
 from . import autosave
 from .canvas import Canvas
 from .command_line import CommandLine
@@ -37,7 +42,35 @@ BARS = (
     ("Sửa", ("ERASE", "MOVE", "COPY", "ROTATE", "MIRROR", "SCALE", "STRETCH", "OFFSET", "TRIM", "EXTEND", "FILLET", "CHAMFER",
              "ARRAY", "JOIN", "EXPLODE", "MATCHPROP", "CHLAYER")),
 )
+OWN_CLIP = "application/x-jig2d3d-net"     # dấu trên clipboard của Windows: lần Ctrl+C gần nhất là ở đây, không phải ở AutoCAD
 CLIP_KEYS = {Qt.Key_C: "COPYCLIP", Qt.Key_X: "CUTCLIP", Qt.Key_V: "PASTECLIP"}
+
+
+class SharedClipboard(Clipboard):
+    """Nét đã chép. Chép ở đây thì thay luôn clipboard của Windows, nên Ctrl+V luôn ra thứ vừa Ctrl+C sau cùng, dù ở AutoCAD hay ở đây."""
+
+    def __init__(self):
+        self._clip, self.cad = None, None                   # cad: (file AutoCAD ghi, lúc ghi) của nét đang giữ
+
+    @property
+    def clip(self):
+        return self._clip
+
+    @clip.setter
+    def clip(self, clip):
+        self._clip, self.cad = clip, None
+        mime = QtCore.QMimeData()
+        mime.setData(OWN_CLIP, b"1")
+        QtWidgets.QApplication.clipboard().setMimeData(mime)
+
+    def take(self, clip, cad: tuple) -> None:
+        self._clip, self.cad = clip, cad
+
+
+def cad_formats() -> dict:
+    """Dữ liệu AutoCAD đang nằm trên clipboard: tên định dạng -> nội dung."""
+    mime = QtWidgets.QApplication.clipboard().mimeData()
+    return {f: bytes(mime.data(f)) for f in (mime.formats() if mime else ()) if cad_paste.has_clip([f])}
 
 
 class Sheet:
@@ -75,7 +108,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         self.settings = settings or QtCore.QSettings("jig2d3d", "jig2d3d")
         self.tx = Bind()
         self.sheets: list[Sheet] = []                       # theo thứ tự mở, thứ tự tab người dùng kéo được
-        self.clipboard = Clipboard()
+        self.clipboard = SharedClipboard()
         self._reading = False                               # đang đọc 1 file ở luồng nền
         self._count = 0                                     # số bản vẽ mới đã tạo
         self.resize(1360, 850)
@@ -146,13 +179,15 @@ class DraftWindow(QtWidgets.QMainWindow):
         for group in (
             (("new", "dr_new", "Bản vẽ mới", self.new_file, "Ctrl+N"), ("open", "open", "Mở", self.open_dialog, "Ctrl+O"),
              ("save", "d3_save", "Lưu", self.save, "Ctrl+S"),
-             ("save_as", "d3_save_as", "Lưu thành file khác", self.save_as, "Ctrl+Shift+S")),
+             ("save_as", "d3_save_as", "Lưu thành file khác", self.save_as, "Ctrl+Shift+S"),
+             ("PLOT", "dr_plot", "In bản vẽ", lambda: run("PLOT"), "Ctrl+P")),
             # Ctrl+Z, Ctrl+Y do khung vẽ và dòng lệnh nhận: đang chạy lệnh thì còn phải dừng lệnh đó
             (("UNDO", "d3_undo", "Hoàn tác", lambda: run("UNDO"), None), ("REDO", "d3_redo", "Làm lại", lambda: run("REDO"), None)),
             (("CUTCLIP", "dr_cut", "Cắt", lambda: run("CUTCLIP"), "Ctrl+X"),
              ("COPYCLIP", "dr_clip", "Chép", lambda: run("COPYCLIP"), "Ctrl+C"),
              ("PASTECLIP", "dr_paste", "Dán", self.paste, "Ctrl+V")),
-            (("fit", "d3_fit", "Xem cả bản vẽ", lambda: self.canvas.fit(), None),),
+            (("fit", "d3_fit", "Xem cả bản vẽ", lambda: self.canvas.fit(), None),
+             ("PURGE", "dr_purge", "Dọn bản vẽ", lambda: run("PURGE"), None)),
         ):
             for spec in group:
                 bar.addAction(self._act(*spec))
@@ -246,6 +281,7 @@ class DraftWindow(QtWidgets.QMainWindow):
         s.canvas.typed.connect(self.line.begin)
         s.canvas.changed.connect(self._sync)
         s.canvas.moved.connect(self._moved)
+        s.ctx.plot = lambda chosen, area: self._plot(s, chosen, area)
         s.watcher.changed.connect(lambda: self._file_changed(s))
         if draft.path:
             s.watcher.watch(draft.path, loaded)
@@ -311,8 +347,75 @@ class DraftWindow(QtWidgets.QMainWindow):
         if ask is not None and ask.kind == "text":
             self.line.begin("")
             self.line.input.paste()
-        else:
+        elif self._take_cad():
             self.run("PASTECLIP")
+
+    def _take_cad(self) -> bool:
+        """Nét vừa Ctrl+C trong AutoCAD: đổi sang đây để dán. Tab đang trống thì thành luôn bản vẽ đó, không mất gì.
+        -> còn phải chạy lệnh dán."""
+        formats = cad_formats()
+        if not formats or self._reading:
+            return not self._reading
+        before, problem, self._reading = self.sheet, "", True
+        fresh = before.untouched
+
+        def load(check):
+            path = cad_paste.clip_file(formats)
+            stamp = path, os.stat(path).st_mtime_ns
+            if stamp == self.clipboard.cad and not fresh:
+                return stamp, None, None, None
+            with tempfile.TemporaryDirectory(prefix="jig2d3d_") as folder:
+                draft = Draft.open(path if path.lower().endswith(".dxf") else cad_paste.dwg_to_dxf(path, folder), check)
+            draft.recovered(None)                           # chưa phải file nào, đóng thì hỏi lưu
+            space = Space(draft, check)
+            es = draft.entities()
+            return stamp, draft, space, Clip(draft, space, es) if es and not fresh else None
+
+        try:
+            with lazy.long_lived():
+                stamp, draft, space, clip = busy.run(self, tr("Đang lấy hình từ AutoCAD..."), load, cancel=True)
+            if draft is None:
+                return True
+            if not draft.entities():
+                self.say("Không có nét nào của AutoCAD để dán.")
+                return False
+            if fresh:
+                self._add(draft, before.name, self.tabs.indexOf(before.canvas), space=space)
+                self._drop(before)
+                self._sync()
+                self.say(f"Đã lấy {len(draft.entities())} nét từ AutoCAD, giữ nguyên toạ độ, layer, block và các kiểu.")
+                return False
+            self.clipboard.take(clip, stamp)
+            if clip.lost:
+                self.say(f"Có {clip.lost} nét loại đặc biệt (bảng, chú thích…) không dán vào bản vẽ này được. Mở bản vẽ mới (Ctrl+N) rồi "
+                         "dán thì giữ đủ.")
+            return bool(clip.entities)
+        except busy.Cancelled:
+            self.say("Đã huỷ dán.")
+        except (SketchError, DraftError) as err:
+            problem = tr(str(err))
+        except OSError as err:
+            problem = why(err, reading=True)
+        except Exception:
+            LOG.exception("Lỗi dán từ AutoCAD")
+            problem = tr("Không lấy được hình từ AutoCAD. Hãy bấm Ctrl+C lại trong AutoCAD rồi dán.")
+        finally:
+            self._reading = False
+        if problem:
+            self.warn(problem)
+        return False
+
+    def _plot(self, s: Sheet, chosen: list, area: tuple | None) -> bool:
+        from .plot_dialog import PICK, PlotDialog
+        base = os.path.splitext(s.draft.path or os.path.join(self._folder(), s.title))[0]
+        dlg = PlotDialog(self, s.draft, s.ctx.space, self.settings, base + ".pdf", chosen, area)
+        try:
+            got = dlg.exec()
+            if got == QtWidgets.QDialog.Accepted:
+                self.line.say(dlg.result_text)
+            return got == PICK
+        finally:
+            dispose(dlg)
 
     def after(self) -> None:
         """Sau khi bộ chạy lệnh vừa làm việc từ bên ngoài khung vẽ."""
@@ -584,9 +687,15 @@ class DraftWindow(QtWidgets.QMainWindow):
             return
         ev.accept()
         self.autosave.stop()
+        cad_console.stop(wait=False)
         for s in self.sheets:
             s.watcher.stop()
         self.closed.emit()
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if ev.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow() and cad_formats():
+            cad_paste.warm()                                # vừa từ AutoCAD sang: mở sẵn bộ đổi DWG, lát nữa dán khỏi chờ
 
     # ------------------------------------------------------------ kéo thả
 
